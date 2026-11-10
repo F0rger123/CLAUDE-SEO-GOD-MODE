@@ -1,7 +1,7 @@
 import { collectPageFacts } from "./lib/collect.js";
 import { collectSiteFacts } from "./lib/site.js";
 import { CATS, CHECKS, grade, score } from "./lib/rubric.js";
-import { fixAllPrompt, fixPrompt, metaFor } from "./lib/prompts.js";
+import { areaPrompt, fixAllPrompt, fixPrompt, metaFor } from "./lib/prompts.js";
 import { rateSite, siteOrigins } from "./lib/siterate.js";
 import { potentials, summaryText } from "./lib/summary.js";
 import { compare, history, proofReport, saveScan, setBaseline } from "./lib/proof.js";
@@ -310,7 +310,7 @@ async function renderScoreMap() {
   const t = await trackedFor(origin), o = t?.origin || origin;
   const rivals = t ? (await trackedSites()).filter((x) => x.competitorOf === o) : [];
   const keys = [o, ...rivals.map((x) => x.origin)].flatMap((x) => ["geo:" + x, "trend:" + x, "sitescans:" + x]);
-  const got = await chrome.storage.local.get([...keys, "area:" + o, "baudit:" + o]);
+  const got = await chrome.storage.local.get([...keys, "area:" + o, "baudit:" + o, "binfo:" + o]);
   const latest = (x) => { const h = got["trend:" + x] || []; return h[h.length - 1] || got["sitescans:" + x]?.[0]?.scores || null; };
   // Where this site is: a location set for it, else what its own schema says (looked up once, then kept).
   let me = got["geo:" + o];
@@ -331,6 +331,11 @@ async function renderScoreMap() {
   const area = got["area:" + o] || null;
   if (!$("smbox") || state.scan !== s) return;
   box.innerHTML = scoreMapHtml("smap", t?.name || new URL(o).hostname, { metric: state.metric, area });
+  if (area) {
+    box.insertAdjacentHTML("beforeend", `<div class="btns"><button id="areaprompt" class="primary">Copy ranking plan prompt</button></div>
+      <p class="unknowns">From the area scan made on your phone: grow the towns where you rank low without touching what makes you rank in the others.</p>`);
+    $("areaprompt").onclick = () => copy(areaPrompt({ biz: { ...(got["binfo:" + o] || {}), name: t?.name || new URL(o).hostname, origin: o }, area, scan: s.mode === "site" ? s : got["sitescans:" + o]?.[0] || null }), "Ranking plan prompt copied");
+  }
   showScoreMap(box, "smap", { pins: area ? withAreaPins(pins, area, me ? null : { origin: o, name: t?.name || o, scores: s.scores }) : pins, area, metric: state.metric, missing, approx: me?.approx,
     onMetric: (k) => (state.metric = k), onOpen: (x) => window.open(x, "_blank", "noopener") });
 }

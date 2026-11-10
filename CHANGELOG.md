@@ -8,6 +8,7 @@
 - **Your area and beyond:** the town list is split into your county and the other counties and states.
 - **Business audit:** the map shows straight away, above the sections.
 - **Compare:** a business with no address gets a box to type its address or town, and "Find them on Google Maps" looks up the rest. "Rate the other N competitor websites" rates every competitor without a score; the area scan now rates up to 10 by itself.
+- **Ranking plan prompt:** after an area scan, "Copy ranking plan prompt" (Compare > Map, the scan results, and the extension's map) gives one prompt for an AI coding assistant. It lists the towns where the business ranks top 3 (protect), 4 to 10 (push first) and lower (grow), who beats it there, the site's top fixes, and a plan from the skill's local SEO workflow: service-area schema, one strong page per service, town pages only with real local details (the doorway-page test), internal links, and the Google profile and review work to do by hand. It forbids deleting, renaming or rewriting what already ranks.
 - **Edit a site:** an Edit button on every site changes its name and what it is (my business, client, competitor, just in general).
 
 ## Unreleased (2026-11-06): business details filled in accurately

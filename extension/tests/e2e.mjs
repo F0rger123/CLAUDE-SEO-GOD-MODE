@@ -804,6 +804,11 @@ await phone.click("#fmap");
 await phone.waitForSelector(".heatlbl");
 assert.match(await phone.$eval("#view", (e) => e.textContent), /Where you show up/);
 assert.match(await phone.$eval("#view", (e) => e.textContent), /Your area/);
+// The ranking plan prompt is built from the area scan.
+assert.match(await phone.evaluate(async () => { const { areaPrompt } = await import("./lib/prompts.js"); const db = await new Promise((r) => { const q = indexedDB.open("sgm", 1); q.onsuccess = () => r(q.result); });
+  const data = await new Promise((r) => { const g = db.transaction("kv").objectStore("kv").get("data"); g.onsuccess = () => r(g.result); });
+  const k = Object.keys(data).find((x) => x.startsWith("area:")); return areaPrompt({ biz: { name: "Test", origin: k.slice(5) }, area: data[k] }); }), /PROTECT WHAT ALREADY WORKS[\s\S]*doorway page/);
+assert.ok(await phone.$("#areaprompt"), "ranking plan prompt button");
 await phone.click('[data-sview="rank"]');
 await phone.waitForFunction(() => document.querySelectorAll("#map .pin").length === 1 && document.querySelector("#map .heatlbl"));
 await phone.waitForTimeout(900); await phone.screenshot({ path: path.join(os.tmpdir(), "sgm-area-rank.png"), fullPage: true });

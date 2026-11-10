@@ -18,7 +18,7 @@ import { cleanCode, EPOCH, makeCloud, newCode, siteFromRow, siteRow } from "./li
 import { qrSvg } from "./lib/qr.js";
 import { lineChart } from "./lib/track.js";
 import { summaryText } from "./lib/summary.js";
-import { fixAllPrompt } from "./lib/prompts.js";
+import { areaPrompt, fixAllPrompt } from "./lib/prompts.js";
 import { group, keywordPrompt, mergeReport } from "./lib/kwcheck.js";
 import { readGoogle } from "./lib/google.js";
 import { addReading } from "./lib/track.js";
@@ -670,10 +670,11 @@ function findCompetitors(o) {
           <span class="nm"><b>${esc(c.name)}</b><small>${esc([c.category, `in ${c.towns} town${c.towns === 1 ? "" : "s"}, best #${c.best}`, c.km != null ? `${c.km} km` : "", c.reviews != null ? `${c.reviews} reviews${c.rating ? ` · ${c.rating}★` : ""}` : ""].filter(Boolean).join(" · "))}</small>
           ${c.scores ? `<span class="chips">${chip(c.scores.seo, "SEO")}${chip(c.scores.aeo, "AEO")}${chip(c.scores.geo, "GEO")}</span>` : `<small>${c.origin ? esc(hostOf(c.origin)) + " · not rated" : "No website on Google"}</small>`}</span>
           ${c.scores ? ring(c.scores.overall) : ""}</label>`).join("")}</div>
-        <div class="btns stack"><button id="fadd" class="primary">Track the ticked ones</button><button id="fmap">See the map</button></div>`
+        <div class="btns stack"><button id="fadd" class="primary">Track the ticked ones</button><button id="fmap">See the map</button><button id="fprompt">Copy ranking plan prompt</button></div>`
         : `<p class="lede">No businesses in the same line of work showed up. Check “Search for” and try again.</p>`}
       ${res.dropped?.length ? `<details class="fold"><summary>Left out (${res.dropped.length})</summary><div class="pad">${res.dropped.map((d) => `<p class="unknowns"><b>${esc(d.name)}</b>: ${esc(d.why)}</p>`).join("")}</div></details>` : ""}`;
     $("fclose").onclick = close;
+    if ($("fprompt")) $("fprompt").onclick = () => copy(areaPrompt({ biz: { ...bizInfo(o), name: s.name, origin: o }, area: res, scan: scanOf(o) }), "Ranking plan prompt copied");
     if ($("fmap")) $("fmap").onclick = () => { close(); S.tab = "compare"; S.compare = o; S.ctab = "map"; S.open = null; render(); };
     if ($("fadd")) $("fadd").onclick = async () => {
       const picks = [...box.querySelectorAll("[data-pick]:checked")];
@@ -798,7 +799,8 @@ function cmpMap(s, all) {
       <div class="ba-list">${missing.map((x) => `<form class="ba-row locrow" data-loc="${esc(x.origin)}"><span class="nm"><b>${esc(x.name)}</b><small>${esc(hostOf(x.origin))}</small></span><span class="row"><input class="search" placeholder="Address or town" aria-label="Location of ${esc(x.name)}"><button>Set</button></span></form>`).join("")}</div>
       <div class="btns stack"><button id="locate">${canSearch() ? "Find them on Google Maps" : "Look up the addresses their sites give"}</button></div>` : ""}
     ${area ? `<h2 class="sec">Where you show up <small>${when(area.t)}</small></h2>${areaTowns(area)}
-      ${canSearch() ? `<div class="btns stack"><button id="areascan">Scan the area again</button></div>` : ""}`
+      <div class="btns stack"><button id="areaprompt" class="primary">Copy ranking plan prompt</button>${canSearch() ? `<button id="areascan">Scan the area again</button>` : ""}</div>
+      <p class="unknowns">One prompt for your AI coding assistant: grow the towns where you rank low without touching what makes you rank in the others.</p>`
       : `<div class="emptybox"><b>See where you show up</b><p>Searches Google Maps in the towns around ${esc(s.name)}, across county and state lines, and colours the map by where you rank in each. Competitors that show up are rated and pinned.</p>${canSearch() ? `<div class="btns"><button id="areascan" class="primary">Scan the area</button></div>` : `<p class="unknowns">Needs the Android app (it searches Google Maps on the phone).</p>`}</div>`}`;
 }
 /** Save a place for a site (geo:<origin>) and sync it. */
@@ -806,6 +808,7 @@ async function saveGeo(origin, g) { S.data.set("geo:" + origin, { ...g, t: new D
 async function bindMap(s, all) {
   if ($("areascan")) $("areascan").onclick = () => findCompetitors(s.origin);
   if ($("rateall")) $("rateall").onclick = () => rateAll(s, all);
+  if ($("areaprompt")) $("areaprompt").onclick = () => copy(areaPrompt({ biz: { ...bizInfo(s.origin), name: s.name, origin: s.origin }, area: S.data.get("area:" + s.origin), scan: scanOf(s.origin) }), "Ranking plan prompt copied");
   const area = S.data.get("area:" + s.origin);
   const pins = all.map((x) => ({ x, g: S.data.get("geo:" + x.origin) || AUTO.get(x.origin)?.place })).filter((r) => r.g).map(({ x, g }) => ({ origin: x.origin, name: x.name, lat: g.lat, lng: g.lng, scores: lastPoint(x.origin), me: x.origin === s.origin }));
   // The area scan's other businesses (no website, or not rated) as small pins, so the map shows everyone who ranks,
