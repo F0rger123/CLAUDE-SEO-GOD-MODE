@@ -27,7 +27,8 @@ import { rateSite } from "./lib/siterate.js";
 import { SB_URL } from "./lib/cloud.js";
 import { askChatGPT, canKeepRunning, canLiveUpdate, canScan, canSearch, haptic, installNativeFetch, isNative, keepRunning, liveApply, onBack, liveDownload, liveReady, newerBuild, scanQR, searchGoogle, searchMaps, stopKeepRunning } from "./native.js";
 import { readChat } from "./readers.js";
-import { detectBusiness, locationsOf, marketsOf, lookupOnGoogle, mergeBiz, runBusinessAudit } from "./lib/business.js";
+import { detectBusiness, locationsOf, marketsOf, lookupOnGoogle, mergeBiz, namesBusiness, runBusinessAudit } from "./lib/business.js";
+import { sameDomain } from "./lib/compete.js";
 import { auditHtml, auditPrompt, bindAudit, bindBizEditor, bizEditor } from "./lib/businessview.js";
 import { drawMap, geocode } from "./lib/map.js";
 import { areaSummary, scanArea } from "./lib/localscan.js";
@@ -115,6 +116,8 @@ async function pull({ quiet = true } = {}) {
   // Sync is off: everything stays on this phone.
   S.local = !(await cloud.current());
   if (S.local) { if (!quiet) render(); return paintStatus(); }
+  // Paused by the database host: check again at most every 30 minutes (or when Sync is pressed).
+  if (quiet && S.error === "paused" && Date.now() - (S.pausedAt || 0) < 30 * 60e3) return;
   S.busy = true; paintStatus();
   try {
     await flush();
@@ -128,7 +131,8 @@ async function pull({ quiet = true } = {}) {
     await saveCache();
     if (sites.length || data.length || !quiet) render();
   } catch (e) {
-    S.error = e.notReady ? "notready" : String(e.message || e);
+    S.error = e.notReady ? "notready" : e.paused ? "paused" : String(e.message || e);
+    if (e.paused) S.pausedAt = Date.now();
     if (e.signedOut) return start();
   } finally {
     S.busy = false; paintStatus();
@@ -163,8 +167,11 @@ function paintStatus() {
   el.className = `url ${S.busy ? "busy" : S.local || !S.error && !S.oldServer ? "ok" : "wait"}`;
   if (S.local) { el.innerHTML = `<i class="syncdot"></i>Saved on this phone`; return; }
   el.innerHTML = `<i class="syncdot"></i>${S.busy ? "Syncing…" : S.oldServer ? "Synced, except General sites (sync server needs its newest script)" : S.error === "notready" ? "Saved on this phone. Sync starts once the sync server is set up"
-    : S.error ? `Saved on this phone${waiting ? ` (${waiting} to send)` : ""}. Offline: ${esc(S.error)}` : S.lastSync ? `Synced ${ago(S.lastSync)}` : "Not synced yet"} <button class="linkish" id="syncbtn">Sync</button>`;
+    : S.error === "paused" ? `Saved on this phone${waiting ? ` (${waiting} to send later)` : ""}. Sync paused`
+    : S.error ? `Saved on this phone${waiting ? ` (${waiting} to send)` : ""}. Can't reach sync right now` : S.lastSync ? `Synced ${ago(S.lastSync)}` : "Not synced yet"} <button class="linkish" id="syncbtn">Sync</button>`;
   $("syncbtn").onclick = () => pull({ quiet: false });
+  // The reason, in words, only when asked.
+  el.title = S.error === "paused" ? "The online database used up its free monthly allowance, so phone and computer don't share changes for now. Everything stays saved on this phone and sends once sync is back." : S.error && S.error !== "notready" ? S.error : "";
 }
 
 // ------------------------------------------------------------------ pair with the extension (or another phone)
@@ -327,8 +334,8 @@ async function siteMap(s, o, scan) {
   const placed = all.map((x) => ({ x, g: S.data.get("geo:" + x.origin) || AUTO.get(x.origin)?.place }));
   const pins = [...(g ? [{ ...mine, lat: g.lat, lng: g.lng, me: true }] : []),
     ...placed.filter((r) => r.g).map(({ x, g: at }) => ({ origin: x.origin, name: x.name, lat: at.lat, lng: at.lng, scores: lastPoint(x.origin) }))];
-  showScoreMap(document, "sitemap", { pins: withArea(pins, area, mine), area, metric: S.metric, missing: placed.filter((r) => !r.g).map((r) => r.x.name), approx: g?.approx,
-    onMetric: (k) => (S.metric = k), onOpen: (x) => S.sites.has(x) && openSite(x) });
+  showScoreMap(document, "sitemap", { pins: withArea(pins, area, mine), area, metric: S.metric, view: S.mapView, missing: placed.filter((r) => !r.g).map((r) => r.x.name), approx: g?.approx,
+    onMetric: (k) => (S.metric = k), onView: (v) => (S.mapView = v), onOpen: (x) => S.sites.has(x) && openSite(x) });
 }
 const fixRow = (r) => `<div class="factor"><span class="dot ${r.ratio > 0.5 ? "s-part" : "s-fail"}"></span><div><b>${esc(r.name)}</b><small>${esc(r.detail || "")}${r.gain ? ` · +${Math.round(r.gain)} pts` : ""}</small></div></div>`;
 
@@ -370,7 +377,7 @@ function scoreBoxes(p) {
 }
 const scanBox = (title, id, text, sub = "") => `<div class="scanbox"><span class="sweep" aria-hidden="true"></span><div><b>${title}</b><p id="${id}">${esc(text)}</p>${sub ? `<small>${sub}</small>` : ""}</div><i class="scanbar" aria-hidden="true"></i></div>`;
 
-const SITE_TABS = { overview: "Overview", audit: "Business audit", keywords: "Keywords", competitors: "Competitors", settings: "Settings" };
+const SITE_TABS = { overview: "Overview", audit: "Business audit", keywords: "Keywords", competitors: "Competitors", settings: "Edit" };
 /** A row of section buttons; the chosen one is filled. */
 const segs = (attr, tabs, on) => `<div class="segs" role="tablist">${Object.entries(tabs).map(([k, l]) => `<button role="tab" ${attr}="${k}" aria-selected="${k === on}">${l}</button>`).join("")}</div>`;
 
@@ -378,17 +385,18 @@ function renderSite(o) {
   const s = S.sites.get(o);
   if (!s) return S.lookup?.origin === o || S.scanning?.origin === o ? renderLookup(o) : ((S.open = null), renderSites());
   const owns = s.role === "mine" || s.role === "client";
-  const tabs = owns ? SITE_TABS : { overview: "Overview", keywords: "Keywords", settings: "Settings" };
+  const tabs = owns ? SITE_TABS : { overview: "Overview", keywords: "Keywords", settings: "Edit" };
   const tab = tabs[S.stab] ? S.stab : "overview";
   const h = trend(o), p = h[h.length - 1] || null;
   const of = s.competitorOf && S.sites.get(s.competitorOf);
   const body = { overview: siteOverview, audit: siteAudit, keywords: siteKeywords, competitors: siteCompetitors, settings: siteSettings }[tab](s, o);
   $("view").innerHTML = `<nav class="crumb"><button class="back" id="back">‹ Sites</button></nav>
-    <div class="hero"><div><b>${esc(s.name)}</b><small>${ROLES[s.role]}${of ? ` ${s.role === "general" ? "linked to" : "of"} <button class="linkish" data-open="${esc(of.origin)}">${esc(of.name)}</button>` : ""} · <a href="${esc(o)}" target="_blank" rel="noopener">${esc(hostOf(o))}</a></small></div></div>
+    <div class="hero"><div><b>${esc(s.name)}</b><small>${ROLES[s.role]}${of ? ` ${s.role === "general" ? "linked to" : "of"} <button class="linkish" data-open="${esc(of.origin)}">${esc(of.name)}</button>` : ""} · <a href="${esc(o)}" target="_blank" rel="noopener">${esc(hostOf(o))}</a></small></div>${tab === "settings" ? "" : `<button id="editsite" class="linkish">Edit</button>`}</div>
     ${tab === "audit" ? "" : scoreBoxes(p)}
     ${segs("data-stab", tabs, tab)}
     <div class="segbody">${body}</div>`;
   $("back").onclick = () => { S.open = null; render(); };
+  if ($("editsite")) $("editsite").onclick = () => { S.stab = "settings"; render(); };
   document.querySelectorAll("[data-stab]").forEach((b) => (b.onclick = () => { S.stab = b.dataset.stab; render(); }));
   bindOpen();
   bindSite(s, o);
@@ -406,7 +414,7 @@ function siteOverview(s, o) {
       : running ? "" : `<div class="emptybox"><b>Not scanned yet</b><p>Press Scan now to rate the whole site on this phone. Scans from the Chrome extension show up here too.</p></div>`}`;
 }
 /** The score map section for a scanned site (filled by siteMap). */
-const mapSection = (name, o) => `<h2 class="sec">On the map <small>you and your competitors, by score</small></h2>${scoreMapHtml("sitemap", name, { metric: S.metric, area: S.data.get("area:" + o) })}`;
+const mapSection = (name, o) => `<h2 class="sec">On the map <small>you and your competitors, by score</small></h2>${scoreMapHtml("sitemap", name, { metric: S.metric, view: S.mapView, area: S.data.get("area:" + o) })}`;
 
 function siteKeywords(s, o) {
   const kws = s.keywords, report = S.data.get("kwreport:" + o);
@@ -432,7 +440,8 @@ function siteCompetitors(s, o) {
 
 function siteSettings(s, o) {
   const g = S.data.get("geo:" + o), ent = scanOf(o)?.entity;
-  return `<div class="field"><label for="role">This site is</label><select id="role" class="search">${Object.entries({ mine: "My business", client: "A client I manage", competitor: "A competitor", general: "Just in general" }).map(([k, l]) => `<option value="${k}" ${k === s.role ? "selected" : ""}>${l}</option>`).join("")}</select></div>
+  return `<div class="field"><label for="sname">Name</label><input id="sname" class="search" value="${esc(s.name)}"></div>
+    <div class="field"><label for="role">This site is</label><select id="role" class="search">${Object.entries({ mine: "My business", client: "A client I manage", competitor: "A competitor", general: "Just in general" }).map(([k, l]) => `<option value="${k}" ${k === s.role ? "selected" : ""}>${l}</option>`).join("")}</select></div>
     <div class="field" id="ofwrap" ${canLink(s.role) ? "" : "hidden"}><label for="of">Competitor of, or linked to</label><select id="of" class="search"><option value="">(not linked)</option>${owned().filter((x) => x.origin !== o).map((x) => `<option value="${esc(x.origin)}" ${x.origin === s.competitorOf ? "selected" : ""}>${esc(x.name)}</option>`).join("")}</select></div>
     <div class="btns"><button id="saverole" class="primary">Save</button></div>
     <h2 class="sec">Location <small>for the map</small></h2>
@@ -476,7 +485,7 @@ function bindSite(s, o) {
     if (add.length) putSite({ ...s, keywords: [...new Set([...s.keywords, ...add])] }).then(() => toast("Keywords added")).catch(fail);
   };
   if ($("role")) $("role").onchange = () => ($("ofwrap").hidden = !canLink($("role").value));
-  on("saverole", () => { const role = $("role").value; putSite({ ...s, role, competitorOf: canLink(role) ? $("of").value || null : null }).then(() => toast("Saved")).catch(fail); });
+  on("saverole", () => { const role = $("role").value; putSite({ ...s, name: $("sname").value.trim() || s.name, role, competitorOf: canLink(role) ? $("of").value || null : null }).then(() => toast("Saved")).catch(fail); });
   if ($("locform")) $("locform").onsubmit = async (e) => {
     e.preventDefault();
     const text = $("locin").value.trim();
@@ -600,11 +609,16 @@ async function trackRival(of, origin, name) {
 /** A town's rank on Google Maps, as a badge: #1–3 green, #4–10 amber, lower or not in the top 20 red. */
 const rankBadge = (t) => !t.read ? `<span class="rankb s-none">not read</span>` : t.rank ? `<span class="rankb ${t.rank <= 3 ? "s-pass" : t.rank <= 10 ? "s-part" : "s-fail"}">#${t.rank}</span>` : `<span class="rankb s-fail">not in top ${t.count || 20}</span>`;
 const townTag = (t) => t.home ? "your town" : t.otherState ? `${t.state}, another state` : t.otherCounty && t.county ? t.county : t.km ? `${t.km} km` : "";
-/** Where a business shows up, town by town, with the ones across a county or state line marked. */
+/** Where a business shows up, town by town: its own county first, then the towns across a county or state line. */
 function areaTowns(a) {
   const sum = areaSummary(a);
-  return `<p class="lede"><b>${esc(sum.headline)}</b> for “${esc(a.keyword)}” on Google Maps.${sum.far.length ? ` Also outside your area: ${sum.far.map(esc).join(", ")}.` : ""}</p>
-    <div class="ba-list">${[...a.towns].sort((x, y) => (x.rank || 99) - (y.rank || 99) || x.km - y.km).map((t) => `<div class="ba-row town"><span class="nm"><b>${esc(t.label)}</b><small>${esc(townTag(t))}${t.above?.length ? ` · ${t.rank ? "above you" : "top"}: ${t.above.map(esc).join(", ")}` : ""}</small></span>${rankBadge(t)}</div>`).join("")}</div>`;
+  const row = (t) => `<div class="ba-row town"><span class="nm"><b>${esc(t.label)}</b><small>${esc(townTag(t))}${t.above?.length ? ` · ${t.rank ? "above you" : "top"}: ${t.above.map(esc).join(", ")}` : ""}</small></span>${rankBadge(t)}</div>`;
+  const sort = (xs) => [...xs].sort((x, y) => (x.rank || 99) - (y.rank || 99) || x.km - y.km);
+  const near = a.towns.filter((t) => t.home || (!t.otherCounty && !t.otherState)), far = a.towns.filter((t) => !near.includes(t));
+  return `<p class="lede"><b>${esc(sum.headline)}</b> for “${esc(a.keyword)}” on Google Maps. Each town is a search made from there, the way customers in that town search.</p>
+    <h2 class="sec">Your area <small>${esc(near[0]?.county || "your county")}</small></h2><div class="ba-list">${sort(near).map(row).join("")}</div>
+    ${far.length ? `<h2 class="sec">Other counties and states <small>${far.filter((t) => t.rank).length} of ${far.length} show you</small></h2>
+      <p class="unknowns">Customers searching from these towns${far.some((t) => t.rank) ? " can find you too" : " don't see you yet"}.</p><div class="ba-list">${sort(far).map(row).join("")}</div>` : ""}`;
 }
 
 /**
@@ -634,7 +648,7 @@ function findCompetitors(o) {
         const full = { ...bizInfo(o), ...biz };
         const res = await scanArea({ biz: full, keyword, onProgress: progress,
           searchMaps: (q) => searchMaps(q, readGoogle, progress, null, { list: true }),
-          rate: (x) => rateSite(x + "/", { psi: false }) });
+          rate: (x) => rateSite(x + "/", { psi: false }), maxRated: 10 });
         // The ratings' full scans stay on the phone until a competitor is tracked; the saved scan keeps the scores.
         S.areaScans = new Map(res.competitors.filter((c) => c.rated).map((c) => [c.origin, c.rated]));
         res.competitors.forEach((c) => delete c.rated);
@@ -772,49 +786,90 @@ function cmpRankings(s, all) {
     ${all.some((x) => trend(x.origin).length > 1) ? `<h2 class="sec">Overall score over time</h2>${lineChart(all.slice(0, 5).map((x, i) => ({ name: x.name, cls: ["main", "k1", "k2", "k3", "k4"][i], points: trend(x.origin).map((p) => ({ t: p.t, v: p.overall })) })), { label: "Overall score: you and competitors" })}` : ""}`;
 }
 
-/** The map: each site where it is, coloured by the chosen score. */
+/** The map: each site where it is, coloured by the chosen score, with the area scan's towns by rank. */
+const unratedOf = (s, all) => all.filter((x) => x.origin && x.origin !== s.origin && !lastPoint(x.origin));
 function cmpMap(s, all) {
-  const metric = METRICS[S.metric] ? S.metric : "overall";
-  const missing = all.filter((x) => !S.data.get("geo:" + x.origin) && !AUTO.get(x.origin)?.place);
   const area = S.data.get("area:" + s.origin);
-  return `<div class="metrics">${Object.entries(METRICS).map(([k, l]) => `<button data-metric="${k}" aria-pressed="${k === metric}">${l}</button>`).join("")}</div>
-    <div id="map" class="map tall" role="region" aria-label="Map of ${esc(s.name)} and its competitors"></div>
-    <div class="legend3"><span class="s-pass"><i></i>85+</span><span class="s-part"><i></i>65–84</span><span class="s-fail"><i></i>under 65</span><span class="s-none"><i></i>not scanned</span></div>
-    ${area ? `<div class="legend3 heat"><b>Your Google Maps rank, by town:</b><span class="s-pass"><i></i>top 3</span><span class="s-part"><i></i>4–10</span><span class="s-fail"><i></i>11+ or not shown</span></div>
-      <h2 class="sec">Where you show up <small>${when(area.t)}</small></h2>${areaTowns(area)}
+  const missing = all.filter((x) => !S.data.get("geo:" + x.origin) && !AUTO.get(x.origin)?.place), unrated = unratedOf(s, all);
+  return `${scoreMapHtml("map", s.name, { metric: S.metric, view: S.mapView, area, tall: true })}
+    ${unrated.length ? `<div class="btns stack"><button id="rateall"${S.ratingAll ? " disabled" : ""}>${S.ratingAll ? esc(S.ratingAll) : `Rate the other ${unrated.length} competitor website${unrated.length === 1 ? "" : "s"}`}</button></div>` : ""}
+    ${missing.length ? `<h2 class="sec">Not on the map yet <small>${missing.length}</small></h2>
+      <p class="lede">Type an address or town for any of them${canSearch() ? ", or let the app find them on Google Maps" : ""}.</p>
+      <div class="ba-list">${missing.map((x) => `<form class="ba-row locrow" data-loc="${esc(x.origin)}"><span class="nm"><b>${esc(x.name)}</b><small>${esc(hostOf(x.origin))}</small></span><span class="row"><input class="search" placeholder="Address or town" aria-label="Location of ${esc(x.name)}"><button>Set</button></span></form>`).join("")}</div>
+      <div class="btns stack"><button id="locate">${canSearch() ? "Find them on Google Maps" : "Look up the addresses their sites give"}</button></div>` : ""}
+    ${area ? `<h2 class="sec">Where you show up <small>${when(area.t)}</small></h2>${areaTowns(area)}
       ${canSearch() ? `<div class="btns stack"><button id="areascan">Scan the area again</button></div>` : ""}`
-      : `<div class="emptybox"><b>See where you show up</b><p>Searches Google Maps in the towns around ${esc(s.name)}, across county and state lines, and colours the map by where you rank in each. Competitors that show up are rated and pinned.</p>${canSearch() ? `<div class="btns"><button id="areascan" class="primary">Scan the area</button></div>` : `<p class="unknowns">Needs the Android app (it searches Google Maps on the phone).</p>`}</div>`}
-    ${missing.length ? `<div id="mapmissing" class="emptybox"><b>${missing.length} not on the map yet</b><p>${missing.map((x) => esc(x.name)).join(", ")}. Press Find locations to look up the addresses their sites give, or set one in a site's Settings.</p><div class="btns"><button id="locate" class="primary">Find locations</button></div></div>` : ""}`;
+      : `<div class="emptybox"><b>See where you show up</b><p>Searches Google Maps in the towns around ${esc(s.name)}, across county and state lines, and colours the map by where you rank in each. Competitors that show up are rated and pinned.</p>${canSearch() ? `<div class="btns"><button id="areascan" class="primary">Scan the area</button></div>` : `<p class="unknowns">Needs the Android app (it searches Google Maps on the phone).</p>`}</div>`}`;
 }
+/** Save a place for a site (geo:<origin>) and sync it. */
+async function saveGeo(origin, g) { S.data.set("geo:" + origin, { ...g, t: new Date().toISOString() }); await putData(["geo:" + origin]); }
 async function bindMap(s, all) {
-  document.querySelectorAll("[data-metric]").forEach((b) => (b.onclick = () => { S.metric = b.dataset.metric; render(); }));
   if ($("areascan")) $("areascan").onclick = () => findCompetitors(s.origin);
-  const draw = () => {
-    const area = S.data.get("area:" + s.origin);
-    const pins = all.map((x) => ({ x, g: S.data.get("geo:" + x.origin) || AUTO.get(x.origin)?.place })).filter((r) => r.g).map(({ x, g }) => ({ origin: x.origin, name: x.name, lat: g.lat, lng: g.lng, scores: lastPoint(x.origin), me: x.origin === s.origin }));
-    // The area scan's other businesses (no website, or not rated) as small pins, so the map shows everyone who ranks,
-    // and your own place from the scan when the site doesn't state one.
-    return drawMap($("map"), withArea(pins, area, { origin: s.origin, name: s.name, scores: lastPoint(s.origin) }), METRICS[S.metric] ? S.metric : "overall", (o) => o && S.sites.has(o) && openSite(o), { heat: area?.towns || null }).catch((e) => notice(`Couldn't draw the map: ${esc(e.message || e)}`));
-  };
-  draw();
-  const locate = async () => {
-    $("locate").disabled = true; $("locate").textContent = "Looking up addresses…";
+  if ($("rateall")) $("rateall").onclick = () => rateAll(s, all);
+  const area = S.data.get("area:" + s.origin);
+  const pins = all.map((x) => ({ x, g: S.data.get("geo:" + x.origin) || AUTO.get(x.origin)?.place })).filter((r) => r.g).map(({ x, g }) => ({ origin: x.origin, name: x.name, lat: g.lat, lng: g.lng, scores: lastPoint(x.origin), me: x.origin === s.origin }));
+  // The area scan's other businesses (no website, or not rated) as small pins, so the map shows everyone who ranks,
+  // and your own place from the scan when the site doesn't state one.
+  showScoreMap(document, "map", { pins: withArea(pins, area, { origin: s.origin, name: s.name, scores: lastPoint(s.origin) }), area, metric: S.metric, view: S.mapView, missingNote: false,
+    onMetric: (k) => (S.metric = k), onView: (v) => (S.mapView = v), onOpen: (o) => S.sites.has(o) && openSite(o) });
+  // A location typed for one business.
+  document.querySelectorAll("[data-loc]").forEach((f) => (f.onsubmit = async (e) => {
+    e.preventDefault();
+    const v = f.querySelector("input").value.trim(); if (!v) return;
+    const g = await geocode(v).catch(() => null);
+    if (!g) return toast("Couldn't find that place. Try “Town, ST”");
+    await saveGeo(f.dataset.loc, { ...g, label: v, src: "you" });
+    lastScreen = null; render();
+  }));
+  // The rest: the address each site gives, then (on the phone) the business's own Google Maps listing.
+  const town = locationsOf(bizInfo(s.origin))[0] || "";
+  const locate = async (quiet = false) => {
+    const btn = $("locate"); if (!btn) return;
+    btn.disabled = true; btn.textContent = "Looking them up…";
     let found = 0;
-    const keys = [];
-    for (const x of all.filter((y) => !S.data.get("geo:" + y.origin))) {
-      const ent = scanOf(x.origin)?.entity;
-      let g = ent?.lat != null ? { lat: ent.lat, lng: ent.lng, label: ent.address || ent.name || hostOf(x.origin) } : null;
-      if (!g && ent?.address) g = await geocode(ent.address).catch(() => null);
-      if (g) { S.data.set("geo:" + x.origin, { ...g, src: "site", t: new Date().toISOString() }); keys.push("geo:" + x.origin); found++; }
+    for (const x of all.filter((y) => !S.data.get("geo:" + y.origin) && !AUTO.get(y.origin)?.place)) {
+      let g = await placeFromEntity(scanOf(x.origin)?.entity).catch(() => null);
+      if (g) g.src = "site";
+      if (!g && canSearch() && !quiet) {
+        if ($("locate")) $("locate").textContent = `Searching Google Maps for ${x.name}…`;
+        const r = await searchMaps(`${x.name} ${town}`.trim(), readGoogle).catch(() => null);
+        const hit = [r?.business, ...(r?.places || [])].filter((p) => p?.lat != null).find((p) => (p.website && sameDomain(p.website, x.origin)) || namesBusiness(p.name, x.name) || namesBusiness(x.name, p.name));
+        if (hit) g = { lat: hit.lat, lng: hit.lng, label: hit.address || hit.name, src: "maps" };
+      }
+      if (g) { await saveGeo(x.origin, g); found++; }
     }
-    if (keys.length) await putData(keys);
-    toast(found ? `Placed ${found} on the map` : "None of them state an address. Set one in a site's Settings");
+    if (!quiet || found) toast(found ? `Placed ${found} on the map` : "Couldn't find them. Type an address for each one");
     lastScreen = null; render();
   };
-  if ($("locate")) $("locate").onclick = locate;
-  // The first time a business's map opens, look up the missing places by itself.
+  if ($("locate")) $("locate").onclick = () => locate(false);
+  // The first time a business's map opens, place the ones whose sites give an address, by itself (no Google search).
   S.located = S.located || new Set();
-  if ($("locate") && !S.located.has(s.origin)) { S.located.add(s.origin); locate(); }
+  if ($("locate") && !S.located.has(s.origin)) { S.located.add(s.origin); locate(true); }
+}
+
+/**
+ * Rate every competitor website that has no score yet. Tracked ones keep the scan; the ones found by the business
+ * audit or the area scan get the scores saved with that audit or scan.
+ */
+async function rateAll(s, all) {
+  if (S.ratingAll) return;
+  const list = unratedOf(s, all);
+  keepRunning(`Rating ${list.length} competitor websites`, "Keeps going in the background. This goes away when it's done.");
+  const keys = new Set();
+  try {
+    for (const [i, x] of list.entries()) {
+      S.ratingAll = `Rating ${x.name} (${i + 1} of ${list.length})…`;
+      if ($("rateall")) { $("rateall").textContent = S.ratingAll; $("rateall").disabled = true; }
+      const r = await rateSite(x.origin + "/", { psi: false }).catch(() => null);
+      if (!r?.scores) continue;
+      const scores = { overall: r.scores.overall, seo: r.scores.seo, aeo: r.scores.aeo, geo: r.scores.geo };
+      if (S.sites.has(x.origin)) { await keepScan(x.origin, scanFrom(r, x.origin)); continue; }
+      for (const k of ["area:", "baudit:"]) for (const c of S.data.get(k + s.origin)?.competitors || []) if (c.origin === x.origin) { c.scores = scores; keys.add(k + s.origin); }
+      AUTO.set(x.origin, { ...AUTO.get(x.origin), point: { ...scores, t: new Date().toISOString() } });
+    }
+    if (keys.size) await putData([...keys]);
+    toast("Competitors rated");
+  } finally { S.ratingAll = null; stopKeepRunning(); lastScreen = null; render(); }
 }
 
 /** AI answers: who ChatGPT recommends for this business's searches. */
@@ -1055,33 +1110,40 @@ function render() {
 
 // The opening: the launch screen's mark (same size, same place) gives a beat, turns and flies into the header logo
 // while the black lifts off the app. Starts only once the app is drawn, so it's always seen.
-function intro() {
+/** The opening: the mark pulses until the saved data is loaded and drawn (ready), then flies to the header. */
+function intro(ready) {
   const box = $("intro");
   const end = () => { box?.remove(); document.body.classList.remove("opening"); };
   if (!box || reduced || !box.animate) return end();
   const mark = box.querySelector(".intromark"), logo = document.querySelector(".brand .logo");
   const a = mark.getBoundingClientRect(), b = logo.getBoundingClientRect();
   const dx = b.left + b.width / 2 - (a.left + a.width / 2), dy = b.top + b.height / 2 - (a.top + a.height / 2), s = b.width / a.width;
-  mark.querySelector(".im-core").animate([{ transform: "scale(1)" }, { transform: "scale(1.22)", offset: .45 }, { transform: "scale(1)" }], { duration: 460, easing: "ease-in-out" });
-  const fly = mark.animate([{ transform: "none" }, { transform: `translate(${dx}px, ${dy}px) rotate(90deg) scale(${s})` }],
-    { duration: 760, delay: 380, easing: "cubic-bezier(.65, 0, .25, 1)", fill: "forwards" });
-  box.querySelector(".introback").animate([{ opacity: 1 }, { opacity: 0 }], { duration: 520, delay: 640, easing: "ease-out", fill: "forwards" });
-  setTimeout(() => {
-    lastScreen = null; animateScreen();
-    $("mode").animate([{ transform: "translateY(110px)" }, { transform: "none" }], { duration: 560, easing: "cubic-bezier(.2, 1.25, .35, 1)" });
-  }, 700);
-  return fly.finished.then(end, end);
+  // Keeps pulsing while a big saved list loads, so the opening never sits still on black; it finishes the pulse it's in.
+  const PULSE = 520, pulse = mark.querySelector(".im-core").animate([{ transform: "scale(1)" }, { transform: "scale(1.22)", offset: .45 }, { transform: "scale(1)" }], { duration: PULSE, iterations: Infinity, easing: "ease-in-out" });
+  return Promise.resolve(ready).catch(() => {}).then(() => {
+    pulse.effect.updateTiming({ iterations: Math.max(1, Math.ceil((pulse.currentTime || 0) / PULSE)) });
+    return pulse.finished.catch(() => {});
+  }).then(() => {
+    const fly = mark.animate([{ transform: "none" }, { transform: `translate(${dx}px, ${dy}px) rotate(90deg) scale(${s})` }],
+      { duration: 760, easing: "cubic-bezier(.65, 0, .25, 1)", fill: "forwards" });
+    box.querySelector(".introback").animate([{ opacity: 1 }, { opacity: 0 }], { duration: 520, delay: 260, easing: "ease-out", fill: "forwards" });
+    setTimeout(() => {
+      lastScreen = null; animateScreen();
+      $("mode").animate([{ transform: "translateY(110px)" }, { transform: "none" }], { duration: 560, easing: "cubic-bezier(.2, 1.25, .35, 1)" });
+    }, 320);
+    return fly.finished.then(end, end);
+  });
 }
 
 let poll;
 async function start() {
   clearInterval(poll);
   $("mode").hidden = false; $("quickadd").hidden = false;
-  await loadCache();
-  S.local = !(await cloud.current());
-  render(); paintStatus();
-  // Fresh data waits until the opening and the screen's entrance are over, so a redraw never lands mid-animation.
-  if ($("intro")) await new Promise((go) => requestAnimationFrame(() => requestAnimationFrame(() => { const p = intro(); p ? p.then(() => setTimeout(go, 900)) : go(); })));
+  const ready = (async () => { await loadCache(); S.local = !(await cloud.current()); render(); paintStatus(); })();
+  // The opening plays while the saved data loads. Fresh data waits until the opening and the screen's entrance are
+  // over, so a redraw never lands mid-animation.
+  if ($("intro")) await new Promise((go) => requestAnimationFrame(() => requestAnimationFrame(() => { const p = intro(ready); p ? p.then(() => setTimeout(go, 900)) : ready.then(go, go); })));
+  else await ready;
   await pull({ quiet: false });
   // While the app is open: every 20 seconds, and whenever it comes back to the front.
   poll = setInterval(() => document.visibilityState === "visible" && pull(), 20000);

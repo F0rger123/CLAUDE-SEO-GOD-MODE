@@ -900,7 +900,7 @@ async function renderSync(el, mode = "") {
   if (s?.code) {
     const { phoneSeen } = await chrome.storage.local.get("phoneSeen");
     if (!el.isConnected) return;
-    el.innerHTML = `<div class="upd on"><p><b>On.</b> ${st?.error ? `Last try failed: ${esc(st.error)}.` : st ? `Last synced ${ago(st.at)}.` : "Syncing…"}</p>
+    el.innerHTML = `<div class="upd on"><p><b>On.</b> ${st?.paused ? esc(st.error) : st?.error ? `Last try failed: ${esc(st.error)}.` : st ? `Last synced ${ago(st.at)}.` : "Syncing…"}</p>
       ${s.user ? `<p>Signed in as <b id="acctname">${esc(s.user)}</b>. Sign in with it on your phone or another computer to see the same sites.</p>` : ""}
       <h3 class="pairhead">Pair your phone in 3 steps</h3>
       <ol class="steps">
@@ -925,7 +925,7 @@ async function renderSync(el, mode = "") {
       if ((await chrome.storage.local.get("phoneSeen")).phoneSeen) { clearInterval(pairPoll); ui.toast("Your phone is connected"); renderSync(el); }
     }, 4000);
     if (!s.user) $("acctsave").onclick = () => renderSync(el, "account");
-    $("syncnow").onclick = async () => { const r = await chrome.runtime.sendMessage({ type: "syncNow" }); ui.toast(r?.ok ? "Synced" : "Sync failed"); renderSync(el); };
+    $("syncnow").onclick = async () => { const r = await chrome.runtime.sendMessage({ type: "syncNow", force: true }); ui.toast(r?.ok ? "Synced" : r?.paused ? "Sync is paused for now" : "Sync failed"); renderSync(el); };
     $("syncoff").onclick = async () => { await chrome.runtime.sendMessage({ type: "syncStop" }); ui.toast("Sync is off here. Your data stays on this computer"); renderSync(el); };
     return;
   }

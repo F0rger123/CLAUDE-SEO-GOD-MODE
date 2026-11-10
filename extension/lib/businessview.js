@@ -13,7 +13,7 @@ const day = (iso) => new Date(iso).toLocaleDateString(undefined, { month: "short
 const host = (u) => { try { return new URL(u).hostname.replace(/^www\./, ""); } catch { return u; } };
 const STATUS = { listed: ["s-pass", "Listed"], missing: ["s-fail", "Not found"], unknown: ["", "Check yourself"] };
 const IMPACT = { 3: "Biggest", 2: "Big", 1: "Helps" };
-const TABS = { plan: "Plan", map: "Map", services: "Services", compare: "Compare", listings: "Listings", details: "Details" };
+const TABS = { plan: "Plan", services: "Services", compare: "Compare", listings: "Listings", details: "Details" };
 
 const ring = (n) => `<span class="ba-ring ${st(n)}"><svg viewBox="0 0 40 40" aria-hidden="true"><circle class="trk" cx="20" cy="20" r="17" pathLength="100"/>${n == null ? "" : `<circle class="val" cx="20" cy="20" r="17" pathLength="100" style="--v:${n}"/>`}</svg><b ${n == null ? "" : `data-count="${n}"`}>${n ?? "–"}</b><small>Business Score</small></span>`;
 const dot = (ok) => `<span class="dot ${ok == null ? "" : ok ? "s-pass" : "s-fail"}"></span>`;
@@ -26,7 +26,7 @@ export function auditHtml(r, { tracked = new Set() } = {}) {
   const people = [{ me: true, name: r.biz.name, origin: r.biz.origin, scores: r.me?.scores, reviews: r.me?.reviews, rating: r.me?.rating, pages: r.me?.pages, services: r.me?.services?.length },
     ...r.competitors.map((c) => ({ km: c.km ?? null, name: c.name, origin: c.origin, scores: c.scores, reviews: c.pack?.reviews ?? null, rating: c.pack?.rating ?? null, pages: c.pages, services: c.services?.length, position: c.position }))];
   const maxReviews = Math.max(1, ...people.map((p) => p.reviews || 0), ...(r.mapPack || []).map((x) => x.reviews || 0));
-  const counts = { plan: lv.length || issues.length, map: placed, services: m.gaps.length + m.only.length, compare: r.competitors.length, listings: `${listed}/${checked}`, details: r.consistency.filter((c) => c.ok === false).length };
+  const counts = { plan: lv.length || issues.length, services: m.gaps.length + m.only.length, compare: r.competitors.length, listings: `${listed}/${checked}`, details: r.consistency.filter((c) => c.ok === false).length };
 
   const plan = `${lv.length ? `<h2 class="sec">Do these first</h2><ol class="ba-levers">${lv.map((x, i) => `<li class="ba-lever i${x.impact}" style="--i:${i}">
         <div class="lv-top"><b>${esc(x.title)}</b><span class="lv-imp">${IMPACT[x.impact]}</span></div><p>${esc(x.detail)}</p>
@@ -37,7 +37,7 @@ export function auditHtml(r, { tracked = new Set() } = {}) {
       : `<p class="verdict">Nothing to fix in what could be checked.</p>`}`;
 
   const map = `<div class="ba-mapwrap"><div id="bamap" class="map" role="region" aria-label="Map of ${esc(r.biz.name)} and its competitors"></div></div>
-    <div class="legend3"><span class="s-pass"><i></i>85+</span><span class="s-part"><i></i>65–84</span><span class="s-fail"><i></i>under 65</span><span class="s-none"><i></i>no score</span></div>
+    <div class="legend3"><b>Website score:</b><span class="s-pass"><i></i>85+</span><span class="s-part"><i></i>65–84</span><span class="s-fail"><i></i>under 65</span><span class="s-none"><i class="sm"></i>not rated yet</span></div>
     <p class="unknowns">Colour is each site's Overall score; a bigger pin means more Google reviews. ${r.me?.place?.approx ? "Your pin is at your town's centre: add your address to the site's schema, or set it in Settings, to place it exactly. " : ""}${placed < people.length ? `${people.length - placed} not placed: ${people.filter((p, i) => !(i ? r.competitors[i - 1].place : r.me?.place)).map((p) => esc(p.name)).join(", ")} (no address on their site).` : ""}</p>`;
 
   const where = (r.searches || []).length ? `<h2 class="sec">Where you compete <small>${r.searches.length} searches</small></h2>
@@ -83,8 +83,9 @@ export function auditHtml(r, { tracked = new Set() } = {}) {
       r.verified.listingsRechecked ? `${r.verified.listingsRechecked} missing listing${r.verified.listingsRechecked === 1 ? "" : "s"} searched again${r.verified.foundOnSecondLook ? ` (${r.verified.foundOnSecondLook} found)` : ", still not found"}` : "",
       r.verified.dropped?.length ? `${r.verified.dropped.length} result${r.verified.dropped.length === 1 ? "" : "s"} left out: ${r.verified.dropped.map((d) => `${esc(d.name)} (${esc(d.why)})`).join("; ")}` : "Every competitor's website checked",
     ].filter(Boolean).join(" · ")}</span></div>` : ""}
+    <h2 class="sec">On the map <small>you and the competitors found, by website score</small></h2>${map}
     <div class="segs ba-tabs" role="tablist">${Object.entries(TABS).map(([k, l], i) => `<button role="tab" data-batab="${k}" aria-selected="${i === 0}">${l}<small>${counts[k]}</small></button>`).join("")}</div>
-    ${Object.entries({ plan, map, services, compare, listings: listingsTab, details }).map(([k, html], i) => `<section class="ba-pane" data-pane="${k}" ${i ? "hidden" : ""}>${html}</section>`).join("")}`;
+    ${Object.entries({ plan, services, compare, listings: listingsTab, details }).map(([k, html], i) => `<section class="ba-pane" data-pane="${k}" ${i ? "hidden" : ""}>${html}</section>`).join("")}`;
 }
 
 /** Wire up a drawn report. opts.onTrack(origin, name): a competitor's Track button. opts.onOpenSite(origin): a map pin's Open. */
@@ -97,11 +98,9 @@ export function bindAudit(root, r, { onTrack, onOpenSite } = {}) {
     requestAnimationFrame(step);
   };
   root.querySelectorAll("[data-count]").forEach(count);
-  let mapDrawn = false;
   const show = (tab) => {
     root.querySelectorAll("[data-batab]").forEach((b) => b.setAttribute("aria-selected", String(b.dataset.batab === tab)));
     root.querySelectorAll("[data-pane]").forEach((p) => { p.hidden = p.dataset.pane !== tab; if (!p.hidden) { p.classList.remove("in"); void p.offsetWidth; p.classList.add("in"); } });
-    if (tab === "map" && !mapDrawn) { mapDrawn = true; drawAuditMap(root, r, onOpenSite); }
   };
   root.querySelectorAll("[data-batab]").forEach((b) => (b.onclick = () => {
     show(b.dataset.batab);
@@ -116,6 +115,7 @@ export function bindAudit(root, r, { onTrack, onOpenSite } = {}) {
     b.replaceWith(Object.assign(document.createElement("small"), { className: "cmp-t", textContent: "Tracked" }));
   }));
   root.querySelector('[data-pane="plan"]')?.classList.add("in");
+  drawAuditMap(root, r, onOpenSite);
 }
 
 async function drawAuditMap(root, r, onOpenSite) {

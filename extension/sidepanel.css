@@ -586,3 +586,11 @@ input[role="switch"]:disabled { opacity: .4; cursor: default; }
 .metrics button { flex: 1; justify-content: center; }
 .metrics button[aria-pressed="true"] { background: var(--ink); color: var(--paper); border-color: var(--ink); }
 .legend3.heat b { color: var(--ink); font-weight: 650; }
+/* Score map controls (lib/scoremap.js): what to show, then what colours the pins. */
+.mapctl { display: grid; gap: 6px; margin-bottom: 8px; }
+.mapctl .metrics { margin: 0; }
+.mapview { display: flex; gap: 6px; }
+.mapview button { flex: 1; justify-content: center; font-size: 12.5px; }
+.mapview button[aria-pressed="true"] { background: var(--ink); color: var(--paper); border-color: var(--ink); }
+.legend3 b { color: var(--ink); font-weight: 650; }
+.legend3 i.sm { width: 6px; height: 6px; margin: 0 7px 0 2px; vertical-align: 1px; }

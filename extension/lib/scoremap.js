@@ -1,21 +1,26 @@
 /**
- * The score map shown with a scan (extension and Android app): the scanned site and its competitors where they are,
- * each pin coloured by the chosen score (Overall, SEO, AEO or GEO). With an area scan saved, each town searched glows
- * by where the business ranks there, and every business that ranks is pinned.
+ * The score map (extension and Android app): a site and its competitors where they are, each pin coloured by the
+ * chosen score (Overall, SEO, AEO or GEO). With an area scan saved, each town searched glows by where the business
+ * ranks there, and every business that ranks is pinned.
+ *  - Show: everyone, just your rank (your pin and the towns), or just the competitors.
  *  - The site's place comes from a location set for it, its own schema (coordinates or address), or its area scan.
- *  - Switching the score redraws the map in place.
+ *  - Switching the score or the view redraws the map in place.
  */
 import { drawMap, geocode } from "./map.js";
 
 export const METRICS = { overall: "Overall", seo: "SEO", aeo: "AEO", geo: "GEO" };
+const VIEWS = { all: "Everyone", rank: "Just your rank", rivals: "Competitors" };
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
 
-/** The map block: score buttons, the map, the legends and a line for what isn't placed. id: the map element's id. */
-export function scoreMapHtml(id, name, { metric = "overall", area = null } = {}) {
-  return `<div class="metrics" data-mapfor="${id}">${Object.entries(METRICS).map(([k, l]) => `<button data-smetric="${k}" aria-pressed="${k === metric}">${l}</button>`).join("")}</div>
-    <div id="${id}" class="map" role="region" aria-label="Map of ${esc(name)} and its competitors, coloured by score"></div>
-    <div class="legend3"><span class="s-pass"><i></i>85+</span><span class="s-part"><i></i>65–84</span><span class="s-fail"><i></i>under 65</span><span class="s-none"><i></i>not scanned</span></div>
-    ${area ? `<div class="legend3 heat"><b>Your Google Maps rank, by town:</b><span class="s-pass"><i></i>top 3</span><span class="s-part"><i></i>4–10</span><span class="s-fail"><i></i>11+ or not shown</span></div>` : ""}
+/** The map block: view and score buttons, the map, the legends and a line for what isn't placed. id: the map element's id. */
+export function scoreMapHtml(id, name, { metric = "overall", view = "all", area = null, tall = false } = {}) {
+  view = area && VIEWS[view] ? view : "all";
+  return `<div class="mapctl" data-mapfor="${id}">
+      ${area ? `<div class="mapview" role="group" aria-label="Show on the map">${Object.entries(VIEWS).map(([k, l]) => `<button data-sview="${k}" aria-pressed="${k === view}">${l}</button>`).join("")}</div>` : ""}
+      <div class="metrics" role="group" aria-label="Colour pins by"${view === "rank" ? " hidden" : ""}>${Object.entries(METRICS).map(([k, l]) => `<button data-smetric="${k}" aria-pressed="${k === metric}">${l}</button>`).join("")}</div></div>
+    <div id="${id}" class="map${tall ? " tall" : ""}" role="region" aria-label="Map of ${esc(name)} and its competitors"></div>
+    <div class="legend3 pins"${view === "rank" ? " hidden" : ""}><b>Website score:</b><span class="s-pass"><i></i>85+</span><span class="s-part"><i></i>65–84</span><span class="s-fail"><i></i>under 65</span><span class="s-none"><i class="sm"></i>not rated yet</span></div>
+    ${area ? `<div class="legend3 heat"${view === "rivals" ? " hidden" : ""}><b>Your Google Maps rank, by town:</b><span class="s-pass"><i></i>top 3</span><span class="s-part"><i></i>4–10</span><span class="s-fail"><i></i>11+ or not shown</span></div>` : ""}
     <p class="unknowns" id="${id}note"></p>`;
 }
 
@@ -43,26 +48,36 @@ export function withArea(pins, area, me) {
 
 /**
  * Draw the map into the block scoreMapHtml made. pins: [{ origin, name, lat, lng, scores, me, note }]. missing: names
- * not placed. onMetric(k): the score was switched (to remember it). onOpen(origin): a pin's Open button.
+ * not placed. onMetric(k) / onView(k): a button was pressed (to remember it). onOpen(origin): a pin's Open button.
  */
-export function showScoreMap(root, id, { pins, area = null, metric = "overall", missing = [], approx = false, onMetric, onOpen }) {
+export function showScoreMap(root, id, { pins, area = null, metric = "overall", view = "all", missing = [], approx = false, missingNote = true, onMetric, onView, onOpen }) {
   const el = root.querySelector("#" + id);
   if (!el) return;
+  const any = pins.length || area;
   // Nothing to place: no map, just the note on how to get the site on it.
-  el.hidden = !pins.length;
-  root.querySelectorAll(`[data-mapfor="${id}"], #${id} ~ .legend3`).forEach((x) => (x.hidden = !pins.length));
+  el.hidden = !any;
+  root.querySelectorAll(`[data-mapfor="${id}"], #${id} ~ .legend3`).forEach((x) => (x.hidden = x.hidden || !any));
   const note = root.querySelector(`#${id}note`);
   if (note) note.textContent = [
-    !pins.some((p) => p.me) ? "This site isn't on the map: it doesn't state its address. Add LocalBusiness schema with the address, or set its location." : "",
-    approx ? "Its pin is at its town's centre." : "",
-    missing.length ? `Not placed (no address on their site): ${missing.join(", ")}.` : "",
+    !pins.some((p) => p.me) ? "You aren't on the map: your site doesn't state its address. Add LocalBusiness schema with the address, or set your location." : "",
+    approx ? "Your pin is at your town's centre." : "",
+    missingNote && missing.length ? `Not placed (no address found): ${missing.join(", ")}.` : "",
     !pins.some((p) => !p.me) ? "Add competitors to see them here." : "",
   ].filter(Boolean).join(" ");
-  const draw = (k) => drawMap(el, pins, k, (o) => o && onOpen?.(o), { focusKm: area ? 0 : 60, heat: area?.towns || null }).catch(() => {});
-  root.querySelectorAll(`[data-mapfor="${id}"] [data-smetric]`).forEach((b) => (b.onclick = () => {
-    root.querySelectorAll(`[data-mapfor="${id}"] [data-smetric]`).forEach((x) => x.setAttribute("aria-pressed", String(x === b)));
-    onMetric?.(b.dataset.smetric);
-    draw(b.dataset.smetric);
+  let k = METRICS[metric] ? metric : "overall", v = area && VIEWS[view] ? view : "all";
+  const draw = () => drawMap(el, v === "rank" ? pins.filter((p) => p.me) : pins, k, (o) => o && onOpen?.(o),
+    { focusKm: area ? 0 : 60, heat: v === "rivals" ? null : area?.towns || null }).catch(() => {});
+  const ctl = root.querySelector(`[data-mapfor="${id}"]`);
+  const press = (sel, b) => ctl.querySelectorAll(sel).forEach((x) => x.setAttribute("aria-pressed", String(x === b)));
+  ctl?.querySelectorAll("[data-smetric]").forEach((b) => (b.onclick = () => { press("[data-smetric]", b); k = b.dataset.smetric; onMetric?.(k); draw(); }));
+  ctl?.querySelectorAll("[data-sview]").forEach((b) => (b.onclick = () => {
+    press("[data-sview]", b); v = b.dataset.sview; onView?.(v);
+    // Just your rank: the score buttons and pin legend don't apply; Competitors: the town colours don't.
+    ctl.querySelector(".metrics").hidden = v === "rank";
+    const pl = root.querySelector(`#${id} ~ .legend3.pins`), hl = root.querySelector(`#${id} ~ .legend3.heat`);
+    if (pl) pl.hidden = v === "rank";
+    if (hl) hl.hidden = v === "rivals";
+    draw();
   }));
-  draw(METRICS[metric] ? metric : "overall");
+  draw();
 }

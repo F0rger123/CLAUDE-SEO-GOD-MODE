@@ -1,5 +1,15 @@
 # Changelog
 
+## Unreleased (2026-11-10): clearer maps, editing sites, sync paused gracefully
+
+- **Smoother opening on the phone:** the mark keeps pulsing while your saved sites load, then flies to the header. Before, it sat still on black while a big saved list loaded, which looked like a black flash.
+- **Sync paused, not broken:** when the online database's free monthly allowance is used up, the app says "Sync paused" instead of the server's error, keeps everything on the device, and checks again every 30 minutes instead of every 20 seconds. The extension does the same.
+- **Map views:** Everyone, Just your rank (your pin and each town's rank) or Competitors. Businesses not rated yet are small plain dots, not grey dashes; towns where you aren't in the top 20 say "20+".
+- **Your area and beyond:** the town list is split into your county and the other counties and states.
+- **Business audit:** the map shows straight away, above the sections.
+- **Compare:** a business with no address gets a box to type its address or town, and "Find them on Google Maps" looks up the rest. "Rate the other N competitor websites" rates every competitor without a score; the area scan now rates up to 10 by itself.
+- **Edit a site:** an Edit button on every site changes its name and what it is (my business, client, competitor, just in general).
+
 ## Unreleased (2026-11-06): business details filled in accurately
 
 - **Score map with every scan:** a whole-site scan, in the Chrome extension or the Android app, now opens with a map of the site and its competitors, each pin coloured by Overall, SEO, AEO or GEO (switch with the buttons above it). The site is placed from a location set for it or the address in its own schema; an area scan made on the phone adds every business that ranks and colours each town by your rank. Locations and area scans now sync to the extension.

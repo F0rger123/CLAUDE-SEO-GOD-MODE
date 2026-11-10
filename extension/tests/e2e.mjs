@@ -151,7 +151,7 @@ assert.match(bs.summary, /^This site /); assert.match(bs.summary, /Biggest wins:
 assert.match(bs.summary, /fix prompt/); assert.match(gs.summary, /This site (looks great|looks good)/);
 // The score map shows with the scan; a site that states no address says how to get on it.
 await bs.panel.waitForFunction(() => !/Placing it/.test(document.getElementById("smbox")?.textContent || "Placing it"), null, { timeout: 20000 });
-assert.match(await bs.panel.$eval("#smbox", (e) => e.textContent), /isn't on the map: it doesn't state its address/);
+assert.match(await bs.panel.$eval("#smbox", (e) => e.textContent), /aren't on the map: your site doesn't state its address/);
 assert.equal(await bs.panel.$eval('#tabs [data-tab="prompt"]', (e) => e.textContent), "Fix prompt");
 await noClaude(bs.panel, "site view");
 await bs.panel.click('#tabs button[data-tab="issues"]');
@@ -346,7 +346,7 @@ const auditText = await cp.$eval("#sub", (e) => e.textContent);
 assert.match(auditText, /Business Score/); assert.match(auditText, /Not listed on Yelp/); assert.match(auditText, /Summit Ridge Roofing/);
 assert.match(auditText, /Profile is claimed by the owner/); assert.match(auditText, /Check Bing Places/);
 assert.match(auditText, /Get more Google reviews/, "the plan leads with the biggest lever"); assert.match(auditText, /You have 14 reviews/);
-await cp.click('[data-batab="map"]');
+// The audit's map shows straight away, without opening a tab.
 await cp.waitForSelector("#bamap .pin.me", { timeout: 20000 });
 await cp.click('[data-batab="services"]');
 assert.match(await cp.$eval('[data-pane="services"]', (e) => e.textContent), /They offer, you don't/);
@@ -724,8 +724,14 @@ assert.match(await phone.$eval("#view", (e) => e.textContent), /Leaderboard.*of/
 await phone.click('[data-ctab="map"]');
 await phone.waitForSelector('.pin[data-pin="' + badBase + '"]', { timeout: 15000 }).catch(async (e) => { console.log("phone errors:", phoneErrors.slice(-5)); console.log("map debug:", await phone.evaluate(() => ({ notice: document.getElementById("notice").textContent, map: document.getElementById("map")?.innerHTML.slice(0, 300), pins: document.querySelectorAll(".pin").length, view: document.getElementById("view").textContent.slice(0, 300) }))); throw e; });
 assert.ok(await phone.$('.pin.s-pass, .pin.s-part, .pin.s-fail'), "pins are coloured by score");
-await phone.click('[data-metric="geo"]');
+await phone.click('[data-smetric="geo"]');
 await phone.waitForSelector(".pin");
+// Just your rank: only your pin (and the towns, when the area was scanned).
+if (await phone.$('[data-sview="rank"]')) {
+  await phone.click('[data-sview="rank"]');
+  await phone.waitForFunction(() => document.querySelectorAll("#map .pin").length === 1 && document.querySelector("#map .pin.me"));
+  await phone.click('[data-sview="all"]');
+}
 await phone.waitForTimeout(1300); await phone.screenshot({ path: path.join(repo, "assets", "mobile-map.png") });
 await phone.click('[data-ctab="ai"]');
 await phone.click("#askai");
@@ -755,7 +761,6 @@ await phone.click('[data-batab="listings"]');
 assert.match(await phone.$eval('[data-pane="listings"]', (e) => e.textContent), /Found on Google · view · important/); assert.match(await phone.$eval('[data-pane="listings"]', (e) => e.textContent), /Linked from your website/);
 await phone.click('[data-batab="details"]');
 assert.match(await phone.$eval('[data-pane="details"]', (e) => e.textContent), /Opening hours set/);
-await phone.click('[data-batab="map"]');
 await phone.waitForSelector("#bamap .pin.me", { timeout: 20000 });
 await phone.waitForTimeout(1300); await phone.screenshot({ path: path.join(repo, "assets", "mobile-audit-map.png") });
 await phone.click('[data-batab="services"]');
@@ -798,6 +803,11 @@ assert.match(areaText, /Valley Electric: an electrician, not the same line of wo
 await phone.click("#fmap");
 await phone.waitForSelector(".heatlbl");
 assert.match(await phone.$eval("#view", (e) => e.textContent), /Where you show up/);
+assert.match(await phone.$eval("#view", (e) => e.textContent), /Your area/);
+await phone.click('[data-sview="rank"]');
+await phone.waitForFunction(() => document.querySelectorAll("#map .pin").length === 1 && document.querySelector("#map .heatlbl"));
+await phone.waitForTimeout(900); await phone.screenshot({ path: path.join(os.tmpdir(), "sgm-area-rank.png"), fullPage: true });
+await phone.click('[data-sview="all"]');
 await phone.click('#mode [data-tab="sites"]'); await phone.click(`[data-open="${badBase}"]`);
 // A General site, linked to a business. A server without that site type yet still takes the rest and keeps it waiting.
 sb.flags.oldRoles = true;

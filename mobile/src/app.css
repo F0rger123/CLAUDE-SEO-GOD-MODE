@@ -219,3 +219,7 @@ body.opening .brand .logo { opacity: 0; }
 .qd-note { display: flex; align-items: center; gap: 8px; margin: 0 0 8px; font-size: 12.5px; color: var(--muted); }
 .sweep.mini { width: 16px; height: 16px; border-width: 2px; }
 .ba-row.pick small + small { margin-top: 1px; }
+/* A location typed for a business that isn't on the map yet. */
+.ba-row.locrow { display: grid; grid-template-columns: 1fr; gap: 6px; }
+.ba-row.locrow .row { display: flex; gap: 6px; }
+.ba-row.locrow input { flex: 1; min-width: 0; }

@@ -81,7 +81,7 @@ chrome.runtime.onMessage.addListener((msg, sender, reply) => {
       case "syncOverlay": return { on: await syncOverlay(!!msg.on) };
       case "checkNow": return runDaily(true);
       case "syncStart": return startSync();
-      case "syncNow": return syncNow();
+      case "syncNow": return syncNow({ force: !!msg.force });
       case "syncStop": await stopSync(); return { ok: true };
       default: return { error: "unknown" };
     }

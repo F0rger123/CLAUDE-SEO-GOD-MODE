@@ -32,6 +32,9 @@ export function serverError(res, j, what) {
     return Object.assign(new Error("The sync server isn't set up yet: its database script hasn't been run."), { notReady: true });
   // 23514: a check rule refused the row. Today that only means the "General" site type's database script hasn't been run.
   if (j.code === "23514") return Object.assign(new Error("General sites can't sync until the sync server's newest database script is run."), { needsUpdate: true });
+  // The online database's host turned it off for now (free monthly limit used up). Nothing is lost; it comes back.
+  if (res.status === 402 || /egress|quota|restricted|exceed/i.test(j.message || ""))
+    return Object.assign(new Error("Sync is paused for now: the online database used up its free monthly allowance. Everything stays saved on this device."), { paused: true });
   return new Error(j.message || `${what} (${res.status})`);
 }
 

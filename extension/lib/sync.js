@@ -40,7 +40,7 @@ export function onStorageChange(changes, area) {
 }
 
 async function status(e) {
-  await chrome.storage.local.set({ syncStatus: { at: Date.now(), error: e ? String(e.message || e) : null } });
+  await chrome.storage.local.set({ syncStatus: { at: Date.now(), error: e ? String(e.message || e) : null, paused: !!e?.paused } });
   if (e?.signedOut) await chrome.alarms.clear("sync");
 }
 
@@ -123,9 +123,12 @@ export async function pull() {
 }
 
 /** Push anything waiting, then pull. Used by the alarm and the panel's "Sync now". */
-export async function syncNow() {
+export async function syncNow({ force = false } = {}) {
+  // Paused by the database host: try again at most every 30 minutes instead of every minute.
+  const { syncStatus: last } = await chrome.storage.local.get("syncStatus");
+  if (!force && last?.paused && Date.now() - last.at < 30 * 60e3) return { ok: false, error: last.error, paused: true };
   try { await push(); const n = await pull(); return { ok: true, n }; }
-  catch (e) { await status(e); return { ok: false, error: String(e.message || e) }; }
+  catch (e) { await status(e); return { ok: false, error: String(e.message || e), paused: !!e.paused }; }
 }
 
 /** Right after turning sync on (new code or one from another device): send everything, fetch everything, and sync every minute from then on. */
@@ -133,7 +136,7 @@ export async function startSync() {
   await chrome.storage.local.remove(["syncState", "phoneSeen"]);
   try { await pushAll(); } catch (e) { await status(e); return { ok: false, error: String(e.message || e) }; }
   await chrome.alarms.create("sync", { periodInMinutes: 1 });
-  return syncNow();
+  return syncNow({ force: true });
 }
 
 export async function stopSync() {
