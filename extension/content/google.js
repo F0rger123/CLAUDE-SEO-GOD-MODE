@@ -189,7 +189,10 @@
     const launch = el("button", "launch");
     launch.append(el("i"), el("span", "", "SEO God Mode"));
     const own = tracked.filter((s) => s.role !== "competitor");
-    if (own.length) launch.append(el("b", mine ? posCls(mine.pos) : "bad", mine ? `${mine.name}: #${mine.pos}` : `${own[0].name}: not in top ${list.length}`));
+    // "Not in the top 10" only for a search about one of your sites (its keywords or what it does), not any search.
+    const missing = !mine && own.find((s) => (res?.about || []).includes(s.origin));
+    if (mine) launch.append(el("b", posCls(mine.pos), `${mine.name}: #${mine.pos}`));
+    else if (missing) launch.append(el("b", "bad", `${missing.name}: not in top ${list.length}`));
     launch.title = "Who ranks for this search and why";
     launch.addEventListener("click", () => open(null));
     lroot.append(wrap(launch));

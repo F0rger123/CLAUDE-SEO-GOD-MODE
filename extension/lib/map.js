@@ -90,3 +90,35 @@ export async function drawMap(el, pins, metric, onOpen, { focusKm = 0, heat = nu
   else if (layer.length) map.fitBounds(layer, { padding: [36, 36], maxZoom: 14 });
   else map.setView([39.8, -98.6], 3);
 }
+
+/**
+ * A map to pick an area: a circle you place with a tap (or by dragging its centre) and size with setKm. onPick({ lat,
+ * lng, km }) runs after each change. Returns { setKm(km), setCenter(lat, lng) }, or null when a newer map replaced it.
+ */
+export async function drawPicker(el, { center, km, onPick }) {
+  const mine = ++drawing;
+  L = L || (await import("./vendor/leaflet/leaflet-src.esm.js"));
+  if (mine !== drawing) return null;
+  el = document.getElementById(el.id) || el;
+  if (map) { map.remove(); map = null; }
+  if (!el.isConnected) return null;
+  map = L.map(el, { zoomControl: false, attributionControl: true });
+  L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png", { maxZoom: 19, attribution: "© OpenStreetMap" }).addTo(map);
+  L.control.zoom({ position: "bottomright" }).addTo(map);
+  // A circle needs the map placed before it can measure itself.
+  map.setView([center.lat, center.lng], 10);
+  const css = getComputedStyle(document.documentElement), ink = css.getPropertyValue("--pass").trim() || "#15803d";
+  const circle = L.circle([center.lat, center.lng], { radius: km * 1000, color: ink, weight: 2, fillColor: ink, fillOpacity: 0.15 }).addTo(map);
+  const dot = L.marker([center.lat, center.lng], { draggable: true, title: "Centre: drag me, or tap the map",
+    icon: L.divIcon({ className: "", iconSize: [22, 22], iconAnchor: [11, 11], html: `<span class="pickdot"></span>` }) }).addTo(map);
+  const fit = () => map.fitBounds(circle.getBounds(), { padding: [20, 20] });
+  const changed = () => { const c = dot.getLatLng(); onPick?.({ lat: c.lat, lng: c.lng, km: circle.getRadius() / 1000 }); };
+  const move = (ll) => { dot.setLatLng(ll); circle.setLatLng(ll); };
+  map.on("click", (e) => { move(e.latlng); changed(); });
+  dot.on("drag", () => circle.setLatLng(dot.getLatLng()));
+  dot.on("dragend", changed);
+  // In a sheet that's still sliding open, measure again once it's settled.
+  setTimeout(() => { if (map) { map.invalidateSize(); fit(); } }, 350);
+  fit();
+  return { setKm: (k) => { circle.setRadius(k * 1000); fit(); changed(); }, setCenter: (lat, lng) => { move([lat, lng]); fit(); changed(); } };
+}

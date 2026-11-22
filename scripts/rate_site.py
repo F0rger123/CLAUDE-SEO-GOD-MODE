@@ -138,28 +138,6 @@ def psi_score(site: str, enabled: bool):
     return r, ""
 
 
-def perf_proxy(home_html: str, pages: list[dict]) -> tuple[float, list[str]]:
-    """Estimated performance from page structure when PageSpeed isn't available. INFERRED, not Core Web Vitals."""
-    head = (re.search(r"<head[^>]*>(.*?)</head>", home_html, re.S | re.I) or [None, ""])[1]
-    blocking = [s for s in re.findall(r"<script\b[^>]*\bsrc=[^>]*>", head, re.I)
-                if not re.search(r"\b(async|defer)\b|type=[\"']module", s, re.I)]
-    css = re.findall(r"<link\b[^>]*rel=[\"']?stylesheet[^>]*>", head, re.I)
-    kb = len(home_html.encode("utf-8")) / 1024
-    imgs = [i for p in pages for i in p.get("images", []) if i.get("src")]
-    sized = share(imgs, lambda i: i.get("width") and i.get("height"))
-    modern = share(imgs, lambda i: re.search(r"\.(webp|avif|svg)(\?|$)", i["src"], re.I) or "/_next/image" in i["src"])
-    parts = {
-        "render-blocking scripts in <head> (≤2)": 1.0 if len(blocking) <= 2 else max(0, 1 - (len(blocking) - 2) / 8),
-        "stylesheets in <head> (≤4)": 1.0 if len(css) <= 4 else max(0, 1 - (len(css) - 4) / 8),
-        "homepage HTML weight (≤150 KB)": 1.0 if kb <= 150 else max(0, 1 - (kb - 150) / 450),
-        "images with width/height": 1.0 if sized is None else sized,
-        "modern image formats (WebP/AVIF/SVG)": 1.0 if modern is None else modern,
-    }
-    notes = [f"{len(blocking)} blocking script(s)", f"{len(css)} stylesheet(s)", f"{kb:.0f} KB HTML",
-             f"{'n/a' if sized is None else f'{sized:.0%}'} sized images", f"{'n/a' if modern is None else f'{modern:.0%}'} modern formats"]
-    return sum(parts.values()) / len(parts), notes
-
-
 # ---------------------------------------------------------------------------------------------- main
 
 def main():
@@ -356,10 +334,9 @@ def main():
         c.add("performance", "Mobile performance (PageSpeed Insights)", perf / 100, 10, f"PSI mobile {perf}/100; field: {fdesc}",
               "Compress/resize images, defer non-critical JS, preload the hero image, cache static assets.", impact="High")
     else:
-        ratio, notes = perf_proxy(home["body"], pages)
-        c.add("performance", "Performance (estimated; PageSpeed unavailable)", ratio, 10, f"PageSpeed {psi_note}. Proxy: {', '.join(notes)}",
-              "Defer non-critical scripts, size and compress images (WebP/AVIF), keep HTML light. Verify with PageSpeed Insights.",
-              tag="INFERRED", impact="High")
+        # No PageSpeed reading: speed isn't scored or listed as a fix (a guess from the page's code isn't a measurement).
+        c.add("performance", "Mobile performance (PageSpeed Insights)", None, 10, f"not measured: PageSpeed {psi_note}",
+              "Check it free at https://pagespeed.web.dev", impact="High")
 
     # ================================================================ AEO
     blockers = [f for f in ans["findings"] if f["area"] == "eligibility" and f["tag"] == "OBSERVED"]
@@ -478,7 +455,7 @@ def main():
                "Whether AI assistants cite the site today (needs prompt checks or a tracker)",
                "Google Business Profile completeness (manual check)"]
     if perf is None:
-        unknown.insert(0, f"Real Core Web Vitals: PageSpeed {psi_note}; performance shown is an estimate")
+        unknown.insert(0, f"Page speed (PageSpeed {psi_note}): check it free at pagespeed.web.dev")
     page_rows = [{"path": path_of(p["url"]), "title_len": len(p.get("title", "")), "desc_len": len(p.get("meta_description", "")),
                   "h1": len(p.get("h1", [])), "words": p.get("word_count", 0), "indexable": bool(p.get("indexable")),
                   "schema": ", ".join(p.get("jsonld_types", [])[:4]), "issues": sum(1 for x in c.checks if path_of(p["url"]) in x["pages"])}

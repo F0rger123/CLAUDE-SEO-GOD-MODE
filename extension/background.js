@@ -9,6 +9,7 @@
  * Messages are only accepted from this extension's own pages and content scripts.
  */
 import { recordPositions, trackedSites } from "./lib/track.js";
+import { terms } from "./lib/compete.js";
 import { getSettings as settings, runDaily, staleCode, syncOverlay } from "./lib/daily.js";
 import { history } from "./lib/proof.js";
 import { onStorageChange, startSync, stopSync, syncNow } from "./lib/sync.js";
@@ -66,7 +67,8 @@ chrome.runtime.onMessage.addListener((msg, sender, reply) => {
         const recorded = s.autoPositions ? await recordPositions({ query: String(msg.query || ""), organic, readAt: new Date().toISOString() }) : [];
         // Files updated on disk but old code still running: reload after answering, so the next search uses the new version.
         staleCode().then((v) => v && setTimeout(() => chrome.runtime.reload(), 1500));
-        return { recorded, tracked: await trackedSites() };
+        const tracked = await trackedSites();
+        return { recorded, tracked, about: await searchIsFor(String(msg.query || ""), tracked) };
       }
       case "open": {
         if (!sender.tab) return { error: "no tab" };
@@ -98,3 +100,21 @@ chrome.notifications?.onClicked.addListener(async (id) => {
   const mode = id === "sgm-update" ? "google" : "track";
   await chrome.storage.local.set({ mode, openMode: { mode, at: Date.now() } });
 });
+
+/**
+ * Which of your own sites a Google search is about: it shares the words of one of the site's keywords, what the
+ * business does or one of its services (two words, or the only word). A random search is about none of them, so the
+ * overlay doesn't say "not in the top 10" for it.
+ */
+async function searchIsFor(query, tracked) {
+  const stem = (w) => w.slice(0, 5), q = new Set(terms(query).map(stem));
+  const own = tracked.filter((s) => s.role !== "competitor");
+  const info = await chrome.storage.local.get(own.map((s) => "binfo:" + s.origin));
+  return own.filter((s) => {
+    const b = info["binfo:" + s.origin] || {};
+    return [...(s.keywords || []), b.category, ...(b.services || [])].some((p) => {
+      const ws = [...new Set(terms(p).map(stem))];
+      return ws.length && ws.filter((w) => q.has(w)).length >= Math.min(2, ws.length);
+    });
+  }).map((s) => s.origin);
+}

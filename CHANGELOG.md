@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased (2026-11-22): complete business prompt, plan where to rank, no speed guesses
+
+- **Complete business prompt:** every site's Overview (phone) and scan map (extension) has "Copy complete business prompt": the website's fixes, the business audit and the Google Maps rank town by town in one plan. It aims for first place where the business is second to tenth, a place in the towns where it doesn't show up, and protects the towns where it leads.
+- **Plan where to rank:** draw a circle on the map (tap to place it, drag the dot, slide to size it), see the towns inside, and copy a prompt that sets a new business up to rank there: Google Business Profile and service areas, website basics, one page per service, town pages only with real local details, listings and reviews.
+- **Page speed:** when Google's free PageSpeed service doesn't answer, speed is left out of the score and the fixes instead of guessed, so "Performance (estimated; PageSpeed unavailable)" no longer shows up as a top fix. No API key is asked for any more. Same in the skill's rate_site.py.
+- **Google results:** the overlay says "not in top 10" only when the search is about one of your sites (its keywords, what it does or its services), not for every search.
+
 ## Unreleased (2026-11-10): clearer maps, editing sites, sync paused gracefully
 
 - **Smoother opening on the phone:** the mark keeps pulsing while your saved sites load, then flies to the header. Before, it sat still on black while a big saved list loaded, which looked like a black flash.

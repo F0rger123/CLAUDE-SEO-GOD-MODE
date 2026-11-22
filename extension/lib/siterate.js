@@ -222,22 +222,6 @@ function checkPage(url, r) {
   return [row, fs];
 }
 
-/** rate_site.py perf_proxy() */
-function perfProxy(homeHtml, pages) {
-  const head = (homeHtml.match(/<head[^>]*>([\s\S]*?)<\/head>/i) || [null, ""])[1];
-  const blocking = (head.match(/<script\b[^>]*\bsrc=[^>]*>/gi) || []).filter((s) => !/\b(async|defer)\b|type=["']module/i.test(s));
-  const css = head.match(/<link\b[^>]*rel=["']?stylesheet[^>]*>/gi) || [];
-  const kb = new TextEncoder().encode(homeHtml).length / 1024;
-  const imgs = pages.flatMap((p) => p.images || []).filter((i) => i.src);
-  const sized = share(imgs, (i) => i.width && i.height);
-  const modern = share(imgs, (i) => /\.(webp|avif|svg)(\?|$)/i.test(i.src) || i.src.includes("/_next/image"));
-  const parts = [blocking.length <= 2 ? 1 : Math.max(0, 1 - (blocking.length - 2) / 8), css.length <= 4 ? 1 : Math.max(0, 1 - (css.length - 4) / 8),
-    kb <= 150 ? 1 : Math.max(0, 1 - (kb - 150) / 450), sized == null ? 1 : sized, modern == null ? 1 : modern];
-  const pct = (v) => (v == null ? "n/a" : Math.round(v * 100) + "%");
-  return [parts.reduce((a, b) => a + b, 0) / parts.length,
-    [`${blocking.length} blocking script(s)`, `${css.length} stylesheet(s)`, `${Math.round(kb)} KB HTML`, `${pct(sized)} sized images`, `${pct(modern)} modern formats`]];
-}
-
 async function psiScore(site, key) {
   try {
     const q = new URLSearchParams({ url: site, strategy: "mobile", category: "performance" });
@@ -276,7 +260,7 @@ const isLocal = (url) => /^(localhost|127\.|10\.|192\.168\.|\[::1\])|\.(local|lo
 // ------------------------------------------------------------------------------------------------ main
 /**
  * Rate a site exactly like `python scripts/rate_site.py <site>`.
- * opts: maxPages (30), psi (true: ask PageSpeed Insights, else the INFERRED proxy), psiKey (optional API key), onProgress(text).
+ * opts: maxPages (30), psi (true: ask PageSpeed Insights; without a reading speed is left unscored), psiKey (optional API key), onProgress(text).
  */
 export async function rateSite(siteUrl, { maxPages = 30, psi = true, psiKey = "", onProgress = () => {} } = {}) {
   const cache = new Map();
@@ -486,9 +470,9 @@ export async function rateSite(siteUrl, { maxPages = 30, psi = true, psiKey = ""
   const [perf, psiNote] = await psiPromise;
   if (perf != null) add("site-perf", "performance", "Mobile performance (PageSpeed Insights)", perf / 100, 10, `PSI mobile ${perf}/100`,
     "Compress/resize images, defer non-critical JS, preload the hero image, cache static assets.", "OBSERVED", "High");
-  else { const [ratio, notes] = perfProxy(home.body, ok);
-    add("site-perf", "performance", "Performance (estimated; PageSpeed unavailable)", ratio, 10, `PageSpeed ${psiNote}. Proxy: ${notes.join(", ")}`,
-      "Defer non-critical scripts, size and compress images (WebP/AVIF), keep HTML light. Verify with PageSpeed Insights.", "INFERRED", "High"); }
+  // No PageSpeed reading: speed isn't scored or listed as a fix (a guess from the page's code isn't a measurement).
+  else add("site-perf", "performance", "Mobile performance (PageSpeed Insights)", null, 10, `not measured: PageSpeed ${psiNote}`,
+    "Check it free at https://pagespeed.web.dev", "UNKNOWN", "High");
 
   // ---- AEO
   const blockers = findings.filter((f) => f.area === "eligibility" && f.tag === "OBSERVED");
@@ -591,7 +575,7 @@ export async function rateSite(siteUrl, { maxPages = 30, psi = true, psiKey = ""
   const unknown = ["Rankings, clicks, impressions and queries (needs Google Search Console)", "Whether pages are actually indexed (needs Search Console URL Inspection)",
     "Bing index coverage and Copilot/ChatGPT search traffic (needs Bing Webmaster Tools)", "Backlinks and brand mentions (needs a backlink data source)",
     "Whether AI assistants cite the site today (needs prompt checks or a tracker)", "Google Business Profile completeness (manual check)"];
-  if (perf == null) unknown.unshift(`Real Core Web Vitals: PageSpeed ${psiNote}; performance shown is an estimate`);
+  if (perf == null) unknown.unshift(`Page speed (PageSpeed ${psiNote}): check it free at pagespeed.web.dev`);
   return {
     site, host, rubric_version: RUBRIC_VERSION, pages_rated: ok.length, hit_page_limit: hitLimit, priority: tips.map((t) => t.id),
     scores: { overall, seo, aeo, geo, potential_after_top5: potential, ...Object.fromEntries(Object.entries(cats).map(([k, v]) => ["seo_" + k, v])) },

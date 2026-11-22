@@ -1,7 +1,8 @@
 import { collectPageFacts } from "./lib/collect.js";
 import { collectSiteFacts } from "./lib/site.js";
 import { CATS, CHECKS, grade, score } from "./lib/rubric.js";
-import { areaPrompt, fixAllPrompt, fixPrompt, metaFor } from "./lib/prompts.js";
+import { businessPrompt, fixAllPrompt, fixPrompt, metaFor } from "./lib/prompts.js";
+import { bindTarget, targetHtml } from "./lib/targetarea.js";
 import { rateSite, siteOrigins } from "./lib/siterate.js";
 import { potentials, summaryText } from "./lib/summary.js";
 import { compare, history, proofReport, saveScan, setBaseline } from "./lib/proof.js";
@@ -77,9 +78,7 @@ async function scan() {
     let scan;
     if (mode === "site") {
       // Same crawl, checks and scores as the skill's rate_site.py.
-      let psiKey = "";
-      try { psiKey = (await chrome.storage.local.get("psiKey")).psiKey || ""; } catch {}
-      const r = await rateSite(page.origin + "/", { onProgress: stage, psiKey });
+      const r = await rateSite(page.origin + "/", { onProgress: stage });
       scan = { mode, page, site, scores: r.scores, results: r.checks, priority: r.priority, kits: r.kits, unknown: r.unknown,
         pagesRated: r.pages_rated, hitLimit: r.hit_page_limit, rubricVersion: r.rubric_version, pages: r.pages, entity: r.entity || null };
     } else {
@@ -207,9 +206,6 @@ function renderOverview() {
       <span class="chip"><b>${s.pagesRated}</b> pages checked${s.hitLimit ? " (sample)" : ""}</span><span class="chip"><b>${s.pages.filter((p) => p.indexable).length}</b> indexable</span>
       <span class="chip">median <b>${s.pages.map((p) => p.words).sort((a, b) => a - b)[Math.floor(s.pages.length / 2)] || 0}</b> words</span>
       <span class="chip">Rubric <b>v${esc(s.rubricVersion)}</b>, same as the skill</span></div>
-      ${s.results.some((r) => r.id === "site-perf" && /quota/.test(r.detail)) ? `<form id="psikey" class="keyform"><label for="psi">PageSpeed's free shared quota is used up, so speed is an estimate. Add your own free
-        <a href="https://developers.google.com/speed/docs/insights/v5/get-started#APIKey" target="_blank" rel="noopener">PageSpeed API key</a> for real mobile scores. It stays on this computer.</label>
-        <div class="row2"><input id="psi" class="search" type="password" autocomplete="off" placeholder="API key"><button class="primary">Save key</button></div></form>` : ""}
       ${s.unknown?.length ? `<p class="unknowns">A public scan can't see: ${s.unknown.map(esc).join("; ")}.</p>` : ""}
       <h2 class="sec">Hosting and tech</h2><div id="techout"><p class="lede">Looking it up…</p></div>`
     : `<h2 class="sec">This page</h2><div class="chips">
@@ -310,7 +306,7 @@ async function renderScoreMap() {
   const t = await trackedFor(origin), o = t?.origin || origin;
   const rivals = t ? (await trackedSites()).filter((x) => x.competitorOf === o) : [];
   const keys = [o, ...rivals.map((x) => x.origin)].flatMap((x) => ["geo:" + x, "trend:" + x, "sitescans:" + x]);
-  const got = await chrome.storage.local.get([...keys, "area:" + o, "baudit:" + o, "binfo:" + o]);
+  const got = await chrome.storage.local.get([...keys, "area:" + o, "baudit:" + o, "binfo:" + o, "target:" + o]);
   const latest = (x) => { const h = got["trend:" + x] || []; return h[h.length - 1] || got["sitescans:" + x]?.[0]?.scores || null; };
   // Where this site is: a location set for it, else what its own schema says (looked up once, then kept).
   let me = got["geo:" + o];
@@ -331,11 +327,16 @@ async function renderScoreMap() {
   const area = got["area:" + o] || null;
   if (!$("smbox") || state.scan !== s) return;
   box.innerHTML = scoreMapHtml("smap", t?.name || new URL(o).hostname, { metric: state.metric, area });
-  if (area) {
-    box.insertAdjacentHTML("beforeend", `<div class="btns"><button id="areaprompt" class="primary">Copy ranking plan prompt</button></div>
-      <p class="unknowns">From the area scan made on your phone: grow the towns where you rank low without touching what makes you rank in the others.</p>`);
-    $("areaprompt").onclick = () => copy(areaPrompt({ biz: { ...(got["binfo:" + o] || {}), name: t?.name || new URL(o).hostname, origin: o }, area, scan: s.mode === "site" ? s : got["sitescans:" + o]?.[0] || null }), "Ranking plan prompt copied");
-  }
+  // The complete prompt (website, business audit, and towns when the phone scanned the area), and the area planner.
+  const biz = { ...(got["binfo:" + o] || {}), name: t?.name || new URL(o).hostname, origin: o }, siteScan = s.mode === "site" ? s : got["sitescans:" + o]?.[0] || null;
+  box.insertAdjacentHTML("beforeend", `<div class="btns"><button id="bizprompt" class="primary">Copy complete business prompt</button><button id="planarea">Plan where to rank</button></div>
+    <p class="unknowns">One plan for your AI coding assistant: the website's fixes${got["baudit:" + o] ? ", the business audit" : ""}${area ? " and your Google Maps rank town by town (get to first where you're close, show up where you don't, keep where you lead)" : ""}. Plan where to rank: draw the area you want on a map.</p>`);
+  $("bizprompt").onclick = () => copy(businessPrompt({ biz, scan: siteScan, audit: got["baudit:" + o] || null, area }), "Complete business prompt copied");
+  $("planarea").onclick = () => {
+    box.innerHTML = `<h3>Where do you want to rank?</h3>${targetHtml("t", { town: got["target:" + o]?.label || biz.locations?.[0] || "", km: got["target:" + o]?.km || 25 })}`;
+    bindTarget(box, "t", { start: got["target:" + o] || null, biz, scan: siteScan, copy: (x) => copy(x, "Prompt copied"),
+      onSave: (x) => t && chrome.storage.local.set({ ["target:" + o]: x }) });
+  };
   showScoreMap(box, "smap", { pins: area ? withAreaPins(pins, area, me ? null : { origin: o, name: t?.name || o, scores: s.scores }) : pins, area, metric: state.metric, missing, approx: me?.approx,
     onMetric: (k) => (state.metric = k), onOpen: (x) => window.open(x, "_blank", "noopener") });
 }
@@ -380,9 +381,6 @@ async function render() {
   bindCopy($("tab-overview"));
   showTech($("techout"), page.origin || new URL(page.url).origin);
   renderScoreMap().catch(() => { const b = $("smbox"); if (b) b.innerHTML = `<p class="lede">Couldn't draw the map.</p>`; });
-  const kf = $("psikey");
-  if (kf) kf.onsubmit = async (e) => { e.preventDefault(); const v = $("psi").value.trim(); if (!v) return;
-    await chrome.storage.local.set({ psiKey: v }); kf.remove(); toast("Key saved. Scan again for real speed scores"); };
   $("tab-overview").querySelectorAll("[data-jump]").forEach((g) => (g.onclick = () => { state.filter = g.dataset.jump; state.fresh = false; renderIssues(); showTab("issues"); }));
   requestAnimationFrame(moveInk);
   state.fresh = false;

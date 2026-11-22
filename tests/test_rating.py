@@ -122,7 +122,8 @@ class RatingTest(unittest.TestCase):
 
     def test_honesty(self):
         bad = self.results["bad"]
-        self.assertEqual(self.check("bad", "Performance")["tag"], "INFERRED")   # PSI off -> estimate, labeled
+        perf = self.check("bad", "Mobile performance")                             # PSI off -> not measured, not scored
+        self.assertEqual(perf["tag"], "UNKNOWN"); self.assertIsNone(perf["ratio"])
         self.assertTrue(any("Rankings" in u for u in bad["unknown"]))
         self.assertTrue(bad["fix_kits"])                                            # starter schema, robots groups...
         self.assertTrue(all("[CONFIRM" in k["body"] for k in bad["fix_kits"] if "JSON-LD" in k["title"]))

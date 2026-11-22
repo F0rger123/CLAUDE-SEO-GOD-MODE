@@ -18,7 +18,8 @@ import { cleanCode, EPOCH, makeCloud, newCode, siteFromRow, siteRow } from "./li
 import { qrSvg } from "./lib/qr.js";
 import { lineChart } from "./lib/track.js";
 import { summaryText } from "./lib/summary.js";
-import { areaPrompt, fixAllPrompt } from "./lib/prompts.js";
+import { areaPrompt, businessPrompt, fixAllPrompt } from "./lib/prompts.js";
+import { bindTarget, targetHtml } from "./lib/targetarea.js";
 import { group, keywordPrompt, mergeReport } from "./lib/kwcheck.js";
 import { readGoogle } from "./lib/google.js";
 import { addReading } from "./lib/track.js";
@@ -406,6 +407,9 @@ function siteOverview(s, o) {
   const running = S.scanning?.origin === o, h = trend(o), scan = scanOf(o);
   const failed = scan ? scan.results.filter((r) => r.ratio != null && r.ratio < 0.999 && r.cat !== "info").sort((a, b) => (b.gain || 0) - (a.gain || 0)) : [];
   return `${running ? scanBox("Rating the whole site…", "scanprog", `${hostOf(o)}: ${S.scanning.text}`) : `<div class="btns stack"><button id="scannow"${scan ? "" : ` class="primary"`}>${scan ? "Scan again" : "Scan now"}</button></div>`}
+    ${scan || S.data.get("baudit:" + o) || S.data.get("area:" + o) ? `<div class="btns stack"><button id="bizprompt" class="primary">Copy complete business prompt</button></div>
+      <p class="unknowns">Website fixes, the business audit and your Google Maps ranks town by town, in one plan for your AI coding assistant: get to first where you're close, show up where you don't, keep where you lead.</p>` : ""}
+    <div class="btns stack"><button id="planarea">Plan where to rank</button></div>
     ${scan && !running ? mapSection(s.name, o) : ""}
     ${h.length > 1 ? `<h2 class="sec">Score history</h2>${lineChart([{ name: "Overall", cls: "main", points: h.map((x) => ({ t: x.t, v: x.overall })) }], { label: s.name + " score history" })}` : ""}
     ${scan ? `<h2 class="sec">SEO snapshot <small>scanned ${when(scan.page.scannedAt)}</small></h2><div class="summarytext">${summaryText(scan).split("\n").map((l) => `<p>${esc(l)}</p>`).join("")}</div>
@@ -455,6 +459,8 @@ function bindSite(s, o) {
   const on = (id, fn) => { const el = $(id); if (el) el.onclick = fn; };
   const scan = scanOf(o), report = S.data.get("kwreport:" + o);
   on("scannow", () => scanSite(o));
+  on("bizprompt", () => copy(businessPrompt({ biz: { ...bizInfo(o), name: s.name, origin: o }, scan, audit: S.data.get("baudit:" + o), area: S.data.get("area:" + o) }), "Complete business prompt copied"));
+  on("planarea", () => planArea(s, o));
   on("findcomp", () => findCompetitors(o));
   if ($("sitemap")) siteMap(s, o, scan);
   if ($("baform")) {
@@ -808,7 +814,7 @@ async function saveGeo(origin, g) { S.data.set("geo:" + origin, { ...g, t: new D
 async function bindMap(s, all) {
   if ($("areascan")) $("areascan").onclick = () => findCompetitors(s.origin);
   if ($("rateall")) $("rateall").onclick = () => rateAll(s, all);
-  if ($("areaprompt")) $("areaprompt").onclick = () => copy(areaPrompt({ biz: { ...bizInfo(s.origin), name: s.name, origin: s.origin }, area: S.data.get("area:" + s.origin), scan: scanOf(s.origin) }), "Ranking plan prompt copied");
+  if ($("areaprompt")) $("areaprompt").onclick = () => copy(areaPrompt({ biz: { ...bizInfo(s.origin), name: s.name, origin: s.origin }, area: S.data.get("area:" + s.origin), scan: scanOf(s.origin), audit: S.data.get("baudit:" + s.origin) }), "Ranking plan prompt copied");
   const area = S.data.get("area:" + s.origin);
   const pins = all.map((x) => ({ x, g: S.data.get("geo:" + x.origin) || AUTO.get(x.origin)?.place })).filter((r) => r.g).map(({ x, g }) => ({ origin: x.origin, name: x.name, lat: g.lat, lng: g.lng, scores: lastPoint(x.origin), me: x.origin === s.origin }));
   // The area scan's other businesses (no website, or not rated) as small pins, so the map shows everyone who ranks,
@@ -848,6 +854,21 @@ async function bindMap(s, all) {
   // The first time a business's map opens, place the ones whose sites give an address, by itself (no Google search).
   S.located = S.located || new Set();
   if ($("locate") && !S.located.has(s.origin)) { S.located.add(s.origin); locate(true); }
+}
+
+/** Plan where to rank: draw the area on a map and copy a prompt to rank there (for a new business, or a new area). */
+function planArea(s, o) {
+  const sheet = $("sheet"), box = sheet.querySelector(".sheetbox");
+  const close = () => { closeSheet(); lastScreen = null; render(); };
+  sheet.onclick = (e) => { if (e.target === sheet) close(); };
+  const b = bizInfo(o), saved = S.data.get("target:" + o);
+  box.innerHTML = `<div class="sheethead"><h2 id="sheettitle" class="q">Where do you want to rank?</h2><button id="tclose" class="linkish">Close</button></div>${targetHtml("t", { town: saved?.label || locationsOf(b)[0] || "", km: saved?.km || 25 })}`;
+  $("tclose").onclick = close;
+  openSheet();
+  // The circle is kept on the phone while it changes, and synced once its prompt is copied.
+  bindTarget(box, "t", { start: saved || null, biz: { ...b, name: s.name, origin: o }, scan: scanOf(o),
+    onSave: (t) => { S.data.set("target:" + o, t); saveCache(); },
+    copy: (text) => { copy(text, "Prompt copied"); putData(["target:" + o]); } });
 }
 
 /**

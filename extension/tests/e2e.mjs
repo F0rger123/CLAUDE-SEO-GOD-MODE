@@ -152,6 +152,9 @@ assert.match(bs.summary, /fix prompt/); assert.match(gs.summary, /This site (loo
 // The score map shows with the scan; a site that states no address says how to get on it.
 await bs.panel.waitForFunction(() => !/Placing it/.test(document.getElementById("smbox")?.textContent || "Placing it"), null, { timeout: 20000 });
 assert.match(await bs.panel.$eval("#smbox", (e) => e.textContent), /aren't on the map: your site doesn't state its address/);
+assert.ok(await bs.panel.$("#bizprompt") && await bs.panel.$("#planarea"), "complete business prompt and area planner");
+// Speed without a PageSpeed reading is left out of the score and the fixes.
+assert.ok(!(await bs.panel.$$eval("#tab-issues .issue .name", (els) => els.map((e) => e.textContent))).some((n) => /Performance|PageSpeed/.test(n)), "no speed fix without a reading");
 assert.equal(await bs.panel.$eval('#tabs [data-tab="prompt"]', (e) => e.textContent), "Fix prompt");
 await noClaude(bs.panel, "site view");
 await bs.panel.click('#tabs button[data-tab="issues"]');
@@ -717,6 +720,16 @@ await phone.click('[data-smetric="seo"]');
 await phone.waitForSelector('#sitemap .pin.me');
 assert.equal(await phone.$eval('[data-smetric="seo"]', (b) => b.getAttribute("aria-pressed")), "true");
 await phone.waitForTimeout(1000); await phone.screenshot({ path: path.join(os.tmpdir(), "sgm-sitemap.png"), fullPage: true });
+// The complete business prompt, and drawing the area to rank in.
+assert.ok(await phone.$("#bizprompt"), "complete business prompt");
+await phone.click("#planarea");
+await phone.fill("#ttown", "York, PA"); await phone.click("#tfind button");
+await phone.waitForFunction(() => /\d+ towns? in a \d+ km circle/.test(document.getElementById("tsum")?.textContent || "") && !document.getElementById("tcopy").disabled, null, { timeout: 20000 });
+await phone.fill("#tkm", "40"); await phone.dispatchEvent("#tkm", "change");
+await phone.waitForFunction(() => /in a 40 km circle/.test(document.getElementById("tsum")?.textContent || ""), null, { timeout: 20000 });
+await phone.waitForTimeout(800); await phone.screenshot({ path: path.join(os.tmpdir(), "sgm-target.png") });
+assert.match(await phone.evaluate(async () => { const { targetPrompt } = await import("./lib/targetarea.js"); return targetPrompt({ biz: { name: "Test" }, target: { lat: 39.96, lng: -76.73, km: 40, label: "York, PA" }, towns: [{ name: "Hanover", state: "PA", km: 28, pop: 15000 }] }); }), /40 km circle around York, PA[\s\S]*doorway/);
+await phone.click("#tclose");
 await phone.click('#mode [data-tab="compare"]');
 if (await phone.$('[data-biz="' + badBase + '"]')) await phone.click('[data-biz="' + badBase + '"]');
 await phone.waitForSelector(".board .brow");

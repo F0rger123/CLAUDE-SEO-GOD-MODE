@@ -402,7 +402,6 @@ async function renderAudit() {
     busy(true, "Auditing…");
     v.auditing = true;
     try {
-      const { psiKey = "" } = await chrome.storage.local.get("psiKey");
       const trend = (await chrome.storage.local.get("trend:" + me.origin))["trend:" + me.origin] || [];
       const r = await runBusinessAudit({ biz, scan: scans[0] || null, websiteScore: trend.at(-1)?.overall ?? null,
         search: async (qs) => { const { results, blocked } = await K.googleSearch(qs, { onProgress: (t) => busy(true, t) });
@@ -410,7 +409,7 @@ async function renderAudit() {
           return qs.map((q) => results.find((x) => x.q === q) || { q, serp: null }); },
         ownBusinesses: (await T.trackedSites()).filter((x) => T.isOwned(x) && x.origin !== me.origin).map((x) => ({ origin: x.origin, name: x.name })),
         searchProfile: async (q) => (await K.googleSearch([q], { onProgress: (t) => busy(true, t) })).results[0]?.serp || null,
-        rate: (o) => rateSite(o + "/", { psiKey }),
+        rate: (o) => rateSite(o + "/"),
         onProgress: (t) => busy(true, t) });
       await chrome.storage.local.set({ [key]: r });
       ui.toast(`Business Score ${r.score ?? "–"}`);
@@ -602,8 +601,7 @@ async function rescan(origins, { quiet = false } = {}) {
   for (const [i, o] of origins.entries()) {
     show(true, `Scanning ${hostOf(o)} (${i + 1}/${origins.length})…`);
     try {
-      const { psiKey = "" } = await chrome.storage.local.get("psiKey");
-      const r = await rateSite(o + "/", { psiKey, onProgress: (t) => show(true, `${hostOf(o)}: ${t}`) });
+      const r = await rateSite(o + "/", { onProgress: (t) => show(true, `${hostOf(o)}: ${t}`) });
       const page = { url: r.site, origin: new URL(r.site).origin, platform: "Unknown", scannedAt: new Date().toISOString(), jsonld: [], pageless: true };
       const scan = await saveScan({ mode: "site", page, site: null, scores: r.scores, results: r.checks, priority: r.priority, kits: r.kits, unknown: r.unknown,
         pagesRated: r.pages_rated, hitLimit: r.hit_page_limit, rubricVersion: r.rubric_version, pages: r.pages, entity: r.entity });

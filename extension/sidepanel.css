@@ -594,3 +594,9 @@ input[role="switch"]:disabled { opacity: .4; cursor: default; }
 .mapview button[aria-pressed="true"] { background: var(--ink); color: var(--paper); border-color: var(--ink); }
 .legend3 b { color: var(--ink); font-weight: 650; }
 .legend3 i.sm { width: 6px; height: 6px; margin: 0 7px 0 2px; vertical-align: 1px; }
+/* The area picker's centre (lib/map.js drawPicker). */
+.pickdot { display: block; width: 22px; height: 22px; border-radius: 50%; background: var(--pass, #15803d); border: 3px solid #fff; box-shadow: 0 1px 4px rgba(0, 0, 0, .45); cursor: grab; }
+.target .range { display: grid; grid-template-columns: auto 1fr auto; gap: 10px; align-items: center; margin: 10px 2px; }
+.target .range input { width: 100%; accent-color: var(--ink); }
+.target .towns { display: flex; flex-wrap: wrap; gap: 6px; margin: 6px 0 4px; }
+.target .towns span { padding: 3px 8px; border-radius: 99px; border: 1px solid var(--rule); font-size: 12px; }
