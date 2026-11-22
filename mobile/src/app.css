@@ -223,3 +223,8 @@ body.opening .brand .logo { opacity: 0; }
 .ba-row.locrow { display: grid; grid-template-columns: 1fr; gap: 6px; }
 .ba-row.locrow .row { display: flex; gap: 6px; }
 .ba-row.locrow input { flex: 1; min-width: 0; }
+/* A site's actions, at the top of its Overview: two to a row, the main one across. */
+.actions { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin: 2px 0 8px; }
+.actions button { justify-content: center; text-align: center; }
+.actions .wide { grid-column: 1 / -1; }
+.actions .wide ~ button:last-child:nth-child(even) { grid-column: 1 / -1; }

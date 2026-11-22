@@ -151,7 +151,7 @@ assert.match(bs.summary, /^This site /); assert.match(bs.summary, /Biggest wins:
 assert.match(bs.summary, /fix prompt/); assert.match(gs.summary, /This site (looks great|looks good)/);
 // The score map shows with the scan; a site that states no address says how to get on it.
 await bs.panel.waitForFunction(() => !/Placing it/.test(document.getElementById("smbox")?.textContent || "Placing it"), null, { timeout: 20000 });
-assert.match(await bs.panel.$eval("#smbox", (e) => e.textContent), /aren't on the map: your site doesn't state its address/);
+assert.match(await bs.panel.$eval("#smbox", (e) => e.textContent), /isn't on the map: it doesn't state its address/);
 assert.ok(await bs.panel.$("#bizprompt") && await bs.panel.$("#planarea"), "complete business prompt and area planner");
 // Speed without a PageSpeed reading is left out of the score and the fixes.
 assert.ok(!(await bs.panel.$$eval("#tab-issues .issue .name", (els) => els.map((e) => e.textContent))).some((n) => /Performance|PageSpeed/.test(n)), "no speed fix without a reading");
@@ -590,7 +590,7 @@ await phone.click(`[data-open="${badBase}"]`);
 await phone.waitForSelector(".scorebox");
 assert.ok(await phone.$eval("#view", (e) => e.classList.contains("enter")), "a new screen animates in");
 const siteText = await phone.$eval("#view", (e) => e.textContent);
-assert.match(siteText, /SEO snapshot/); assert.match(siteText, /Top fixes/); assert.match(siteText, /Keywords/);
+assert.match(siteText, /Summary/); assert.match(siteText, /Where it ranks/); assert.match(siteText, /Top fixes/); assert.match(siteText, /Keywords/);
 await phone.waitForTimeout(1300); await phone.screenshot({ path: path.join(repo, "assets", "mobile-site.png") });
 await phone.click("#quickadd");
 await phone.click('[data-qa="competitor"]');

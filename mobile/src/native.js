@@ -197,18 +197,29 @@ export const canKeepRunning = has("ForegroundService");
 const FG = 4711;
 // Android 14+ needs the service's type on every start: data sync (ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC).
 const DATA_SYNC = 1;
-/** Start keeping the app running, with a notification saying what it's doing. Asks for notification permission once. */
+// Long jobs (a site scan, the business audit, an area scan, rating competitors) can nest, as when a new business is
+// scanned and then audited: the service starts with the first and stops after the last.
+let jobs = 0;
+/**
+ * Keep the app running while a job runs, with a notification saying what it's doing. Without this, Android freezes the
+ * app a few seconds after it leaves the screen. Asks for notification permission once (the job runs either way).
+ * Pair every call with stopKeepRunning().
+ */
 export async function keepRunning(title, body) {
-  if (!canKeepRunning) return;
+  if (!canKeepRunning || ++jobs > 1) return;
   try {
     const p = await cap.nativePromise("ForegroundService", "checkPermissions");
-    if (p?.display !== "granted") await cap.nativePromise("ForegroundService", "requestPermissions");
+    if (p?.display !== "granted") await cap.nativePromise("ForegroundService", "requestPermissions").catch(() => {});
     await cap.nativePromise("ForegroundService", "startForegroundService", { id: FG, title, body, smallIcon: "ic_stat_sgm", silent: true, serviceType: DATA_SYNC });
   } catch {}
 }
 // No updating the running notification: the plugin's update restarts the service without the call Android requires
 // within seconds, and Android then closes the app. The notification stays as started; another says when it's done.
-export const stopKeepRunning = () => canKeepRunning && cap.nativePromise("ForegroundService", "stopForegroundService").catch(() => {});
+export const stopKeepRunning = () => { jobs = Math.max(0, jobs - 1); if (!jobs) stopAll(); };
+/** Whether a job is keeping the app running. */
+export const keptRunning = () => jobs > 0;
+/** Stop the service whatever is counted (a service left over from before the app was reopened). */
+export const stopAll = () => canKeepRunning && cap.nativePromise("ForegroundService", "stopForegroundService").catch(() => {});
 
 // ---------------------------------------------------------------- the back gesture
 /** Android's back swipe or button: handler() returns true if it went back inside the app; otherwise the app goes to the background. */

@@ -59,7 +59,7 @@ export function showScoreMap(root, id, { pins, area = null, metric = "overall", 
   root.querySelectorAll(`[data-mapfor="${id}"], #${id} ~ .legend3`).forEach((x) => (x.hidden = x.hidden || !any));
   const note = root.querySelector(`#${id}note`);
   if (note) note.textContent = [
-    !pins.some((p) => p.me) ? "You aren't on the map: your site doesn't state its address. Add LocalBusiness schema with the address, or set your location." : "",
+    !pins.some((p) => p.me) ? "This site isn't on the map: it doesn't state its address. Add LocalBusiness schema with the address, or set its location in Edit." : "",
     approx ? "Your pin is at your town's centre." : "",
     missingNote && missing.length ? `Not placed (no address found): ${missing.join(", ")}.` : "",
     !pins.some((p) => !p.me) ? "Add competitors to see them here." : "",

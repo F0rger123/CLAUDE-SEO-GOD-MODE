@@ -26,7 +26,7 @@ import { addReading } from "./lib/track.js";
 import { OFF_PAGE } from "./lib/breakdown.js";
 import { rateSite } from "./lib/siterate.js";
 import { SB_URL } from "./lib/cloud.js";
-import { askChatGPT, canKeepRunning, canLiveUpdate, canScan, canSearch, haptic, installNativeFetch, isNative, keepRunning, liveApply, onBack, liveDownload, liveReady, newerBuild, scanQR, searchGoogle, searchMaps, stopKeepRunning } from "./native.js";
+import { askChatGPT, canKeepRunning, canLiveUpdate, canScan, canSearch, haptic, installNativeFetch, isNative, keepRunning, keptRunning, liveApply, onBack, liveDownload, liveReady, newerBuild, scanQR, searchGoogle, searchMaps, stopAll, stopKeepRunning } from "./native.js";
 import { readChat } from "./readers.js";
 import { detectBusiness, locationsOf, marketsOf, lookupOnGoogle, mergeBiz, namesBusiness, runBusinessAudit } from "./lib/business.js";
 import { sameDomain } from "./lib/compete.js";
@@ -283,6 +283,7 @@ async function keepScan(origin, scan) {
 async function scanSite(origin) {
   if (S.scanning) return notice("A scan is already running. Wait for it to finish.");
   S.scanning = { origin, text: "Starting…" };
+  await keepRunning(`Rating ${hostOf(origin)}`, "Keeps going in the background. This goes away when it's done.");
   const show = () => {
     const el = $("scanprog"); if (el) el.textContent = S.scanning ? `${hostOf(origin)}: ${S.scanning.text}` : "";
     const box = $("bastatus"); if (box && S.setup === origin && S.scanning) box.outerHTML = auditProgress(origin);
@@ -297,7 +298,7 @@ async function scanSite(origin) {
   } catch (e) {
     if (!S.sites.has(origin)) S.lookup = { origin, scan: null };
     notice(esc(e.message || e));
-  } finally { S.scanning = null; lastScreen = null; render(); }
+  } finally { S.scanning = null; stopKeepRunning(); lastScreen = null; render(); }
 }
 
 function renderLookup(o) {
@@ -323,15 +324,16 @@ function renderLookup(o) {
  * and kept), its competitors and the business audit's and area scan's, coloured by the chosen score.
  */
 async function siteMap(s, o, scan) {
+  // Any site: its linked competitors, and for your businesses the ones the business audit found; the area scan's for all.
   const owns = s && (s.role === "mine" || s.role === "client");
-  const all = owns ? [...competitorsOf(o), ...autoRivals(o)] : [];
+  const all = s ? [...competitorsOf(o), ...(owns ? autoRivals(o) : [])] : [];
   let g = S.data.get("geo:" + o);
   if (!g) {
     const p = await placeFromEntity(scan?.entity).catch(() => null);
     if (p) { g = { ...p, src: "site", t: new Date().toISOString() }; if (s) { S.data.set("geo:" + o, g); await putData(["geo:" + o]); } }
   }
   if (!$("sitemap")) return;
-  const area = owns ? S.data.get("area:" + o) : null, mine = { origin: o, name: s?.name || hostOf(o), scores: scan?.scores || lastPoint(o) };
+  const area = S.data.get("area:" + o) || null, mine = { origin: o, name: s?.name || hostOf(o), scores: scan?.scores || lastPoint(o) };
   const placed = all.map((x) => ({ x, g: S.data.get("geo:" + x.origin) || AUTO.get(x.origin)?.place }));
   const pins = [...(g ? [{ ...mine, lat: g.lat, lng: g.lng, me: true }] : []),
     ...placed.filter((r) => r.g).map(({ x, g: at }) => ({ origin: x.origin, name: x.name, lat: at.lat, lng: at.lng, scores: lastPoint(x.origin) }))];
@@ -404,21 +406,32 @@ function renderSite(o) {
 }
 
 function siteOverview(s, o) {
-  const running = S.scanning?.origin === o, h = trend(o), scan = scanOf(o);
+  const running = S.scanning?.origin === o, h = trend(o), scan = scanOf(o), area = S.data.get("area:" + o);
   const failed = scan ? scan.results.filter((r) => r.ratio != null && r.ratio < 0.999 && r.cat !== "info").sort((a, b) => (b.gain || 0) - (a.gain || 0)) : [];
-  return `${running ? scanBox("Rating the whole site…", "scanprog", `${hostOf(o)}: ${S.scanning.text}`) : `<div class="btns stack"><button id="scannow"${scan ? "" : ` class="primary"`}>${scan ? "Scan again" : "Scan now"}</button></div>`}
-    ${scan || S.data.get("baudit:" + o) || S.data.get("area:" + o) ? `<div class="btns stack"><button id="bizprompt" class="primary">Copy complete business prompt</button></div>
-      <p class="unknowns">Website fixes, the business audit and your Google Maps ranks town by town, in one plan for your AI coding assistant: get to first where you're close, show up where you don't, keep where you lead.</p>` : ""}
-    <div class="btns stack"><button id="planarea">Plan where to rank</button></div>
-    ${scan && !running ? mapSection(s.name, o) : ""}
-    ${h.length > 1 ? `<h2 class="sec">Score history</h2>${lineChart([{ name: "Overall", cls: "main", points: h.map((x) => ({ t: x.t, v: x.overall })) }], { label: s.name + " score history" })}` : ""}
-    ${scan ? `<h2 class="sec">SEO snapshot <small>scanned ${when(scan.page.scannedAt)}</small></h2><div class="summarytext">${summaryText(scan).split("\n").map((l) => `<p>${esc(l)}</p>`).join("")}</div>
-      ${failed.length ? `<h2 class="sec">Top fixes <small>${failed.length}</small></h2><div class="list">${failed.slice(0, 6).map(fixRow).join("")}</div>
-        <div class="btns stack"><button id="copyfix" class="primary">Copy fix prompt</button></div>` : ""}`
-      : running ? "" : `<div class="emptybox"><b>Not scanned yet</b><p>Press Scan now to rate the whole site on this phone. Scans from the Chrome extension show up here too.</p></div>`}`;
+  const anyData = scan || S.data.get("baudit:" + o) || area;
+  // In order: what to do, where it ranks, what to fix, the summary, then the history.
+  return `${running ? scanBox("Rating the whole site…", "scanprog", `${hostOf(o)}: ${S.scanning.text}`) : ""}
+    <div class="actions">
+      ${anyData ? `<button id="bizprompt" class="primary wide">Copy complete business prompt</button>` : ""}
+      ${running ? "" : `<button id="scannow"${scan ? "" : ` class="primary wide"`}>${scan ? "Scan the site again" : "Scan the site"}</button>`}
+      ${canSearch() ? `<button id="sitearea">${area ? "Scan the area again" : "Scan the area"}</button>` : ""}
+      <button id="planarea">Plan where to rank</button>
+    </div>
+    ${anyData ? `<p class="unknowns">The complete prompt puts the website fixes, the business audit and the Google Maps ranks in one plan for your AI coding assistant.</p>` : ""}
+    ${running ? "" : mapSection(s.name, o)}
+    ${failed.length ? `<h2 class="sec">Top fixes <small>${failed.length} · points each adds</small></h2><div class="list">${failed.slice(0, 6).map(fixRow).join("")}</div>
+      <div class="btns stack"><button id="copyfix">Copy fix prompt${failed.length > 6 ? ` (all ${failed.length})` : ""}</button></div>` : ""}
+    ${scan ? `<details class="fold"><summary>Summary <small>scanned ${when(scan.page.scannedAt)}</small></summary><div class="pad summarytext">${summaryText(scan).split("\n").map((l) => `<p>${esc(l)}</p>`).join("")}</div></details>`
+      : running ? "" : `<div class="emptybox"><b>Not scanned yet</b><p>Press Scan the site to rate it on this phone. Scans from the Chrome extension show up here too.</p></div>`}
+    ${h.length > 1 ? `<h2 class="sec">Score history</h2>${lineChart([{ name: "Overall", cls: "main", points: h.map((x) => ({ t: x.t, v: x.overall })) }], { label: s.name + " score history" })}` : ""}`;
 }
-/** The score map section for a scanned site (filled by siteMap). */
-const mapSection = (name, o) => `<h2 class="sec">On the map <small>you and your competitors, by score</small></h2>${scoreMapHtml("sitemap", name, { metric: S.metric, view: S.mapView, area: S.data.get("area:" + o) })}`;
+/** Where a site ranks: the score map, then the Google Maps ranks town by town (folded) when its area was scanned. */
+const mapSection = (name, o) => {
+  const area = S.data.get("area:" + o);
+  return `<h2 class="sec">Where it ranks <small>${area ? `Google Maps, ${when(area.t)}` : "by website score"}</small></h2>${scoreMapHtml("sitemap", name, { metric: S.metric, view: S.mapView, area })}
+    ${area ? `<details class="fold"><summary>Town by town <small>${esc(areaSummary(area).headline)}</small></summary><div class="pad">${areaTowns(area)}</div></details>`
+      : `<p class="unknowns">${canSearch() ? "Scan the area to see where it ranks on Google Maps in each town around it." : "Scanning where it ranks on Google Maps needs the Android app."}</p>`}`;
+};
 
 function siteKeywords(s, o) {
   const kws = s.keywords, report = S.data.get("kwreport:" + o);
@@ -461,6 +474,7 @@ function bindSite(s, o) {
   on("scannow", () => scanSite(o));
   on("bizprompt", () => copy(businessPrompt({ biz: { ...bizInfo(o), name: s.name, origin: o }, scan, audit: S.data.get("baudit:" + o), area: S.data.get("area:" + o) }), "Complete business prompt copied"));
   on("planarea", () => planArea(s, o));
+  on("sitearea", () => findCompetitors(o));
   on("findcomp", () => findCompetitors(o));
   if ($("sitemap")) siteMap(s, o, scan);
   if ($("baform")) {
@@ -581,8 +595,8 @@ async function auditSite(o, { auto = false } = {}) {
   };
   const reveal = (why) => { S.auditing.reveal = why; progress(S.auditing.text); if (why) haptic("warn"); };
   S.auditing = { origin: o, text: "Starting…", step: 1, t0: S.setupT0 || Date.now() };
-  keepRunning(`Auditing ${biz.name}`, "Keeps going in the background. This goes away when it's done.");
   render();
+  await keepRunning(`Auditing ${biz.name}`, "Keeps going in the background. This goes away when it's done.");
   try {
     const r = await runBusinessAudit({ biz, scan: scanOf(o), websiteScore: lastPoint(o)?.overall ?? null,
       search: async (qs) => { const got = await searchGoogle(qs, readGoogle, progress, reveal); return qs.map((q) => got.find((x) => x.q === q) || { q, serp: null }); },
@@ -600,12 +614,13 @@ async function auditSite(o, { auto = false } = {}) {
 async function autoSetup(o) {
   if (globalThis.sgmTestNoAutoSetup || S.auditing || S.scanning) return;
   S.setup = o; S.setupT0 = Date.now(); S.open = o; S.tab = "sites"; S.stab = "audit"; lastScreen = null; render();
+  await keepRunning(`Setting up ${hostOf(o)}`, "Rating the website, then the business audit. Keeps going in the background.");
   try {
     if (!scanOf(o)) await scanSite(o);
     S.detected?.delete(o);
     await autoDetect(o);
     if (canSearch()) await auditSite(o, { auto: true });
-  } finally { S.setup = null; S.setupT0 = null; render(); }
+  } finally { S.setup = null; S.setupT0 = null; stopKeepRunning(); render(); }
 }
 async function trackRival(of, origin, name) {
   await putSite({ origin, name: name || hostOf(origin), addedAt: new Date().toISOString(), keywords: [], role: "competitor", competitorOf: of });
@@ -649,7 +664,7 @@ function findCompetitors(o) {
       await saveBizInfo(o, biz);
       box.innerHTML = `<div class="sheethead"><h2 id="sheettitle" class="q">Scanning the area…</h2></div>${scanBox("Searching Google Maps town by town", "fprog", "Starting…", "About 10 searches, then rates the top competitors' websites. Takes a few minutes; you can leave the app.")}`;
       const progress = (t) => { const el = $("fprog"); if (el) el.textContent = t; };
-      keepRunning(`Scanning ${biz.name}'s area`, "Keeps going in the background. This goes away when it's done.");
+      await keepRunning(`Scanning ${biz.name}'s area`, "Keeps going in the background. This goes away when it's done.");
       try {
         const full = { ...bizInfo(o), ...biz };
         const res = await scanArea({ biz: full, keyword, onProgress: progress,
@@ -705,6 +720,7 @@ async function checkKeywords(o) {
   if (S.checking) return;
   const s = S.sites.get(o), progress = (text) => { S.checking.text = text; const el = $("checkprog"); if (el) el.textContent = text; };
   S.checking = { origin: o, text: "Opening Google…" };
+  await keepRunning("Checking Google positions", "Keeps going in the background. This goes away when it's done.");
   render();
   try {
     const found = await searchGoogle(s.keywords, readGoogle, progress);
@@ -730,7 +746,7 @@ async function checkKeywords(o) {
     }
     if (failed) notice(`Couldn't read Google's results for ${failed} keyword${failed === 1 ? "" : "s"}. Nothing was recorded for ${failed === 1 ? "it" : "them"}.`);
   } catch (e) { fail(e); }
-  finally { S.checking = null; lastScreen = null; render(); }
+  finally { S.checking = null; stopKeepRunning(); lastScreen = null; render(); }
 }
 
 /** A business and its competitors: latest scores, and the verdict when it's already ahead. */
@@ -878,7 +894,7 @@ function planArea(s, o) {
 async function rateAll(s, all) {
   if (S.ratingAll) return;
   const list = unratedOf(s, all);
-  keepRunning(`Rating ${list.length} competitor websites`, "Keeps going in the background. This goes away when it's done.");
+  await keepRunning(`Rating ${list.length} competitor websites`, "Keeps going in the background. This goes away when it's done.");
   const keys = new Set();
   try {
     for (const [i, x] of list.entries()) {
@@ -919,6 +935,7 @@ async function askAI(s, all) {
   if (S.asking) return;
   const progress = (text) => { if (!text) return; S.asking.text = text; const el = $("askprog"); if (el) el.textContent = text; };
   S.asking = { origin: s.origin, text: "Opening ChatGPT…" };
+  await keepRunning("Asking ChatGPT", "Keeps going in the background. This goes away when it's done.");
   render();
   try {
     const got = await askChatGPT(aiQuestions(s), readChat, progress);
@@ -936,7 +953,7 @@ async function askAI(s, all) {
     if (done) { S.data.set(aiKey(s.origin), { t: new Date().toISOString(), engine: "ChatGPT", rows: [...old.values()] }); await putData([aiKey(s.origin)]); toast(`Got ${done} answer${done === 1 ? "" : "s"} from ChatGPT`); }
     if (done < got.length || !got.length) notice(`Couldn't read ${got.length ? got.length - done : "any"} of ChatGPT's answers. Nothing was recorded for ${got.length - done === 1 ? "it" : "them"}.`);
   } catch (e) { fail(e); }
-  finally { S.asking = null; lastScreen = null; render(); }
+  finally { S.asking = null; stopKeepRunning(); lastScreen = null; render(); }
 }
 
 const EXT_HOME = "https://github.com/F0rger123/CLAUDE-SEO-GOD-MODE#-chrome-extension-rate-any-site-fix-it-prove-it";
@@ -1215,7 +1232,7 @@ async function checkUpdate(asked = false) {
   $("updlater").onclick = () => { localStorage.setItem("sgm.skipBuild", String(u.build)); closeSheet(); };
 }
 $("quickadd").onclick = () => quickAdd();
-document.addEventListener("visibilitychange", () => { if (document.visibilityState !== "visible") return; if (!S.auditing) stopKeepRunning(); checkUpdate(); if (!$("mode").hidden) pull(); });
+document.addEventListener("visibilitychange", () => { if (document.visibilityState !== "visible") return; if (!keptRunning()) stopAll(); checkUpdate(); if (!$("mode").hidden) pull(); });
 setInterval(paintStatus, 60000);
 // The back swipe goes back inside the app: a sheet closes, a section or site goes back to its list, other tabs to Sites.
 onBack(() => {
