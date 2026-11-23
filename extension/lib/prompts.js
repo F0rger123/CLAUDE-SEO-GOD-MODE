@@ -70,9 +70,10 @@ If the SEO God Mode skill is installed (${REPO}), run \`python scripts/rate_site
  * scan hasn't been run. The goal: the top spot in the towns where it already shows up, a place in the ones where it
  * doesn't, without losing the towns where it leads. Follows the skill's local SEO workflow (one strong page per
  * service, town pages only with real local proof, the doorway-page test).
- * biz: { name, origin, category, services, locations, areas }.
+ * biz: { name, origin, category, services, locations, areas }. target (optional): an area drawn on the map,
+ * { km, label, lat, lng, towns: [{ name, state, km }] }: the plan then puts the towns closest to its centre first.
  */
-export function businessPrompt({ biz, scan = null, audit = null, area = null }) {
+export function businessPrompt({ biz, scan = null, audit = null, area = null, target = null }) {
   const read = area ? area.towns.filter((t) => t.read) : [];
   const home = area?.home.label || (biz.locations || [])[0] || "";
   const where = (t) => `${t.label}${t.home ? " (home town)" : t.otherState ? " (another state)" : t.otherCounty && t.county ? ` (${t.county})` : ""}, ${t.km} km away`;
@@ -87,8 +88,14 @@ export function businessPrompt({ biz, scan = null, audit = null, area = null }) 
     const order = scan.priority?.length ? scan.priority : [...failed].sort((a, b) => (b.gain || 0) - (a.gain || 0)).map((r) => r.id);
     return order.map((id) => failed.find((r) => r.id === id)).filter(Boolean).slice(0, 10);
   })() : [];
+  // The drawn area, closest towns first, with the rank the area scan found in each (matched by name).
+  const tname = (t) => `${t.name}${t.state ? `, ${t.state}` : ""}`;
+  const inCircle = target ? [...target.towns].sort((a, b) => a.km - b.km) : [];
+  const rankIn = (t) => read.find((x) => x.name.split(",")[0].trim().toLowerCase() === t.name.toLowerCase());
+  const notFirst = inCircle.filter((t) => rankIn(t)?.rank !== 1);
   // Town pages: only the nearer towns where it isn't first are worth one; far ones mostly need the Google profile and reviews.
-  const pageTowns = [...strong, ...middle, ...weak].filter((t) => !t.home && t.km <= 40).slice(0, 5);
+  const pageTowns = target ? notFirst.slice(0, 5).map((t) => ({ label: tname(t) }))
+    : [...strong, ...middle, ...weak].filter((t) => !t.home && t.km <= 40).slice(0, 5);
   const keep = [...first, ...strong];
   const letter = (i) => String.fromCharCode(97 + i);
   let n = 0;
@@ -97,16 +104,20 @@ export function businessPrompt({ biz, scan = null, audit = null, area = null }) 
     step(`Fix the website basics first; they help in every town at once.${fixes.length ? `\n${fixes.map((r, i) => { const m = metaFor(r, scan.page.platform); return `   ${letter(i)}. ${m.name}${r.gain ? ` [+${r.gain}]` : ""} (${r.tag}: ${r.detail}): ${m.goal}`; }).join("\n")}` : scan ? " The newest scan found nothing to fix." : "\n   Scan the site with SEO God Mode first; its fixes go here."}`),
     step(`Say where it works, in the schema and on the pages. Add the towns it really serves to areaServed in the LocalBusiness JSON-LD, keeping what's there. Mention the service area naturally on each service page (a sentence about the area, recent jobs, travel time), not a list of towns in the footer.`),
     step(`One strong page per core service${biz.services?.length ? ` (${biz.services.slice(0, 6).join(", ")})` : ""}, if one is missing. Each says what's included, prices or how pricing works [CONFIRM], the area served, FAQs, and a clear way to call or book.`),
-    ...(area ? [step(`Town pages only where the business really works and can say something specific. Candidates: ${pageTowns.map((t) => t.label).join(", ") || "none nearby"}. Before writing one, ask me what's true for that town: jobs done there, customer quotes from there, local rules or permits, photos [CONFIRM each]. Skip any town I can't give real details for. A page that's another page with the town name swapped is a doorway page, against Google's rules, and can hurt the whole site.`),
+    ...(area || target ? [step(`Town pages only where the business really works and can say something specific. Candidates: ${pageTowns.map((t) => t.label).join(", ") || "none nearby"}. Before writing one, ask me what's true for that town: jobs done there, customer quotes from there, local rules or permits, photos [CONFIRM each]. Skip any town I can't give real details for. A page that's another page with the town name swapped is a doorway page, against Google's rules, and can hurt the whole site.`),
       step(`Link it together: from the homepage and the service pages to each new town page, and from each town page back to the services. Add each new page to the sitemap.`)] : []),
     step(`Tell me what I need to do by hand (I'll do these; you can't):${audit?.levers?.length ? `\n${audit.levers.map((x, i) => `   ${letter(i)}. ${x.title}: ${x.detail} Steps: ${x.steps.join(" ")}`).join("\n")}` : ""}
    ${audit?.levers?.length ? letter(audit.levers.length) + ". " : ""}In the Google Business Profile, ${area ? "add the towns as service areas and " : ""}check the primary category${cats.length ? ` (businesses ranking around it use: ${cats.join(", ")})` : ""}. Ask happy customers for reviews that name the town and the job. Get listed in local directories, chambers and local news. Never buy reviews or offer anything for them.`),
   ];
   const auditOther = (audit?.issues || []).filter((i) => !(audit.levers || []).some((x) => x.title === i.title)).slice(0, 8);
-  return `Help ${biz.name} (${biz.origin}${biz.category ? `, ${biz.category}` : ""}) rank higher on Google and in AI answers: ${area ? "the top spot in the towns where it already shows up, and a place in the ones where it doesn't, without losing any town where it leads" : "more searches, more calls, without losing what already works"}.
+  return `Help ${biz.name} (${biz.origin}${biz.category ? `, ${biz.category}` : ""}) rank higher on Google and in AI answers: ${target ? `the top spot in the towns closest to it inside the area below, nearest first, without losing any town where it already ranks. It's an established business with a live website: improve what's there, don't start over` : area ? "the top spot in the towns where it already shows up, and a place in the ones where it doesn't, without losing any town where it leads" : "more searches, more calls, without losing what already works"}.
 Services: ${(biz.services || []).join(", ") || "[CONFIRM: the services it offers]"}. Based in: ${home || "[CONFIRM: town]"}.${biz.areas?.length ? ` Says it serves: ${biz.areas.join(", ")}.` : ""}
 From SEO God Mode:${scan ? ` website scan ${scan.page.scannedAt.slice(0, 10)} (overall ${scan.scores.overall}, SEO ${scan.scores.seo}, AEO ${scan.scores.aeo}, GEO ${scan.scores.geo});` : ""}${audit ? ` business audit ${audit.t.slice(0, 10)} (Business Score ${audit.score ?? "?"}/100);` : ""}${area ? ` area scan ${area.t.slice(0, 10)} (Google Maps searched for "${area.keyword}" from ${read.length} towns).` : ""}
-${area ? `
+${target ? `
+THE AREA TO WIN (drawn on a map in SEO God Mode)
+A ${target.km} km circle around ${target.label || (inCircle[0] ? tname(inCircle[0]) : "the business")}: ${inCircle.length} towns. Closest first, with its Google Maps rank where the area scan checked it:
+${inCircle.slice(0, 15).map((t) => { const r = rankIn(t); return `- ${tname(t)}, ${Math.round(t.km)} km from the centre${r ? `: ${r.rank ? `#${r.rank}` : `not in the top ${r.count || 20}`}` : ""}`; }).join("\n")}${inCircle.length > 15 ? `\n- and ${inCircle.length - 15} more further out` : ""}
+` : ""}${area ? `
 WHERE IT RANKS NOW ON GOOGLE MAPS (OBSERVED)
 First place (keep it):
 ${list(first)}

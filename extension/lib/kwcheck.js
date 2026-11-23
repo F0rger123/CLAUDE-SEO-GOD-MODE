@@ -10,6 +10,7 @@
  */
 import { readGoogle } from "./google.js";
 import { breakdown } from "./breakdown.js";
+import { notABusiness } from "./compete.js";
 import { recordPositions, trackedSites } from "./track.js";
 
 export const reportKey = (origin) => "kwreport:" + origin;
@@ -91,7 +92,7 @@ export async function mergeReport(old, origin, keywords, results, { canRead = tr
   const rows = new Map(old.rows.map((r) => [r.q, r]));
   const ideas = new Map(old.ideas.map((x) => [x.q.toLowerCase(), x]));
   for (const r of results.filter((x) => !x.error)) {
-    const row = { q: r.q, pos: r.pos, of: r.of, t: new Date().toISOString(), top: r.serp.organic.slice(0, 3).map((o) => ({ host: hostOf(o.url), position: o.position })) };
+    const row = { q: r.q, pos: r.pos, of: r.of, t: new Date().toISOString(), top: r.serp.organic.filter((o) => !notABusiness(o.url, o.title)).slice(0, 3).map((o) => ({ host: hostOf(o.url), position: o.position })) };
     const hit = r.serp.organic.find((o) => hostOf(o.url) === hostOf(origin));
     row.page = hit?.url || origin + "/";
     if (group(r.pos) !== "top" && canRead) {

@@ -729,6 +729,8 @@ await phone.fill("#tkm", "40"); await phone.dispatchEvent("#tkm", "change");
 await phone.waitForFunction(() => /in a 40 km circle/.test(document.getElementById("tsum")?.textContent || ""), null, { timeout: 20000 });
 await phone.waitForTimeout(800); await phone.screenshot({ path: path.join(os.tmpdir(), "sgm-target.png") });
 assert.match(await phone.evaluate(async () => { const { targetPrompt } = await import("./lib/targetarea.js"); return targetPrompt({ biz: { name: "Test" }, target: { lat: 39.96, lng: -76.73, km: 40, label: "York, PA" }, towns: [{ name: "Hanover", state: "PA", km: 28, pop: 15000 }] }); }), /40 km circle around York, PA[\s\S]*doorway/);
+assert.equal(await phone.$eval('#ttarget [data-stage="live"]', (b) => b.getAttribute("aria-pressed")), "true", "an existing business by default");
+assert.ok(await phone.evaluate(async () => (await import("./lib/compete.js")).notABusiness("https://www.city-data.com/forum/york/x.html", "Best roofer - City-Data Forum")), "forums aren't businesses");
 await phone.click("#tclose");
 await phone.click('#mode [data-tab="compare"]');
 if (await phone.$('[data-biz="' + badBase + '"]')) await phone.click('[data-biz="' + badBase + '"]');

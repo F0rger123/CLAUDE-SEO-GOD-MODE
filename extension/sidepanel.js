@@ -334,7 +334,7 @@ async function renderScoreMap() {
   $("bizprompt").onclick = () => copy(businessPrompt({ biz, scan: siteScan, audit: got["baudit:" + o] || null, area }), "Complete business prompt copied");
   $("planarea").onclick = () => {
     box.innerHTML = `<h3>Where do you want to rank?</h3>${targetHtml("t", { town: got["target:" + o]?.label || biz.locations?.[0] || "", km: got["target:" + o]?.km || 25 })}`;
-    bindTarget(box, "t", { start: got["target:" + o] || null, biz, scan: siteScan, copy: (x) => copy(x, "Prompt copied"),
+    bindTarget(box, "t", { start: got["target:" + o] || null, biz, scan: siteScan, audit: got["baudit:" + o] || null, area, copy: (x) => copy(x, "Prompt copied"),
       onSave: (x) => t && chrome.storage.local.set({ ["target:" + o]: x }) });
   };
   showScoreMap(box, "smap", { pins: area ? withAreaPins(pins, area, me ? null : { origin: o, name: t?.name || o, scores: s.scores }) : pins, area, metric: state.metric, missing, approx: me?.approx,

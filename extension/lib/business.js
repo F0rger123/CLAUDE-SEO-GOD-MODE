@@ -12,7 +12,7 @@
  *    that this site doesn't.
  * The Business Score weighs those five parts. A part that couldn't be checked is left out, never guessed.
  */
-import { auditBusiness, DIRECTORIES as DIRECTORY_HOSTS, detectTargets, fetchPage, sameDomain, terms } from "./compete.js";
+import { auditBusiness, detectTargets, fetchPage, notABusiness, sameDomain, terms } from "./compete.js";
 import { parseJsonld, parsePage, schemaTypes } from "./pyparse.js";
 import { geocode } from "./map.js";
 import { bestCategory, soundsLikeService, TRADE_WORDS } from "./categories.js";
@@ -102,7 +102,7 @@ export function competitorsFrom(serp, myOrigin, max = 4, words = []) {
   const relevant = (o) => !/\$\s?\d|in stock|add to cart/i.test(`${o.title} ${o.snippet}`) && !/\b(tips|guide|how to|blog|faq|help center|support|tutorial|diy)\b/i.test(o.title) && (!words.length || terms(`${o.title} ${o.snippet}`).some((w) => words.includes(w)));
   for (const o of serp?.organic || []) {
     let origin; try { origin = new URL(o.url).origin; } catch { continue; }
-    if (DIRECTORY_HOSTS.test(hostOf(o.url)) || NOT_BUSINESS.test(hostOf(o.url)) || sameDomain(origin, myOrigin) || sites.some((s) => s.origin === origin) || !relevant(o)) continue;
+    if (notABusiness(o.url, o.title) || NOT_BUSINESS.test(hostOf(o.url)) || sameDomain(origin, myOrigin) || sites.some((s) => s.origin === origin) || !relevant(o)) continue;
     sites.push({ origin, name: o.title.split(/\s[|–—-]\s|\s\||:\s/)[0].trim() || hostOf(origin), title: o.title, position: o.position });
   }
   return { sites: sites.slice(0, max), mapPack: (serp?.local || []).slice(0, 6) };
@@ -660,7 +660,7 @@ export async function findCompetitors({ biz, search, searchProfile = null, ownBu
   const dropped = [];
   const me = mePlace || (home ? await geocode(home).catch(() => null) : null);
   for (const c of [...cands]) {
-    if (c.origin && (DIRECTORY_HOSTS.test(hostOf(c.origin)) || NOT_BUSINESS.test(hostOf(c.origin)) || isOwn(c.name, c.origin) || sameDomain(c.origin, biz.origin))) { cands.splice(cands.indexOf(c), 1); continue; }
+    if (c.origin && (notABusiness(c.origin) || NOT_BUSINESS.test(hostOf(c.origin)) || isOwn(c.name, c.origin) || sameDomain(c.origin, biz.origin))) { cands.splice(cands.indexOf(c), 1); continue; }
     // The brand you install or sell ("govee installation" and govee.com) is a maker, not a local competitor.
     const label = c.origin ? hostOf(c.origin).split(".").slice(-2, -1)[0] : "";
     if (label && brandWords.includes(label)) { dropped.push({ name: c.name, origin: c.origin, why: `it's ${label}'s own website (the brand), not a local business` }); cands.splice(cands.indexOf(c), 1); continue; }

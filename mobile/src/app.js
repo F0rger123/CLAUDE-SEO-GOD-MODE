@@ -882,7 +882,7 @@ function planArea(s, o) {
   $("tclose").onclick = close;
   openSheet();
   // The circle is kept on the phone while it changes, and synced once its prompt is copied.
-  bindTarget(box, "t", { start: saved || null, biz: { ...b, name: s.name, origin: o }, scan: scanOf(o),
+  bindTarget(box, "t", { start: saved || null, biz: { ...b, name: s.name, origin: o }, scan: scanOf(o), audit: S.data.get("baudit:" + o) || null, area: S.data.get("area:" + o) || null,
     onSave: (t) => { S.data.set("target:" + o, t); saveCache(); },
     copy: (text) => { copy(text, "Prompt copied"); putData(["target:" + o]); } });
 }

@@ -13,6 +13,13 @@ const STOP = new Set("a an the and or of for to in on at by with is are be can d
 const QUESTION = /^(how|what|why|when|where|which|who|can|do|does|is|are|should|will)\b|\?$/i;
 export const terms = (s) => (String(s || "").toLowerCase().match(/[a-z0-9]+/g) || []).filter((w) => !STOP.has(w) && (w.length > 2 || /\d/.test(w)));
 const hostOf = (u) => { try { return new URL(u).hostname.replace(/^www\./, ""); } catch { return ""; } };
+const pathOf = (u) => { try { return new URL(u).pathname; } catch { return ""; } };
+// Forums, Q&A, how-to publishers, news and government sites rank for many searches, but they aren't businesses anyone
+// competes with: by their address (forum.…, community.…, …/threads/…, …/r/…) or a forum's title.
+const NOT_A_BUSINESS_HOST = /forum|(^|\.)(community|communities|discuss|discussions?|boards?|talk|answers)\.|(^|\.)(city-data|stackexchange|stackoverflow|contractortalk|diychatroom|doityourself|thisoldhouse|bobvila|familyhandyman|hunker|thespruce|homeguide|fixr|forbes|nytimes|medium|substack|blogspot|wikihow|patch)\.[a-z.]+$|\.(gov|edu|mil)(\.[a-z]{2})?$/i;
+const NOT_A_BUSINESS_PATH = /\/(forums?|threads?|discussions?|questions|community|t|r|topic|showthread\.php|viewtopic\.php)(\/|$)/i;
+/** Is a search result something other than a business: a directory, forum, Q&A site, publisher or government page? */
+export const notABusiness = (url, title = "") => DIRECTORIES.test(hostOf(url)) || NOT_A_BUSINESS_HOST.test(hostOf(url)) || NOT_A_BUSINESS_PATH.test(pathOf(url)) || /\b(forum|thread)\b|\br\/\w|- reddit\b/i.test(title);
 export const sameDomain = (a, b) => !!a && !!b && hostOf(a) === hostOf(b);
 const median = (xs) => { const s = xs.filter((x) => x != null).sort((a, b) => a - b); return s.length ? s[Math.floor(s.length / 2)] : null; };
 const has = (text, ts) => { const t = " " + String(text || "").toLowerCase().replace(/[^a-z0-9]+/g, " ") + " "; return ts.length ? ts.filter((w) => t.includes(" " + w + " ")).length / ts.length : 0; };
@@ -110,8 +117,8 @@ function topicGaps(rivals, mine) {
 export async function whyTheyRank(serp, myUrl, { max = 8, onProgress = () => {} } = {}) {
   const ts = terms(serp.query);
   const mine = serp.organic.find((o) => sameDomain(o.url, myUrl));
-  const rivalsList = serp.organic.filter((o) => !DIRECTORIES.test(hostOf(o.url)) && !sameDomain(o.url, myUrl)).slice(0, max);
-  const skipped = serp.organic.filter((o) => DIRECTORIES.test(hostOf(o.url))).map((o) => hostOf(o.url));
+  const rivalsList = serp.organic.filter((o) => !notABusiness(o.url, o.title) && !sameDomain(o.url, myUrl)).slice(0, max);
+  const skipped = serp.organic.filter((o) => notABusiness(o.url, o.title)).map((o) => hostOf(o.url));
   onProgress(`Reading ${rivalsList.length} ranking pages…`);
   const myTarget = mine?.url || myUrl;
   const [myRes, ...rivRes] = await pLimit([myTarget, ...rivalsList.map((o) => o.url)], 4, (u) => (u ? fetchPage(u) : null));

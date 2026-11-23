@@ -8,7 +8,7 @@
  *  Settings: SEO God Mode on Google results, reminders, updates, and your data (export/import).
  */
 import { readGoogle } from "./lib/google.js";
-import { auditBusiness, detectTargets, DIRECTORIES, keywordIdeas, sameDomain, whyTheyRank } from "./lib/compete.js";
+import { auditBusiness, detectTargets, keywordIdeas, notABusiness, sameDomain, whyTheyRank } from "./lib/compete.js";
 import { rateSite, siteOrigins } from "./lib/siterate.js";
 import { history, saveScan } from "./lib/proof.js";
 import { getSettings, overlayRegistered, runDaily, saveSettings, syncOverlay } from "./lib/daily.js";
@@ -179,9 +179,9 @@ async function renderRank(onGoogle, tab) {
     ${g.blocked ? `<p class="notice">Google is showing a robot check. Solve it in the tab, then press Compare again.</p>` : ""}
     ${await siteSelect()}
     <p class="lede">Tap a result to see why it ranks there and what it does differently from the pages above it.</p>
-    <ol class="serplist">${g.organic.slice(0, 10).map((o) => `<li class="${me && sameDomain(o.url, me.origin) ? "me" : DIRECTORIES.test(hostOf(o.url)) ? "dir" : ""}"><span>${o.position}</span><button class="rowbtn" data-focus="${esc(o.url)}"><b>${esc(o.title)}</b><small>${esc(hostOf(o.url))}${me && sameDomain(o.url, me.origin) ? " · you" : ""}${DIRECTORIES.test(hostOf(o.url)) ? " · directory" : ""} · why it ranks ›</small></button>${me && !sameDomain(o.url, me.origin) && !DIRECTORIES.test(hostOf(o.url)) ? `<button class="linkish addcomp" data-comp="${esc(new URL(o.url).origin)}" title="Track as a competitor of ${esc(me.name)}">+ Track</button>` : ""}</li>`).join("")}</ol>
+    <ol class="serplist">${g.organic.slice(0, 10).map((o) => `<li class="${me && sameDomain(o.url, me.origin) ? "me" : notABusiness(o.url, o.title) ? "dir" : ""}"><span>${o.position}</span><button class="rowbtn" data-focus="${esc(o.url)}"><b>${esc(o.title)}</b><small>${esc(hostOf(o.url))}${me && sameDomain(o.url, me.origin) ? " · you" : ""}${notABusiness(o.url, o.title) ? " · not a business" : ""} · why it ranks ›</small></button>${me && !sameDomain(o.url, me.origin) && !notABusiness(o.url, o.title) ? `<button class="linkish addcomp" data-comp="${esc(new URL(o.url).origin)}" title="Track as a competitor of ${esc(me.name)}">+ Track</button>` : ""}</li>`).join("")}</ol>
     ${g.local?.length ? `<details class="fold"><summary>Map pack <small>${g.local.length}</small></summary><table class="mini"><tr><th>Business</th><th>Rating</th><th>Reviews</th></tr>${g.local.map((l) => `<tr><td>${esc(l.name)}</td><td>${l.rating ?? "–"}</td><td>${l.reviews ?? "–"}</td></tr>`).join("")}</table></details>` : ""}
-    <div class="stack"><button id="cmp" class="primary run">${r ? "Compare again" : `Compare the top ${Math.min(8, g.organic.filter((o) => !DIRECTORIES.test(hostOf(o.url))).length)} pages with mine`}</button></div>
+    <div class="stack"><button id="cmp" class="primary run">${r ? "Compare again" : `Compare the top ${Math.min(8, g.organic.filter((o) => !notABusiness(o.url, o.title)).length)} pages with mine`}</button></div>
     <div id="rankout"></div>`;
   bindSite(() => renderCompete(ui));
   s.querySelectorAll("[data-focus]").forEach((b) => (b.onclick = () => { focusResult(b.dataset.focus); renderCompete(ui); window.scrollTo(0, 0); }));

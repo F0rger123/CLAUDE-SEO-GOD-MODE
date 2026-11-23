@@ -7,27 +7,29 @@
  */
 import { drawPicker, geocode } from "./map.js";
 import { townsAround } from "./localscan.js";
-import { metaFor } from "./prompts.js";
+import { businessPrompt, metaFor } from "./prompts.js";
 
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
 
 /** The tool's block. p: id prefix. */
-export function targetHtml(p, { town = "", km = 25 } = {}) {
+export function targetHtml(p, { town = "", km = 25, live = true } = {}) {
   return `<div class="target" id="${p}target">
     <p class="lede">Tap the map where the business is (or where you want to be known), then size the circle to the area you want to rank in. Drag the dot to move it.</p>
     <form id="${p}find" class="field"><label for="${p}town">Or start from a town</label><div class="row"><input id="${p}town" class="search" placeholder="York, PA" value="${esc(town)}"><button>Go</button></div></form>
     <div id="${p}map" class="map" role="region" aria-label="Map: the area you want to rank in"></div>
     <div class="range"><label for="${p}km">Circle</label><input id="${p}km" type="range" min="3" max="80" step="1" value="${km}"><b id="${p}kmv">${km} km</b></div>
     <p class="lede" id="${p}sum">Finding the towns inside…</p><div class="towns" id="${p}towns"></div>
+    <div class="mapview" role="group" aria-label="The business is"><button type="button" data-stage="live" aria-pressed="${live}">Already running</button><button type="button" data-stage="new" aria-pressed="${!live}">New business</button></div>
+    <p class="unknowns" id="${p}stagewhy">${live ? "For a business with a live website: rank higher in the towns closest to it, without losing where it already ranks." : "For a new business: set up the Google profile and website to start ranking here."}</p>
     <div class="btns stack"><button id="${p}copy" class="primary" disabled>Copy the prompt to rank here</button></div>
     <p class="unknowns">Paste it into your AI coding assistant with the website's code open. Towns: GeoNames (CC BY 4.0).</p></div>`;
 }
 
 /**
  * Make the block work. start: { lat, lng, km, label } or null (then the business's town, else the middle of the US).
- * onSave(target): remember the circle. copy(text): copy the prompt. biz and scan feed the prompt.
+ * onSave(target): remember the circle. copy(text): copy the prompt. biz, scan, audit and area feed the prompt.
  */
-export async function bindTarget(root, p, { start, biz, scan = null, onSave, copy }) {
+export async function bindTarget(root, p, { start, biz, scan = null, audit = null, area = null, live = true, onSave, copy }) {
   const $ = (id) => root.querySelector("#" + p + id);
   let at = start || null;
   if (!at && biz.locations?.[0]) { const g = await geocode(biz.locations[0]).catch(() => null); if (g) at = { lat: g.lat, lng: g.lng, km: 25, label: biz.locations[0] }; }
@@ -56,7 +58,13 @@ export async function bindTarget(root, p, { start, biz, scan = null, onSave, cop
     if (!g) { $("sum").textContent = `Couldn't find ${q}. Try “Town, ST”.`; return; }
     at.label = q; picker?.setCenter(g.lat, g.lng);
   };
-  $("copy").onclick = () => copy(targetPrompt({ biz, scan, target: at, towns }));
+  // Already running (the default for a site with a scan): the complete prompt aimed at the circle. New: the set-up plan.
+  root.querySelectorAll(`#${p}target [data-stage]`).forEach((b) => (b.onclick = () => {
+    live = b.dataset.stage === "live";
+    root.querySelectorAll(`#${p}target [data-stage]`).forEach((x) => x.setAttribute("aria-pressed", String(x === b)));
+    $("stagewhy").textContent = live ? "For a business with a live website: rank higher in the towns closest to it, without losing where it already ranks." : "For a new business: set up the Google profile and website to start ranking here.";
+  }));
+  $("copy").onclick = () => copy(live ? businessPrompt({ biz, scan, audit, area, target: { ...at, towns } }) : targetPrompt({ biz, scan, target: at, towns }));
   show(at);
 }
 

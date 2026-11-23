@@ -7,7 +7,7 @@
  *  - Lists what helps it rank, what the rivals do differently, the fixes, and a fix prompt.
  * Only on-page signals are measured (OBSERVED). Backlinks, reviews and domain age are listed as not measured.
  */
-import { DIRECTORIES, FACTORS, fetchPage, pageFacts, sameDomain, terms } from "./compete.js";
+import { FACTORS, fetchPage, notABusiness, pageFacts, sameDomain, terms } from "./compete.js";
 import { detectTech, techLine } from "./tech.js";
 
 const hostOf = (u) => { try { return new URL(u).hostname.replace(/^www\./, ""); } catch { return ""; } };
@@ -62,7 +62,7 @@ export async function breakdown(serp, url, { n = 3 } = {}) {
   const ts = terms(serp.query);
   const organic = (serp.organic || []).slice(0, 20);
   const target = organic.find((o) => o.url === url) || organic.find((o) => sameDomain(o.url, url)) || { url, position: null, title: "" };
-  const pool = organic.filter((o) => !DIRECTORIES.test(hostOf(o.url)) && !sameDomain(o.url, target.url));
+  const pool = organic.filter((o) => !notABusiness(o.url, o.title) && !sameDomain(o.url, target.url));
   const above = pool.filter((o) => target.position != null && o.position < target.position).slice(0, n);
   const rivalsList = above.length ? above : pool.slice(0, n);
   const [res, ...rivRes] = await Promise.all([get(target.url), ...rivalsList.map((o) => get(o.url))]);

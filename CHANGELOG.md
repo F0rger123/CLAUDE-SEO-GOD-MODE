@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased (2026-11-23): businesses rank first, plans for existing businesses
+
+- **Only businesses count as competitors:** forums (Reddit, City-Data, contractor forums, any forum.… or …/threads/ page), Q&A sites, how-to publishers, news and government pages are left out of who ranks above you, the keyword report's top results and the pages compared, as directories already were. In the Compete list they're marked "not a business".
+- **Plan where to rank, for an existing business:** the area planner asks "Already running" (the default) or "New business". Already running gives the complete business prompt aimed at the circle: towns closest to the centre first, each with its Google Maps rank when the area was scanned, improving the live website without starting over. The new-business set-up plan is only used when you pick New business.
+
 ## Unreleased (2026-11-22): complete business prompt, plan where to rank, no speed guesses
 
 - **Keeps running in the background, for real:** the website scan, and a new business's whole setup (website scan, details, business audit), now keep the app running with its notification from the first second. Before, only the audit part did, so leaving the app during the website scan froze everything until you came back. Opening the app mid-job no longer switches the keep-running service off for area scans and competitor ratings, and keyword checks and ChatGPT questions keep running too. Tested on an Android 14 emulator: a scan finished with the app on the home screen.
