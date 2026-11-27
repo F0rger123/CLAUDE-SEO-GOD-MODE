@@ -430,7 +430,8 @@ def business_directories(trade: str = "") -> str:
 @mcp.tool()
 def business_score(findings_json: str) -> str:
     """Business Score (0-100) and the fix list from a business audit's findings (workflows/business-audit.md):
-    website score, Google Business Profile, listings found or missing, consistent phone/address/hours, reviews.
+    website score, Google Business Profile, listings found or missing, consistent phone/address/hours, reviews,
+    and other websites that mention the business (not scored; wrong phones and missing links become fixes).
     Parts not checked are left out of the score, never guessed. findings_json: see scripts/business/business_audit.py."""
     mod = _load("business/business_audit.py")
     return _cap(mod.report(json.loads(findings_json)))

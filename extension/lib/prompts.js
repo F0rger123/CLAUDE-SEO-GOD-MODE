@@ -150,3 +150,58 @@ Finish with a list of what you changed (pages, schema, links) and what I still n
 
 /** The ranking plan from an area scan: the complete prompt with the area scan (and the site scan when there is one). */
 export const areaPrompt = ({ biz, area, scan = null, audit = null }) => businessPrompt({ biz, area, scan, audit });
+
+// Where things are in the common website builders, so the plain-English prompt can point the way.
+const BUILDERS = {
+  Wix: "Wix (the Wix editor and its SEO settings: Dashboard › Marketing & SEO, and each page's SEO Basics in the Pages menu; custom code under Settings › Custom Code)",
+  Squarespace: "Squarespace (Pages panel › the gear on each page › SEO; site-wide under Marketing › SEO; code under Settings › Advanced › Code Injection)",
+  WordPress: "WordPress (the page editor, Settings, and an SEO plugin such as Yoast or Rank Math if one is installed)",
+  Shopify: "Shopify (Online Store › Preferences for the home page, each page's 'Search engine listing' section, and Online Store › Themes › Edit code only if needed)",
+  Webflow: "Webflow (the Designer, each page's settings for SEO, and Site settings › Custom code)",
+};
+
+/**
+ * A prompt in plain English for someone who doesn't code: a site built with Wix, Squarespace, WordPress or another
+ * builder, or by hand. It asks the AI to walk the person through each fix in their builder, one click at a time. It
+ * starts with a line for the site owner, so it can be sent to them as is. Takes what's been scanned: the website
+ * scan, the business audit and the area scan, each optional.
+ */
+export function plainPrompt({ biz, scan = null, audit = null, area = null }) {
+  const platform = scan?.page.platform || "Unknown";
+  const built = BUILDERS[platform] ? `My website is built with ${BUILDERS[platform]}.`
+    : platform !== "Unknown" ? `My website is custom-built (it uses ${platform}). Ask me whether I edit it myself or someone made it for me, and tailor every step to that.`
+    : `I'm not sure how my website was built. First, ask me: was it made with a website builder (Wix, Squarespace, GoDaddy, Weebly, WordPress), by someone for me, or by hand as HTML files? If I don't know, tell me how to find out. Then tailor every step to that.`;
+  const failed = scan ? scan.results.filter((r) => r.ratio != null && r.ratio < 0.999 && r.cat !== "info") : [];
+  const order = scan?.priority?.length ? scan.priority : [...failed].sort((a, b) => (b.gain || 0) - (a.gain || 0)).map((r) => r.id);
+  const fixes = order.map((id) => failed.find((r) => r.id === id)).filter(Boolean).slice(0, 8);
+  const towns = area ? area.towns.filter((t) => t.read && (!t.rank || t.rank > 3)).sort((a, b) => a.km - b.km).slice(0, 6) : [];
+  const top = area ? area.towns.filter((t) => t.read && t.rank && t.rank <= 3) : [];
+  const lv = audit?.levers || [];
+  return `(For the owner of ${biz.name}: paste everything below into an AI chat assistant (whichever one you use). It'll walk you through each fix, one step at a time.)
+
+Hi! I'd like help getting more people to find my business on Google and in AI answers like ChatGPT. I'm not a programmer, so please keep it simple. ${built}
+
+How I'd like you to help:
+- One fix at a time. For each: say in one or two sentences what it is and why it helps, then tell me exactly where to click and what to type. Wait for me to say "done" before the next one.
+- If a step needs code, give me the exact text to copy and tell me exactly where to paste it. If my website builder can't do something, say so and give me the next best option.
+- Ask me for any fact you'd need (phone number, prices, years in business, towns I serve). Never make one up.
+- Don't change my design or delete anything, and don't change my page addresses.
+
+About my business: ${biz.name}, ${biz.origin}${biz.category ? `, ${biz.category}` : ""}${(biz.locations || [])[0] ? `, based in ${biz.locations[0]}` : ""}.${biz.services?.length ? ` What I offer: ${biz.services.slice(0, 8).join(", ")}.` : ""}
+${scan ? `A free checker (SEO God Mode) rated my website ${scan.scores.overall} out of 100 on ${scan.page.scannedAt.slice(0, 10)} (Google ${scan.scores.seo}, answer engines ${scan.scores.aeo}, AI search ${scan.scores.geo}).` : ""}
+${fixes.length ? `
+WEBSITE FIXES, MOST IMPORTANT FIRST
+${fixes.map((r, i) => { const m = metaFor(r, platform); return `${i + 1}. ${m.name}
+   What it found: ${r.detail}
+   Why it matters: ${m.why}
+   Done when: ${m.goal}${r.pages?.length ? `\n   Pages: ${[...new Set(r.pages)].slice(0, 6).join(", ")}${r.pages.length > 6 ? " and more" : ""}` : ""}`; }).join("\n")}
+` : scan ? "\nThe website check found nothing big to fix. Help me with the steps below.\n" : ""}${lv.length ? `
+OUTSIDE THE WEBSITE (from a check of my Google profile, reviews and listings)
+${lv.map((x, i) => `${i + 1}. ${x.title}: ${x.detail}`).join("\n")}
+` : ""}${towns.length ? `
+NEARBY TOWNS WHERE I DON'T SHOW UP NEAR THE TOP OF GOOGLE MAPS
+${towns.map((t) => `- ${t.label}: ${t.rank ? `#${t.rank}` : "not in the top 20"}`).join("\n")}
+${top.length ? `I'm already in the top 3 in ${top.map((t) => t.label).join(", ")}: please don't change anything that could hurt that.\n` : ""}Help me show up in these towns: mention them naturally on my pages where I really work there, add them to my Google Business Profile's service area, and get reviews from customers there. Only write a page for a town if I can tell you real jobs or details from there.
+` : ""}
+When we're done, give me a short checklist of what we changed and anything left for me to do. Please don't promise rankings, and never suggest buying reviews or links.`;
+}

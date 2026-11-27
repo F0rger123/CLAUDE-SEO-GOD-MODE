@@ -8,6 +8,7 @@
  *    listing for that search, which usually means there isn't one, so each comes with steps to check and claim it.
  *  - Consistent details: the same phone and address on the website, its schema, the profile and the listings; hours set.
  *  - Reviews: rating and review count against the businesses in the map pack.
+ *  - Mentions: other websites that name the business (mentions.js), and whether they link to it. Not scored.
  *  - Competitors: the businesses ranking for "<what you do> <town>", rated the same way, with the services they list
  *    that this site doesn't.
  * The Business Score weighs those five parts. A part that couldn't be checked is left out, never guessed.
@@ -16,6 +17,7 @@ import { auditBusiness, detectTargets, fetchPage, notABusiness, sameDomain, term
 import { parseJsonld, parsePage, schemaTypes } from "./pyparse.js";
 import { geocode } from "./map.js";
 import { bestCategory, soundsLikeService, TRADE_WORDS } from "./categories.js";
+import { checkLinks, mentionSearches, mentionsSummary, readMentions } from "./mentions.js";
 
 export const PARTS = {
   website: { label: "Website", weight: 35 },
@@ -254,6 +256,15 @@ export async function runBusinessAudit({ biz, scan, websiteScore = null, search,
   const site = { phone: ent.phone ?? null, address: ent.address ?? null, hours: ent.hours ?? null };
   const consistency = consistencyChecks({ site, profile: panel, listings });
 
+  // Mentions: other websites that name the business (reviews, news, suppliers, partners), and whether they link to it.
+  const myPhone = normPhone(site.phone) || normPhone(panel?.phone) || null;
+  const mq = mentionSearches(biz, myPhone);
+  onProgress("Looking for other websites that mention you…");
+  const mgot = await search(mq.map((m) => m.q)).catch(() => []);
+  const mlist = readMentions(mq.map((m, i) => ({ serp: mgot[i]?.serp || null, byPhone: i > 0 })), biz, { names: (t) => namesMe(t, biz), phonesIn, myPhone });
+  if (mlist.length) { onProgress(`Checking which of ${mlist.length} mentions link to your website…`); await checkLinks(mlist, biz).catch(() => 0); }
+  const mentions = mgot.some((g) => g?.serp && !g.serp.blocked) ? { list: mlist, ...mentionsSummary(mlist), queries: mq.map((m) => m.q) } : null;
+
   // Competitors
   onProgress("Rating competitors' websites…");
   // Competitors: the careful finder (several searches, map pack first, every website checked, distance).
@@ -326,7 +337,7 @@ export async function runBusinessAudit({ biz, scan, websiteScore = null, search,
   const rank = (l) => (l.status === "listed" ? 0 : l.status === "missing" ? (l.core ? 1 : 2) : 3);
   listings.sort((a, b) => rank(a) - rank(b) || (b.core ? 1 : 0) - (a.core ? 1 : 0));
   const report = { t: new Date().toISOString(), biz, parts, score: businessScore(parts), profile, profileQuery: plan[0].q, listings, consistency, competitors,
-    mapPack: found.mapPack, searches, searched: plan.length + recheck.length, unread: got.filter((g) => !g.serp || g.serp.blocked).length,
+    mapPack: found.mapPack, searches, mentions, searched: plan.length + recheck.length + mq.length, unread: [...got, ...mq.map((m, i) => mgot[i] || {})].filter((g) => !g.serp || g.serp.blocked).length,
     verified: { listingsRechecked: recheck.length, foundOnSecondLook: recheck.filter((l) => l.foundOnSecondLook).length, dropped, profileFrom: foundPanel ? (searchProfile ? "Google Maps" : "Google's business panel") : panel ? "the map pack" : null },
     me: { services: myPhrases, place: place?.lat != null ? place : null, scores: scan?.scores ? { overall: websiteScore ?? scan.scores.overall, seo: scan.scores.seo, aeo: scan.scores.aeo, geo: scan.scores.geo } : null,
       rating: panel?.rating ?? packMe?.rating ?? null, reviews: panel?.reviews ?? packMe?.reviews ?? null, pages: scan?.pagesRated ?? null,
@@ -356,6 +367,10 @@ export function issuesFrom(r) {
     "site-hours": ["Add openingHoursSpecification to the website's LocalBusiness schema, matching the Google profile.", "Show the hours on the contact page too."],
     "site-phone": ["Add telephone to the website's LocalBusiness schema, in the same format as on Google."],
   })[c.id] || [], null, 2);
+  for (const m of r.mentions?.wrongPhone || []) add("consistency", `Different phone number on ${m.host}`, `${m.host} shows ${m.phones.map(fmtPhone).join(", ")} for ${r.biz.name}. An old number there sends calls to the wrong place and makes Google less sure of your details.`,
+    ["Open the page and look for an edit, claim or contact link.", "Ask them to change it to your main number (the one on your website and Google)."], m.url, 2);
+  for (const m of r.mentions?.unlinked || []) add("mentions", `${m.host} mentions you but doesn't link to you`, `"${m.title}" names ${r.biz.name} without a link to your website. A link from a real local site is one of the strongest signals for Google, and this one is the easiest to get: they already know you.`,
+    ["Find who runs the page (a contact page, the author, or the business you worked with).", `Thank them for the mention and ask if they'd add a link to ${r.biz.origin}.`, "Keep it short and friendly. Never pay for a link."], m.url, 1);
   for (const c of r.competitors) if (c.offers.length) add("website", `${c.name} lists services you don't`, `Their site has pages or headings for: ${c.offers.join(", ")}.`,
     ["If you offer these, give each its own page: what it is, the area you serve, prices or a range, photos, and a call to action.", "Link each new page from your homepage and services page.", "If you don't offer them, ignore this."], null, 1);
   return out.sort((a, b) => b.size - a.size);
@@ -413,6 +428,13 @@ export function levers(r) {
     ["For each service you actually offer: one page with what it is, where you do it, a price range, photos and a call to action.", "Link each from your homepage and services page."]);
   if (m.only.length) add("unique", 1, "Lead with what only you offer", `None of these competitors lists ${m.only.slice(0, 4).map((x) => x.name).join(", ")}. That's where you face the least competition.`,
     ["Put these services on your homepage and Google profile (services and posts).", "Add them to your Google profile's secondary categories if one fits."]);
+  if (r.mentions) {
+    const { earned, unlinked, total } = r.mentions;
+    if (earned < 3) add("mentions", earned ? 1 : 2, "Get mentioned on more local websites", `Google found ${total} other site${total === 1 ? "" : "s"} naming you, ${earned} of them news or other real websites (not directories or social). Mentions on local sites tell Google and AI assistants you're real and well known, which helps the map pack and AI answers.`,
+      ["Ask suppliers, manufacturers and partners to list you as a dealer, installer or partner, with a link.", "Join the local chamber of commerce and business groups; most list members with a link.", "Sponsor a local team or event, or send a short story about a local job to the local paper or Patch.", "Never buy links or mentions."]);
+    if (unlinked.length) add("unlinked", 1, `Ask ${unlinked.length} site${unlinked.length === 1 ? "" : "s"} that mention you for a link`, `${unlinked.map((m) => m.host).join(", ")} already name${unlinked.length === 1 ? "s" : ""} you but ${unlinked.length === 1 ? "doesn't" : "don't"} link to your website. These are the easiest links you'll get.`,
+      ["Open the Mentions tab to see each page.", "Thank them and ask for a link to your website."]);
+  }
   const phone = r.consistency.find((c) => c.id === "phone-match" && c.ok === false);
   if (phone) add("nap", 2, "Use one phone number everywhere", `Different numbers show up: ${phone.detail}. Mismatches split your identity across Google, maps and directories.`,
     ["Pick one main number.", "Change it on every listing and on your website and its schema."]);

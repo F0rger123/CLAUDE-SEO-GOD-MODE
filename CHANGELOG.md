@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased (2026-11-27): mentions across the web, plain-English prompt, more motion
+
+- **Mentions (cross-site):** every business audit now searches Google for the business's name (and its phone number) on every other website: Yelp, Facebook, the BBB, local news, suppliers, partners, chambers, blogs. A new Mentions tab lists each by kind, flags a different phone number, and opens news and other pages to see whether they link back. "Names you but doesn't link" becomes the easiest link to ask for, and fewer than 3 news or other mentions adds "Get mentioned on more local websites" to the plan. Not part of the Business Score. The skill's business audit workflow and `business_score` take the same `mentions` findings.
+- **Plain-English prompt:** "Copy plain-English prompt" (phone: a site's Overview and a quick scan; extension: the scan map and the Fix prompt tab) walks someone who doesn't code through each fix in their website builder, one click at a time: Wix, Squarespace, WordPress, Shopify, Webflow, or a hand-made site (it asks how the site was made when it can't tell). It starts with a line for the site owner, so you can send it to them as is.
+- **More motion on the phone:** a copy button turns green with a tick, a new score glows once and shows the change since last time, the site's buttons come in one after another, map pins land one by one while the town glows spread out, folds slide open, and audit rows arrive in turn. All of it is off when the phone asks for reduced motion.
+
 ## Unreleased (2026-11-23): businesses rank first, plans for existing businesses
 
 - **Only businesses count as competitors:** forums (Reddit, City-Data, contractor forums, any forum.… or …/threads/ page), Q&A sites, how-to publishers, news and government pages are left out of who ranks above you, the keyword report's top results and the pages compared, as directories already were. In the Compete list they're marked "not a business".

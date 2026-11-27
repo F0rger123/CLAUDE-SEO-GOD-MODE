@@ -273,6 +273,10 @@ assert.ok(await cp.$(`[data-of="${badBase}"]`), "your business offered as the on
 await cp.click("#wz-cancel");
 await cp.waitForSelector(".tcard");
 // When the page side is already ahead, the wording points to reviews, Maps and links.
+// The plain-English prompt: walks a non-coder through their website builder.
+const plain = await cp.evaluate(async () => (await import("./lib/prompts.js")).plainPrompt({ biz: { name: "Hi Roofing", origin: "https://hi.example" },
+  scan: { page: { platform: "Wix", scannedAt: "2026-11-27T10:00:00Z" }, scores: { overall: 61, seo: 60, aeo: 55, geo: 50 }, results: [], priority: [] } }));
+assert.match(plain, /^\(For the owner of Hi Roofing: paste everything below/); assert.match(plain, /built with Wix/); assert.match(plain, /I'm not a programmer/); assert.doesNotMatch(plain, /Claude/);
 const offPage = await cp.evaluate(async () => (await import("./lib/breakdown.js")).verdict(1, 80, [60, 62], "next"));
 assert.match(offPage, /Google reviews.*Google Maps listing.*links from other websites.*nothing else on the page/);
 // Settings: updates. "Check again" runs in the panel (no message to the background worker) and shows the result.
@@ -721,7 +725,7 @@ await phone.waitForSelector('#sitemap .pin.me');
 assert.equal(await phone.$eval('[data-smetric="seo"]', (b) => b.getAttribute("aria-pressed")), "true");
 await phone.waitForTimeout(1000); await phone.screenshot({ path: path.join(os.tmpdir(), "sgm-sitemap.png"), fullPage: true });
 // The complete business prompt, and drawing the area to rank in.
-assert.ok(await phone.$("#bizprompt"), "complete business prompt");
+assert.ok(await phone.$("#bizprompt") && await phone.$("#plainprompt"), "complete and plain-English business prompts");
 await phone.click("#planarea");
 await phone.fill("#ttown", "York, PA"); await phone.click("#tfind button");
 await phone.waitForFunction(() => /\d+ towns? in a \d+ km circle/.test(document.getElementById("tsum")?.textContent || "") && !document.getElementById("tcopy").disabled, null, { timeout: 20000 });
@@ -776,6 +780,10 @@ await phone.click('[data-batab="listings"]');
 assert.match(await phone.$eval('[data-pane="listings"]', (e) => e.textContent), /Found on Google · view · important/); assert.match(await phone.$eval('[data-pane="listings"]', (e) => e.textContent), /Linked from your website/);
 await phone.click('[data-batab="details"]');
 assert.match(await phone.$eval('[data-pane="details"]', (e) => e.textContent), /Opening hours set/);
+// Mentions: other websites that name the business, with a different phone flagged.
+await phone.click('[data-batab="mentions"]');
+assert.match(await phone.$eval('[data-pane="mentions"]', (e) => e.textContent), /yelp\.com.*different phone number/s);
+assert.match(pAudit, /Different phone number on yelp\.com/);
 await phone.waitForSelector("#bamap .pin.me", { timeout: 20000 });
 await phone.waitForTimeout(1300); await phone.screenshot({ path: path.join(repo, "assets", "mobile-audit-map.png") });
 await phone.click('[data-batab="services"]');

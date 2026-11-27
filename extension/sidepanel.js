@@ -1,7 +1,7 @@
 import { collectPageFacts } from "./lib/collect.js";
 import { collectSiteFacts } from "./lib/site.js";
 import { CATS, CHECKS, grade, score } from "./lib/rubric.js";
-import { businessPrompt, fixAllPrompt, fixPrompt, metaFor } from "./lib/prompts.js";
+import { businessPrompt, fixAllPrompt, fixPrompt, metaFor, plainPrompt } from "./lib/prompts.js";
 import { bindTarget, targetHtml } from "./lib/targetarea.js";
 import { rateSite, siteOrigins } from "./lib/siterate.js";
 import { potentials, summaryText } from "./lib/summary.js";
@@ -280,13 +280,16 @@ function renderPrompt() {
   const s = state.scan, { page, results } = s;
   const failed = ranked();
   $("tab-prompt").innerHTML = `<p class="lede">One fix prompt for every issue, in order. Paste it into your AI coding assistant with the site's code open.</p>
-    <div class="stack"><button id="copyall" class="primary">Copy fix prompt (${failed.length} fixes)</button></div><pre>${esc(fixAllPrompt(s))}</pre>
+    <div class="stack"><button id="copyall" class="primary">Copy fix prompt (${failed.length} fixes)</button><button id="copyplain">Copy plain-English prompt</button></div>
+    <p class="unknowns">Plain-English prompt: for a site made with Wix, Squarespace, WordPress or by hand, or to send to the owner. It walks someone who doesn't code through each fix, click by click.</p><pre>${esc(fixAllPrompt(s))}</pre>
     <h2 class="sec">Export</h2><div class="btns"><button id="exjson">Download scan (JSON)</button><button id="excsv">Download checks (CSV)</button><button id="exmd">Copy issue list</button></div>
     <div class="skill"><h3>Go further with the SEO God Mode skill</h3>
     <p class="lede">The extension uses the skill's rubric. With the skill installed, your assistant can also:</p>
     <ul>${siteCommands(page).map(([what, how]) => `<li>${esc(what)}: <code>${esc(how)}</code></li>`).join("")}</ul>
     <a href="${REPO}#quick-start-people" target="_blank" rel="noopener">How to install the skill</a></div>`;
   $("copyall").onclick = () => copy(fixAllPrompt(s), "Fix prompt copied");
+  $("copyplain").onclick = async () => { const o = page.origin, got = await chrome.storage.local.get(["binfo:" + o, "baudit:" + o, "area:" + o]);
+    copy(plainPrompt({ biz: { name: new URL(o).hostname, ...(got["binfo:" + o] || {}), origin: o }, scan: s, audit: got["baudit:" + o] || null, area: got["area:" + o] || null }), "Plain-English prompt copied"); };
   const host = new URL(page.url).host, day = page.scannedAt.slice(0, 10);
   $("exjson").onclick = () => download(JSON.stringify(s, null, 2), `seo-scan-${host}${isSite() ? "-site" : ""}-${day}.json`, "application/json");
   $("excsv").onclick = () => download(["area,group,check,score,evidence,points_to_gain,detail",
@@ -329,9 +332,10 @@ async function renderScoreMap() {
   box.innerHTML = scoreMapHtml("smap", t?.name || new URL(o).hostname, { metric: state.metric, area });
   // The complete prompt (website, business audit, and towns when the phone scanned the area), and the area planner.
   const biz = { ...(got["binfo:" + o] || {}), name: t?.name || new URL(o).hostname, origin: o }, siteScan = s.mode === "site" ? s : got["sitescans:" + o]?.[0] || null;
-  box.insertAdjacentHTML("beforeend", `<div class="btns"><button id="bizprompt" class="primary">Copy complete business prompt</button><button id="planarea">Plan where to rank</button></div>
+  box.insertAdjacentHTML("beforeend", `<div class="btns"><button id="bizprompt" class="primary">Copy complete business prompt</button><button id="planarea">Plan where to rank</button><button id="plainprompt">Copy plain-English prompt</button></div>
     <p class="unknowns">One plan for your AI coding assistant: the website's fixes${got["baudit:" + o] ? ", the business audit" : ""}${area ? " and your Google Maps rank town by town (get to first where you're close, show up where you don't, keep where you lead)" : ""}. Plan where to rank: draw the area you want on a map.</p>`);
   $("bizprompt").onclick = () => copy(businessPrompt({ biz, scan: siteScan, audit: got["baudit:" + o] || null, area }), "Complete business prompt copied");
+  $("plainprompt").onclick = () => copy(plainPrompt({ biz, scan: siteScan, audit: got["baudit:" + o] || null, area }), "Plain-English prompt copied");
   $("planarea").onclick = () => {
     box.innerHTML = `<h3>Where do you want to rank?</h3>${targetHtml("t", { town: got["target:" + o]?.label || biz.locations?.[0] || "", km: got["target:" + o]?.km || 25 })}`;
     bindTarget(box, "t", { start: got["target:" + o] || null, biz, scan: siteScan, audit: got["baudit:" + o] || null, area, copy: (x) => copy(x, "Prompt copied"),

@@ -58,19 +58,20 @@ export async function drawMap(el, pins, metric, onOpen, { focusKm = 0, heat = nu
     for (const t of heat) {
       const c = col(t);
       // Two rings make a glow: wide and faint, then tighter and stronger.
-      L.circle([t.lat, t.lng], { radius: 11000, stroke: false, fillColor: c, fillOpacity: 0.2, interactive: false }).addTo(map);
-      L.circle([t.lat, t.lng], { radius: 5500, stroke: false, fillColor: c, fillOpacity: 0.32, interactive: false }).addTo(map);
+      L.circle([t.lat, t.lng], { radius: 11000, stroke: false, fillColor: c, fillOpacity: 0.2, interactive: false, className: "heatc" }).addTo(map);
+      L.circle([t.lat, t.lng], { radius: 5500, stroke: false, fillColor: c, fillOpacity: 0.32, interactive: false, className: "heatc" }).addTo(map);
       const label = !t.read ? "?" : t.rank ? `#${t.rank}` : `${t.count || 20}+`;
       L.marker([t.lat, t.lng], { icon: L.divIcon({ className: "", iconSize: [0, 0], html: `<span class="heatlbl" style="--hc:${c}"><b>${label}</b><i>${t.name.replace(/[<>&]/g, "")}</i></span>` }), interactive: false, keyboard: false }).addTo(map);
       layer.push([t.lat, t.lng]);
     }
   }
+  let k = 0;
   for (const p of pins) {
     const n = p.scores?.[metric] ?? null;
     // Not rated yet: a small plain dot, no number.
     const sz = n == null && !p.me ? 0.5 : p.size == null ? 1 : 0.8 + 0.7 * p.size;
     const icon = L.divIcon({ className: "", iconSize: [38, 38], iconAnchor: [19, 19],
-      html: `${p.me ? `<span class="pin-you">You</span>` : ""}<span class="pin ${colour(n)} ${p.me ? "me" : ""}" data-pin="${p.origin}" style="--sz:${sz.toFixed(2)}">${n ?? ""}</span>` });
+      html: `${p.me ? `<span class="pin-you">You</span>` : ""}<span class="pin ${colour(n)} ${p.me ? "me" : ""}" data-pin="${p.origin}" style="--sz:${sz.toFixed(2)};--d:${Math.min(k++, 14)}">${n ?? ""}</span>` });
     const m = L.marker([p.lat, p.lng], { icon, title: p.name }).addTo(map);
     const box = document.createElement("div");
     box.className = "pinpop";

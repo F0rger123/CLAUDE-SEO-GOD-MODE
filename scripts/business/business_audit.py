@@ -10,7 +10,8 @@ findings.json (fill in what you checked; leave a part out, or null, if you could
    "profile": {"found": true, "score": 64},         # Google Business Profile audit, or {"found": false}
    "listings": {"yelp": "listed", "bbb": "missing", "apple": "unknown"},   # ids from `directories`
    "consistency": {"phone-match": true, "address-match": false, "profile-hours": true, "site-hours": null},
-   "reviews": {"rating_ok": true, "count_ok": false}}
+   "reviews": {"rating_ok": true, "count_ok": false},
+   "mentions": [{"url": "https://...", "kind": "news", "links": false, "phone_ok": true}]}   # other sites naming it (not scored)
 
 Weights match business.js: Website 35, Google Business Profile 25, Listings 20, Consistent details 10, Reviews 10.
 """
@@ -95,6 +96,18 @@ def report(f: dict) -> str:
     for k, v in (f.get("consistency") or {}).items():
         if v is False:
             items.append((2, f"**{k.replace('-', ' ').capitalize()}**: {FIXES.get(k, 'Make it match everywhere.')}"))
+    mentions = f.get("mentions")
+    if mentions is not None:
+        for m in mentions:
+            if m.get("phone_ok") is False:
+                items.append((2, f"**Different phone number on {m.get('url')}**: ask them to change it to the main number."))
+            if m.get("links") is False:
+                items.append((1, f"**Ask for a link** from {m.get('url')}: it names the business but doesn't link to the website. "
+                                 "Thank them and ask for a link. Never pay for one."))
+        earned = sum(1 for m in mentions if m.get("kind") in ("news", "other"))
+        if earned < 3:
+            items.append((2 if not earned else 1, f"**Get mentioned on more local websites** ({earned} news or other sites found): "
+                                                  "supplier and partner pages, the chamber of commerce, local sponsorships, a story for the local paper."))
     items.sort(key=lambda x: -x[0])
     lines += [f"{i}. {text}" for i, (_, text) in enumerate(items, 1)] or ["Nothing failing among what was checked."]
     lines += ["", "Unchecked parts are UNKNOWN, not passes. Every site above offers a free listing; never pay for listings or buy reviews."]

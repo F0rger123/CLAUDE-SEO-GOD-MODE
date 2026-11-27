@@ -18,7 +18,7 @@ import { cleanCode, EPOCH, makeCloud, newCode, siteFromRow, siteRow } from "./li
 import { qrSvg } from "./lib/qr.js";
 import { lineChart } from "./lib/track.js";
 import { summaryText } from "./lib/summary.js";
-import { areaPrompt, businessPrompt, fixAllPrompt } from "./lib/prompts.js";
+import { areaPrompt, businessPrompt, fixAllPrompt, plainPrompt } from "./lib/prompts.js";
 import { bindTarget, targetHtml } from "./lib/targetarea.js";
 import { group, keywordPrompt, mergeReport } from "./lib/kwcheck.js";
 import { readGoogle } from "./lib/google.js";
@@ -160,7 +160,19 @@ async function putData(keys) {
 let toastT;
 function toast(t) { haptic("ok"); const el = $("toast"); el.textContent = t; el.classList.remove("on"); void el.offsetWidth; el.classList.add("on"); clearTimeout(toastT); toastT = setTimeout(() => el.classList.remove("on"), 2200); }
 function notice(html) { if (html) haptic("warn"); const n = $("notice"); n.hidden = !html; n.innerHTML = html || ""; n.classList.remove("shake"); if (html) { void n.offsetWidth; n.classList.add("shake"); } }
-async function copy(text, msg) { try { await navigator.clipboard.writeText(text); toast(msg); } catch { notice("Couldn't copy. Long-press the text below to copy it."); } }
+async function copy(text, msg) {
+  const b = document.activeElement?.closest?.("button");
+  try { await navigator.clipboard.writeText(text); toast(msg); copied(b); } catch { notice("Couldn't copy. Long-press the text below to copy it."); }
+}
+/** The button that copied says so for a moment, with a tick that draws itself. */
+function copied(b) {
+  if (!b || b.classList.contains("copied")) return;
+  const was = b.innerHTML, w = b.offsetWidth;
+  b.style.minWidth = w + "px";
+  b.classList.add("copied");
+  b.innerHTML = `<svg class="ctick" viewBox="0 0 20 20" aria-hidden="true"><path d="M4 10.5l4 4 8-9"/></svg>Copied`;
+  setTimeout(() => { if (!b.isConnected) return; b.classList.remove("copied"); b.innerHTML = was; b.style.minWidth = ""; }, 1600);
+}
 function paintStatus() {
   const el = $("status");
   if (!el || $("mode").hidden) return;
@@ -294,6 +306,8 @@ async function scanSite(origin) {
     const scan = scanFrom(r, origin);
     if (S.sites.has(origin)) await keepScan(origin, scan);
     else S.lookup = { origin, scan };
+    S.fresh = origin; // the next draw celebrates the new score once
+    setTimeout(() => { if (S.fresh === origin) S.fresh = null; }, 4000);
     toast(`${hostOf(origin)} scored ${scan.scores.overall}`);
   } catch (e) {
     if (!S.sites.has(origin)) S.lookup = { origin, scan: null };
@@ -307,13 +321,14 @@ function renderLookup(o) {
   $("view").innerHTML = `<nav class="crumb"><button class="back" id="back">‹ Sites</button></nav>
     <div class="hero"><div><b>${esc(hostOf(o))}</b><small>Not tracked · <a href="${esc(o)}" target="_blank" rel="noopener">${esc(o)}</a></small></div></div>
     ${running ? scanBox("Rating the whole site…", "scanprog", `${hostOf(o)}: ${S.scanning.text}`, "Same crawl, checks and scores as the Chrome extension. Takes up to a minute.")
-      : scan ? `${scoreBoxes(scan.scores)}<h2 class="sec">SEO snapshot <small>${scan.pagesRated} pages, ${when(scan.page.scannedAt)}</small></h2><div class="summarytext">${summaryText(scan).split("\n").map((l) => `<p>${esc(l)}</p>`).join("")}</div>
+      : scan ? `${scoreBoxes(scan.scores, null, S.fresh === o)}<h2 class="sec">SEO snapshot <small>${scan.pagesRated} pages, ${when(scan.page.scannedAt)}</small></h2><div class="summarytext">${summaryText(scan).split("\n").map((l) => `<p>${esc(l)}</p>`).join("")}</div>
         ${mapSection(hostOf(o), o)}
         ${failed.length ? `<h2 class="sec">Top fixes <small>${failed.length}</small></h2><div class="list">${failed.slice(0, 6).map(fixRow).join("")}</div>` : ""}
-        <div class="btns stack">${failed.length ? `<button id="copyfix">Copy fix prompt</button>` : ""}<button id="track" class="primary">Keep this site</button><button id="rescan">Scan again</button></div>`
+        <div class="btns stack">${failed.length ? `<button id="copyfix">Copy fix prompt</button><button id="plainprompt">Copy plain-English prompt</button>` : ""}<button id="track" class="primary">Keep this site</button><button id="rescan">Scan again</button></div>`
       : `<div class="emptybox"><b>Couldn't rate it</b><p>Check the address and your connection, then try again.</p></div><div class="btns stack"><button id="rescan" class="primary">Try again</button></div>`}`;
   $("back").onclick = () => { S.open = null; render(); };
   if ($("copyfix")) $("copyfix").onclick = () => copy(fixAllPrompt(scan), "Fix prompt copied");
+  if ($("plainprompt")) $("plainprompt").onclick = () => copy(plainPrompt({ biz: { name: hostOf(o), origin: o }, scan }), "Plain-English prompt copied");
   if ($("track")) $("track").onclick = () => quickAdd({ url: o });
   if ($("rescan")) $("rescan").onclick = () => scanSite(o);
   if (scan && !running) siteMap(null, o, scan);
@@ -340,7 +355,7 @@ async function siteMap(s, o, scan) {
   showScoreMap(document, "sitemap", { pins: withArea(pins, area, mine), area, metric: S.metric, view: S.mapView, missing: placed.filter((r) => !r.g).map((r) => r.x.name), approx: g?.approx,
     onMetric: (k) => (S.metric = k), onView: (v) => (S.mapView = v), onOpen: (x) => S.sites.has(x) && openSite(x) });
 }
-const fixRow = (r) => `<div class="factor"><span class="dot ${r.ratio > 0.5 ? "s-part" : "s-fail"}"></span><div><b>${esc(r.name)}</b><small>${esc(r.detail || "")}${r.gain ? ` · +${Math.round(r.gain)} pts` : ""}</small></div></div>`;
+const fixRow = (r) => `<div class="factor"><span class="dot ${r.ratio > 0.5 ? "s-part" : "s-fail"}"></span><div><b>${esc(r.name)}</b><small>${esc(r.detail || "")}${r.gain ? ` · <i class="gain">+${Math.round(r.gain)} pts</i>` : ""}</small></div></div>`;
 
 
 // ------------------------------------------------------------------ sites
@@ -375,8 +390,9 @@ function openSite(o) { S.open = o; S.tab = "sites"; S.stab = "overview"; render(
 
 /** A score ring: fills up and counts up when its screen opens. */
 const ring = (n, size = "") => `<span class="sring ${size} ${status(n)}"><svg viewBox="0 0 40 40" aria-hidden="true"><circle class="trk" cx="20" cy="20" r="17" pathLength="100"/>${n == null ? "" : `<circle class="val" cx="20" cy="20" r="17" pathLength="100" style="--v:${n}"/>`}</svg><b ${n == null ? "" : `data-n="${n}"`}>${n ?? "–"}</b></span>`;
-function scoreBoxes(p) {
-  return `<div class="scorebox"><div class="big">${ring(p?.overall, "lg")}<span>Overall</span></div><div class="three">${[["SEO", p?.seo], ["AEO", p?.aeo], ["GEO", p?.geo]].map(([k, n]) => `<div>${ring(n)}<span>${k}</span></div>`).join("")}</div></div>`;
+function scoreBoxes(p, prev = null, fresh = false) {
+  const d = p?.overall != null && prev?.overall != null ? p.overall - prev.overall : null;
+  return `<div class="scorebox${fresh ? " fresh" : ""}"><div class="big">${ring(p?.overall, "lg")}<span>Overall${d ? ` <i class="delta ${d > 0 ? "up" : "down"}">${d > 0 ? "+" : ""}${d}</i>` : ""}</span></div><div class="three">${[["SEO", p?.seo], ["AEO", p?.aeo], ["GEO", p?.geo]].map(([k, n]) => `<div>${ring(n)}<span>${k}</span></div>`).join("")}</div></div>`;
 }
 const scanBox = (title, id, text, sub = "") => `<div class="scanbox"><span class="sweep" aria-hidden="true"></span><div><b>${title}</b><p id="${id}">${esc(text)}</p>${sub ? `<small>${sub}</small>` : ""}</div><i class="scanbar" aria-hidden="true"></i></div>`;
 
@@ -395,7 +411,7 @@ function renderSite(o) {
   const body = { overview: siteOverview, audit: siteAudit, keywords: siteKeywords, competitors: siteCompetitors, settings: siteSettings }[tab](s, o);
   $("view").innerHTML = `<nav class="crumb"><button class="back" id="back">‹ Sites</button></nav>
     <div class="hero"><div><b>${esc(s.name)}</b><small>${ROLES[s.role]}${of ? ` ${s.role === "general" ? "linked to" : "of"} <button class="linkish" data-open="${esc(of.origin)}">${esc(of.name)}</button>` : ""} · <a href="${esc(o)}" target="_blank" rel="noopener">${esc(hostOf(o))}</a></small></div>${tab === "settings" ? "" : `<button id="editsite" class="linkish">Edit</button>`}</div>
-    ${tab === "audit" ? "" : scoreBoxes(p)}
+    ${tab === "audit" ? "" : scoreBoxes(p, S.fresh === o ? h[h.length - 2] : null, S.fresh === o)}
     ${segs("data-stab", tabs, tab)}
     <div class="segbody">${body}</div>`;
   $("back").onclick = () => { S.open = null; render(); };
@@ -416,8 +432,9 @@ function siteOverview(s, o) {
       ${running ? "" : `<button id="scannow"${scan ? "" : ` class="primary wide"`}>${scan ? "Scan the site again" : "Scan the site"}</button>`}
       ${canSearch() ? `<button id="sitearea">${area ? "Scan the area again" : "Scan the area"}</button>` : ""}
       <button id="planarea">Plan where to rank</button>
+      ${anyData ? `<button id="plainprompt" class="wide">Copy plain-English prompt</button>` : ""}
     </div>
-    ${anyData ? `<p class="unknowns">The complete prompt puts the website fixes, the business audit and the Google Maps ranks in one plan for your AI coding assistant.</p>` : ""}
+    ${anyData ? `<p class="unknowns">The complete prompt is one plan for your AI coding assistant: website fixes, business audit and Google Maps ranks. The plain-English one walks a non-coder through the same fixes step by step in Wix, Squarespace, WordPress or a hand-made site; send it to the owner as is.</p>` : ""}
     ${running ? "" : mapSection(s.name, o)}
     ${failed.length ? `<h2 class="sec">Top fixes <small>${failed.length} · points each adds</small></h2><div class="list">${failed.slice(0, 6).map(fixRow).join("")}</div>
       <div class="btns stack"><button id="copyfix">Copy fix prompt${failed.length > 6 ? ` (all ${failed.length})` : ""}</button></div>` : ""}
@@ -473,6 +490,7 @@ function bindSite(s, o) {
   const scan = scanOf(o), report = S.data.get("kwreport:" + o);
   on("scannow", () => scanSite(o));
   on("bizprompt", () => copy(businessPrompt({ biz: { ...bizInfo(o), name: s.name, origin: o }, scan, audit: S.data.get("baudit:" + o), area: S.data.get("area:" + o) }), "Complete business prompt copied"));
+  on("plainprompt", () => copy(plainPrompt({ biz: { ...bizInfo(o), name: s.name, origin: o }, scan, audit: S.data.get("baudit:" + o), area: S.data.get("area:" + o) }), "Plain-English prompt copied"));
   on("planarea", () => planArea(s, o));
   on("sitearea", () => findCompetitors(o));
   on("findcomp", () => findCompetitors(o));

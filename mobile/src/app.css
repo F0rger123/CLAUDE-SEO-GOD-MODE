@@ -228,3 +228,23 @@ body.opening .brand .logo { opacity: 0; }
 .actions button { justify-content: center; text-align: center; }
 .actions .wide { grid-column: 1 / -1; }
 .actions .wide ~ button:last-child:nth-child(even) { grid-column: 1 / -1; }
+
+/* ---- More motion, each answering something that happened. */
+/* Copied: the button turns solid and a tick draws itself. */
+button.copied { background: var(--pass); border-color: var(--pass); color: #fff; animation: pick .3s var(--spring); }
+.ctick { width: 16px; height: 16px; margin-right: 6px; vertical-align: -3px; fill: none; stroke: currentColor; stroke-width: 2.6; stroke-linecap: round; stroke-linejoin: round; stroke-dasharray: 20; stroke-dashoffset: 20; animation: tickdraw .35s var(--ease) .05s forwards; }
+/* A new score: the big ring glows once and the change since last time floats up. */
+.scorebox.fresh .sring.lg::after { content: ""; position: absolute; inset: -6px; border-radius: 50%; border: 3px solid var(--st, var(--ink)); opacity: 0; animation: glow 1.2s var(--ease) .9s; }
+@keyframes glow { 0% { opacity: .7; transform: scale(.9); } 100% { opacity: 0; transform: scale(1.25); } }
+.delta { display: inline-block; font-style: normal; font-weight: 800; padding: 1px 6px; border-radius: 99px; font-size: 11.5px; animation: floatup .6s var(--spring) both 1s; }
+.delta.up { color: var(--pass); background: color-mix(in srgb, var(--pass) 14%, transparent); }
+.delta.down { color: var(--fail); background: color-mix(in srgb, var(--fail) 14%, transparent); }
+@keyframes floatup { from { opacity: 0; transform: translateY(10px) scale(.8); } }
+/* A site's action buttons come in one after another. */
+#view.enter .actions > * { animation: rise .34s var(--ease) both; animation-delay: calc(90ms + var(--a, 0) * 45ms); }
+.actions > :nth-child(2) { --a: 1; } .actions > :nth-child(3) { --a: 2; } .actions > :nth-child(4) { --a: 3; } .actions > :nth-child(5) { --a: 4; }
+/* Section buttons: the chosen one fills smoothly. */
+.segs button { transition: background .22s var(--ease), color .22s, box-shadow .22s; }
+/* Fix rows: the points each fix adds pop in. */
+.gain { display: inline-block; font-style: normal; font-weight: 700; color: var(--ink); }
+#view.enter .list .gain { animation: ba-pop .4s var(--spring) both calc(.45s + var(--j, 0) * 45ms); }
