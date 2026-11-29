@@ -28,6 +28,15 @@ const formatCode = (v) => v.replace(/-/g, "").match(/.{4}/g).join("-");
 
 /** A server error as plain words. notReady: the database script hasn't been run yet (the functions don't exist). */
 export function serverError(res, j, what) {
+  // Hints set by the sync server's database functions (supabase/migrations/20261129000000_sync_hardening.sql).
+  if (j.hint === "SGM_SPACE_FULL")
+    return Object.assign(new Error(j.message || "Sync space full: this sync code holds as much as it can. Remove some sites or old scans, then sync again."),
+      { spaceFull: true, limit: j.details || null });
+  if (j.hint === "SGM_CODE_RETIRED")
+    return Object.assign(new Error("This sync code was replaced by a new one. Enter the new code (or sign in) on this device."), { codeRetired: true });
+  if (j.hint === "SGM_ROTATE_SIGN_IN")
+    return Object.assign(new Error(j.message || "This sync code is saved in an account. Sign in and enter its password to change the code."), { needsPassword: true });
+  if (j.hint === "SGM_CODE_IN_USE") return Object.assign(new Error("Couldn't change the sync code this time. Try again."), { retry: true });
   if (res.status === 404 || j.code === "PGRST202")
     return Object.assign(new Error("The sync server isn't set up yet: its database script hasn't been run."), { notReady: true });
   // 23514: a check rule refused the row. Today that only means the "General" site type's database script hasn't been run.
@@ -84,9 +93,33 @@ export function makeCloud(store) {
     return { code, switched };
   }
 
+  /**
+   * Change the sync code: makes a new code, moves this code's online copy to it and retires the old one (devices still
+   * on the old code get a codeRetired error and need the new code). If this device is signed in to an account, pass its
+   * password so the account keeps working; without it a server refuses with needsPassword. Returns the new code.
+   */
+  async function rotateCode(password) {
+    const s = await store.load();
+    if (!s?.code) throw Object.assign(new Error("Sync is off"), { signedOut: true });
+    const next = newCode();
+    const withPw = !!(s.user && password);
+    let j;
+    try {
+      j = await rpc("sgm_rotate_code", { p_new_code: next, p_name: withPw ? s.user : null, p_password: withPw ? password : null });
+    } catch (e) {
+      if (e.notReady) throw Object.assign(new Error("Changing the sync code needs the sync server's newest database script."), { needsUpdate: true });
+      throw e;
+    }
+    const code = cleanCode(j?.code) || next;
+    // Same online copy, just under the new code, so keep this device's sync state (no save(null)).
+    await store.save({ ...s, code });
+    return code;
+  }
+
   return {
     current: () => store.load(),
     account,
+    rotateCode,
     /** Turn sync on with a code (a new one, or one from another device). */
     async use(code) { const c = cleanCode(code); if (!c) throw new Error("That isn't a sync code. It looks like XXXX-XXXX-XXXX-XXXX-XXXX."); await store.save({ code: c }); return c; },
     signOut: () => store.save(null),

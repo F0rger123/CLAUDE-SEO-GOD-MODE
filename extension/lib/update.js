@@ -54,6 +54,12 @@ export async function runOneClickUpdate() {
   return r;
 }
 
+/**
+ * The commit the helper installer is fetched from. Pinned (not "main") so the copied command always runs the exact
+ * script that was reviewed, even if main changes later. To update: after changing scripts/updater/install_updater.py
+ * and merging it to main, set this to that main commit's full SHA (git rev-parse origin/main).
+ */
+export const INSTALLER_COMMIT = "b33e7b94068357bd86c0615877b80a6b92e4737b";
 /** Command that installs the helper for this exact extension (shown in the panel to copy). */
 export const installCommand = () =>
-  `python -c "import urllib.request,sys;exec(urllib.request.urlopen('https://raw.githubusercontent.com/F0rger123/CLAUDE-SEO-GOD-MODE/main/scripts/updater/install_updater.py').read())" --id ${chrome.runtime.id}`;
+  `python -c "import urllib.request,sys;exec(urllib.request.urlopen('https://raw.githubusercontent.com/F0rger123/CLAUDE-SEO-GOD-MODE/${INSTALLER_COMMIT}/scripts/updater/install_updater.py').read())" --id ${chrome.runtime.id}`;

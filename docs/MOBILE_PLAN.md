@@ -44,6 +44,23 @@ flowchart LR
 5. Cloudflare scanner (needs a Cloudflare account; asked for at that step).
 6. APK build in GitHub Actions, then install on your phone.
 
+## Setting up the sync server (database scripts)
+
+The sync server is the Supabase project's database. Its scripts live in `supabase/migrations/` and must be applied in
+order, oldest first. Each one is safe to run again. Apply them one of two ways:
+
+- **SQL Editor:** in the Supabase dashboard open SQL Editor, New query, paste the whole file, Run.
+- **Supabase CLI:** from the repo root, `supabase db push` (after `supabase link` to the project).
+
+| Script | What it does |
+|---|---|
+| `20261029000000_sync_codes.sql` | Sync by code, and optional username + password accounts. |
+| `20261031000000_general_sites.sql` | Lets a tracked site be "general". |
+| `20261129000000_sync_hardening.sql` | **Must be applied** for changing a sync code. Also adds per-code limits (500 sites, 5,000 saved items, 25 MB; a full code answers "Sync space full"), a cleanup of codes unused for 180 days, a doubling wait after repeated wrong passwords (15 minutes up to 24 hours), the same answer for a wrong username or password, and encrypts the sync code an account remembers with its password (older accounts are encrypted the next time they sign in). Older extensions and apps keep working with it. |
+
+The cleanup runs daily by itself when the **pg_cron** extension is turned on (Database, Extensions) before the script
+runs. Without pg_cron, run this now and then in the SQL Editor: `select private.sgm_cleanup_stale();`
+
 ## Accounts and cost
 
 | Account | Needed for | Cost |
