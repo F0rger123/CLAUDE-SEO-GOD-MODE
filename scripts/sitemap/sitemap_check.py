@@ -85,7 +85,7 @@ def main():
         else:
             p = common.parse_html(r["body"])
             xrt = r["headers"].get("x-robots-tag", "")
-            if "noindex" in (p.robots_meta + xrt).lower():
+            if common.is_noindex(p.robots_meta + "," + xrt):
                 issue = "noindex"
             elif p.canonical and common.normalize_url(p.canonical, e["loc"]) != common.normalize_url(e["loc"]):
                 issue = f"canonical points to {common.normalize_url(p.canonical, e['loc'])}"

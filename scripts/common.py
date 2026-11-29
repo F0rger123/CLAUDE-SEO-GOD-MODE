@@ -82,9 +82,11 @@ def fetch(url: str, method: str = "GET", timeout: int = 20, max_redirects: int =
         try:
             resp = _opener.open(req, timeout=timeout)
             status, headers = resp.status, resp.headers
+            ttfb = int((time.time() - start) * 1000)  # headers are in: time to first byte
             raw = resp.read(max_bytes) if method != "HEAD" else b""
         except urllib.error.HTTPError as e:
             status, headers = e.code, e.headers
+            ttfb = int((time.time() - start) * 1000)
             raw = e.read(max_bytes) if method != "HEAD" and e.fp else b""
         except Exception as e:  # DNS, TLS, timeout
             return {"url": url, "final_url": current, "status": None, "chain": chain, "headers": {},
@@ -102,9 +104,58 @@ def fetch(url: str, method: str = "GET", timeout: int = 20, max_redirects: int =
         return {"url": url, "final_url": current, "status": status, "chain": chain,
                 "headers": {k.lower(): v for k, v in headers.items()},
                 "body": raw.decode(charset or "utf-8", errors="replace"),
-                "elapsed_ms": int((time.time() - start) * 1000), "error": None}
+                "elapsed_ms": int((time.time() - start) * 1000), "ttfb_ms": ttfb, "error": None}
     return {"url": url, "final_url": current, "status": None, "chain": chain, "headers": {}, "body": "",
             "elapsed_ms": int((time.time() - start) * 1000), "error": "too many redirects"}
+
+
+def median_ttfb(url: str, tries: int = 3, user_agent: str | None = None) -> int | None:
+    """Server speed: time to the first byte of the response, one request at a time, the middle of 3 tries."""
+    times = sorted(t for t in (fetch(url, timeout=15, user_agent=user_agent).get("ttfb_ms") for _ in range(tries)) if t is not None)
+    return times[len(times) // 2] if times else None
+
+
+_KEYED = re.compile(r"^(max-snippet|max-image-preview|max-video-preview|unavailable_after)\s*:")
+
+
+def robots_directives(s: str | None) -> set[str]:
+    """The directives in a robots meta tag or X-Robots-Tag header, lowercase, split on commas (so
+    "max-image-preview:none" isn't read as "none"). A header's "googlebot: noindex" counts as "noindex"."""
+    out = set()
+    for d in (x.strip() for x in (s or "").lower().split(",")):
+        if not d:
+            continue
+        if not _KEYED.match(d) and ":" in d:
+            d = d.split(":", 1)[1].strip()
+        for part in ([d] if _KEYED.match(d) else d.split()):
+            out.add(re.sub(r"\s*:\s*", ":", part, count=1))
+    return out
+
+
+def is_noindex(s: str | None) -> bool:
+    d = robots_directives(s)
+    return "noindex" in d or "none" in d
+
+
+def is_nosnippet(s: str | None) -> bool:
+    """nosnippet or max-snippet:0 (data-nosnippet on an element only hides that element's text)."""
+    d = robots_directives(s)
+    return "nosnippet" in d or "max-snippet:0" in d
+
+
+def bot_challenge(status, headers: dict | None = None, body: str = "") -> str | None:
+    """A bot check or firewall page instead of the real site (Cloudflare "Just a moment...", Sucuri...). Mirrors pyparse.js."""
+    h = {k.lower(): str(v).lower() for k, v in (headers or {}).items()}
+    b = (body or "")[:20000]
+    if h.get("cf-mitigated") == "challenge":
+        return "Cloudflare bot check"
+    if re.search(r"<title>\s*(just a moment|attention required!? \| cloudflare|access denied \| .*cloudflare)", b, re.I) or             (re.search(r"cdn-cgi/challenge-platform|cf-chl-", b, re.I) and status in (403, 429, 503)):
+        return "Cloudflare bot check"
+    if re.search(r"sucuri website firewall|sucuri\.net/privacy-policy|cloudproxy@sucuri", b, re.I) or (h.get("x-sucuri-block") and status != 200):
+        return "Sucuri firewall"
+    if re.search(r"<title>\s*(ddos-guard|checking your browser)", b, re.I) or             (re.search(r"_incapsula_resource|perimeterx|px-captcha|captcha-delivery\.com", b, re.I) and status != 200):
+        return "a bot check"
+    return None
 
 
 class PageParser(HTMLParser):
@@ -269,15 +320,25 @@ class Robots:
         if agents:
             self.groups.append((agents, rules))
 
+    unknown = False  # robots.txt couldn't be fetched at all, so what it says is unknown
+
     @classmethod
-    def fetch(cls, site: str) -> "Robots":
-        r = fetch(normalize_url("/robots.txt", site))
-        # 4xx: no restrictions. 5xx/unreachable: Google treats the site as fully disallowed for a while.
-        if r["status"] and 400 <= r["status"] < 500:
+    def from_response(cls, r: dict) -> "Robots":
+        # 4xx: no restrictions. 5xx: Google treats the site as fully disallowed for a while.
+        # No answer at all (network error, timeout): unknown. Crawl as if allowed, and don't score the bot rules.
+        if r["status"] is None:
+            rb = cls("")
+            rb.unknown = True
+            return rb
+        if 400 <= r["status"] < 500:
             return cls("")
         if r["status"] != 200:
             return cls("User-agent: *\nDisallow: /")
         return cls(r["body"])
+
+    @classmethod
+    def fetch(cls, site: str) -> "Robots":
+        return cls.from_response(fetch(normalize_url("/robots.txt", site)))
 
     def _rules_for(self, agent: str) -> list[tuple[bool, str]]:
         agent = agent.lower().split("/")[0]

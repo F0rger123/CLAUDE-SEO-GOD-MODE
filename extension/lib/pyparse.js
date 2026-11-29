@@ -36,8 +36,36 @@ export function parseJsonld(blocks) {
   return { items, errors };
 }
 
+/**
+ * The directives in a robots meta tag or X-Robots-Tag header, one by one ("noindex", "max-snippet:0"), lowercase.
+ * Split on commas so "max-image-preview:none" isn't read as "none". A header's "googlebot: noindex" counts as "noindex".
+ */
+export function robotsDirectives(s) {
+  const KEYED = /^(max-snippet|max-image-preview|max-video-preview|unavailable_after)\s*:/;
+  return new Set(String(s || "").toLowerCase().split(",").map((d) => d.trim()).filter(Boolean)
+    .map((d) => (KEYED.test(d) || !d.includes(":") ? d : d.slice(d.indexOf(":") + 1).trim()))
+    .flatMap((d) => (KEYED.test(d) ? [d] : d.split(/\s+/))).map((d) => d.replace(/\s*:\s*/, ":")));
+}
+/** noindex (or "none", which means noindex, nofollow) among the directives. */
+export const isNoindex = (s) => { const d = robotsDirectives(s); return d.has("noindex") || d.has("none"); };
+/** nosnippet or max-snippet:0 among the directives (data-nosnippet on an element only hides that element's text). */
+export const isNosnippet = (s) => { const d = robotsDirectives(s); return d.has("nosnippet") || d.has("max-snippet:0"); };
+
+/**
+ * A bot check or firewall page instead of the real site (Cloudflare "Just a moment...", Sucuri, and the like).
+ * Its words and links aren't the site's, so a rating of it would be made up.
+ */
+export function botChallenge(status, headers = {}, body = "") {
+  const h = (k) => String(headers[k] || "").toLowerCase(), b = String(body || "").slice(0, 20000);
+  if (h("cf-mitigated") === "challenge") return "Cloudflare bot check";
+  if (/<title>\s*(just a moment|attention required!? \| cloudflare|access denied \| .*cloudflare)/i.test(b) || /cdn-cgi\/challenge-platform|cf-chl-/i.test(b) && [403, 429, 503].includes(status)) return "Cloudflare bot check";
+  if (/sucuri website firewall|sucuri\.net\/privacy-policy|cloudproxy@sucuri/i.test(b) || (h("x-sucuri-block") && status !== 200)) return "Sucuri firewall";
+  if (/<title>\s*(ddos-guard|checking your browser)/i.test(b) || /_incapsula_resource|perimeterx|px-captcha|captcha-delivery\.com/i.test(b) && status !== 200) return "a bot check";
+  return null;
+}
+
 /** Text of a subtree, skipping script/style/noscript/template (PageParser's visible-text rule). */
-function textOf(root) {
+export function textOf(root) {
   const out = [];
   const walk = (n) => {
     for (const c of n.childNodes) {

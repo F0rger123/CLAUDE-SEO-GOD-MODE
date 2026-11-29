@@ -116,7 +116,8 @@ export async function scanArea({ biz, keyword, searchMaps, rate = null, maxTowns
     onProgress(`Searching Google Maps for “${q}” (${i + 1} of ${towns.length})…`);
     const r = await searchMaps(q).catch(() => null);
     const places = r?.places?.length ? r.places : r?.business ? [{ ...r.business, position: 1 }] : [];
-    t.q = q; t.read = !!(r && !r.blocked && (r.places || r.business)); t.count = places.length;
+    // Read only when places (or the one place) were really read: a list that couldn't be parsed is unknown, not 0.
+    t.q = q; t.read = !!(r && !r.blocked && (r.places?.length || r.business)); t.count = t.read ? places.length : null;
     const mine = places.find((p) => isMe(p, biz));
     t.rank = mine ? mine.position : null;
     t.ahead = places.filter((p) => !isMe(p, biz) && (!mine || p.position < mine.position)).map((p) => p.name);
@@ -148,7 +149,7 @@ export async function scanArea({ biz, keyword, searchMaps, rate = null, maxTowns
   const rivalNames = new Set(all.map((c) => c.name));
   for (const t of towns) { t.above = (t.ahead || []).filter((n) => rivalNames.has(n)).slice(0, 3); delete t.ahead; }
   for (const c of all) {
-    c.towns = c.hits.length;
+    c.towns = new Set(c.hits.map((h) => h.town)).size;  // a business listed twice in one town is one town
     c.best = Math.min(...c.hits.map((h) => h.pos));
     c.score = c.hits.reduce((s, h) => s + (21 - h.pos), 0) + Math.log10((c.reviews || 0) + 1);
     c.km = c.lat != null ? Math.round(distanceKm(home, c)) : null;

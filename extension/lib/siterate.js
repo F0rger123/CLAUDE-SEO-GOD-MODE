@@ -5,11 +5,12 @@
  * tests/e2e.mjs runs both on the same fixture sites and fails if any score or check ratio differs.
  * Changing a check: change rate_site.py and this file together.
  */
-import { normalizeUrl, parseJsonld, parsePage, sameSite, schemaTypes } from "./pyparse.js";
+import { botChallenge, isNoindex, isNosnippet, normalizeUrl, parseJsonld, parsePage, sameSite, schemaTypes } from "./pyparse.js";
 import { parseRobots, robotsAllows } from "./site.js";
 
 export const RUBRIC_VERSION = "2.1";
-const PHONE_RE = /(?:\+?1[\s.-]?)?\(?\d{3}\)?[\s.-]?\d{3}[\s.-]?\d{4}\b/g;
+// The lookbehind stops a phone being read out of a longer number (an order number, a ZIP+4 run).
+const PHONE_RE = /(?<![\w+])(?:\+?1[\s.-]?)?\(?\d{3}\)?[\s.-]?\d{3}[\s.-]?\d{4}\b/g;
 const CRAWL_UA = "AgencyZeroSEO";
 export const SEARCH_BOTS = {
   Googlebot: "Mozilla/5.0 (compatible; Googlebot/2.1; +http://www.google.com/bot.html)",
@@ -19,6 +20,33 @@ export const SEARCH_BOTS = {
   "Claude-SearchBot": "Mozilla/5.0 (compatible; Claude-SearchBot/1.0; +https://www.anthropic.com)",
 };
 const POLICY_BOTS = ["GPTBot", "ClaudeBot", "Google-Extended", "CCBot"];
+// The CDN/WAF probe (rate_site.py AI_PROBE). Fake Googlebot and Bingbot requests are blocked on purpose by many CDNs
+// (real ones come from Google's and Microsoft's own addresses), so those are shown for information only. A block
+// counts only when a normal browser got the homepage and an AI crawler's user-agent got an error.
+export const AI_PROBE = {
+  "OAI-SearchBot": SEARCH_BOTS["OAI-SearchBot"], PerplexityBot: SEARCH_BOTS.PerplexityBot, "Claude-SearchBot": SEARCH_BOTS["Claude-SearchBot"],
+  GPTBot: "Mozilla/5.0 AppleWebKit/537.36 (KHTML, like Gecko; compatible; GPTBot/1.1; +https://openai.com/gptbot)",
+  ClaudeBot: "Mozilla/5.0 AppleWebKit/537.36 (KHTML, like Gecko; compatible; ClaudeBot/1.0; +claudebot@anthropic.com)",
+};
+const SPOOF_PROBE = ["Googlebot", "Bingbot"];
+const WAF_CODES = [401, 403, 429, 503];
+/** How many AI crawlers a CDN/WAF blocks: null (can't tell) unless a normal browser got the homepage. */
+export function wafVerdict(browserStatus, probe) {
+  if (browserStatus !== 200) return { ratio: null, blocked: [] };
+  const known = Object.keys(AI_PROBE).filter((b) => probe[b] != null);
+  if (!known.length) return { ratio: null, blocked: [] };
+  const blocked = known.filter((b) => WAF_CODES.includes(probe[b]));
+  return { ratio: 1 - blocked.length / Object.keys(AI_PROBE).length, blocked };
+}
+const LEGAL = /\b(llc|l\.l\.c|inc|incorporated|co|company|corp|corporation|ltd|limited|pllc|llp|lp)\b\.?/gi;
+/** A business name for comparing: lowercase, no punctuation, no LLC/Inc/Co. "Summit Ridge Roofing, LLC" -> "summit ridge roofing". */
+export const nameCore = (s) => String(s ?? "").toLowerCase().replace(/['\u2019]/g, "").replace(/[^a-z0-9& ]+/g, " ").replace(LEGAL, " ").split(/\s+/).filter(Boolean).join(" ");
+/** Where a schema address says the business is: a PostalAddress, a plain string, or a list of either. */
+export function localityOf(addr) {
+  const a = Array.isArray(addr) ? addr[0] : addr;
+  if (a && typeof a === "object") return a.addressLocality || a.streetAddress || "";
+  return typeof a === "string" ? a.trim() : "";
+}
 const ENTITY_TYPES = new Set(["Organization", "LocalBusiness", "Corporation", "ProfessionalService", "Store", "Restaurant",
   "MedicalBusiness", "LegalService", "HomeAndConstructionBusiness", "GeneralContractor", "Plumber", "Electrician", "RoofingContractor",
   "HVACBusiness", "AutoRepair", "Dentist", "Person", "NGO", "EducationalOrganization", "SoftwareApplication", "OnlineStore", "OnlineBusiness"]);
@@ -96,22 +124,27 @@ const skippedLevels = (levels) => { const seq = [1, ...levels]; return seq.slice
 const pLimit = async (items, n, fn) => { const out = new Array(items.length); let i = 0;
   await Promise.all(Array.from({ length: Math.min(n, items.length) }, async () => { while (i < items.length) { const k = i++; out[k] = await fn(items[k]); } })); return out; };
 
-/** common.fetch: follows redirects and records whether there was a hop. */
-async function pyFetch(url, { timeout = 20000, headers: send } = {}) {
+/** Stop after `ms`, or when the caller's signal says stop (a business audit giving up on a slow site). */
+const stopper = (ms, signal) => (signal && AbortSignal.any ? AbortSignal.any([AbortSignal.timeout(ms), signal]) : signal || AbortSignal.timeout(ms));
+/** common.fetch: follows redirects and records whether there was a hop, and the time to the first byte. */
+async function pyFetch(url, { timeout = 20000, headers: send, signal = null } = {}) {
   const t0 = performance.now();
   try {
-    const r = await fetch(url, { cache: "no-store", credentials: "omit", redirect: "follow", signal: AbortSignal.timeout(timeout), ...(send ? { headers: send } : {}) });
+    const r = await fetch(url, { cache: "no-store", credentials: "omit", redirect: "follow", signal: stopper(timeout, signal), ...(send ? { headers: send } : {}) });
+    const ttfb_ms = Math.round(performance.now() - t0);  // headers are in
     const body = await r.text();
     const headers = {}; r.headers.forEach((v, k) => (headers[k.toLowerCase()] = v));
     return { url, final_url: r.url || url, status: r.status, chain: r.redirected ? [[url, 301], [r.url, r.status]] : [[url, r.status]],
-      headers, body, elapsed_ms: Math.round(performance.now() - t0), error: null };
+      headers, body, elapsed_ms: Math.round(performance.now() - t0), ttfb_ms, error: null };
   } catch (e) {
     return { url, final_url: url, status: null, chain: [], headers: {}, body: "", elapsed_ms: Math.round(performance.now() - t0), error: String(e.message || e) };
   }
 }
 
+/** No answer at all (network error): unknown, so crawl as if allowed and don't score the bot rules (robotsUnknown). */
 function robotsFrom(r) {
-  if (r.status && r.status >= 400 && r.status < 500) return [];
+  if (r.status == null) return [];
+  if (r.status >= 400 && r.status < 500) return [];
   if (r.status !== 200) return [[["*"], [[false, "/"]]]];
   return parseRobots(r.body);
 }
@@ -176,7 +209,7 @@ function analyse(resp, root, rp) {
       if (sameSite(absu, root)) { internal.push({ url: absu }); linksOut.push(absu); } else external.push({ url: absu });
     }
     const canonical = p.canonical ? normalizeUrl(p.canonical, resp.final_url) : null;
-    const noindex = (p.robotsMeta + page.x_robots_tag).toLowerCase().includes("noindex");
+    const noindex = isNoindex(p.robotsMeta + "," + page.x_robots_tag);
     const words = p.text ? p.text.split(" ").length : 0;
     Object.assign(page, {
       title: p.title, meta_description: p.meta.description || "", canonical, lang: p.lang,
@@ -200,9 +233,10 @@ function checkPage(url, r) {
   const meta = r._parsed || parsePage(r.body);
   const robots = (meta.robotsMeta + "," + (r.headers["x-robots-tag"] || "")).toLowerCase();
   const F = (area, text) => fs.push({ tag: "OBSERVED", area, finding: text, url });
-  if (robots.includes("noindex")) F("eligibility", "noindex present");
-  if (robots.includes("nosnippet") || /max-snippet\s*:\s*0\b/.test(robots)) F("eligibility", "nosnippet / max-snippet:0");
-  if (meta.nosnippet) F("eligibility", `${meta.nosnippet} data-nosnippet element(s)`);
+  // Whole directives only ("max-image-preview:none" isn't "none"). data-nosnippet hides only that element: info.
+  if (isNoindex(robots)) F("eligibility", "noindex present");
+  if (isNosnippet(robots)) F("eligibility", "nosnippet / max-snippet:0");
+  if (meta.nosnippet) F("info", `${meta.nosnippet} data-nosnippet element(s); only that text is left out of snippets`);
   if (meta.canonical && normalizeUrl(meta.canonical, url) !== normalizeUrl(r.final_url)) F("eligibility", `canonical points elsewhere (${meta.canonical})`);
   const lead = meta.blocks.find(([k, t]) => k === "p" && t.split(" ").length >= 8)?.[1] || "";
   row.lead_words = lead ? lead.split(" ").length : 0;
@@ -238,14 +272,14 @@ async function psiScore(site, key) {
  * Homepage status as seen with a crawler's user-agent. In the extension it uses a session rule because fetch() can't
  * set User-Agent; the Android app's native requests can set it directly (sgmCanSetUA).
  */
-async function probeUA(url, ua, id) {
-  if (globalThis.sgmCanSetUA) return (await pyFetch(url, { timeout: 15000, headers: { "user-agent": ua } })).status;
+async function probeUA(url, ua, id, signal = null) {
+  if (globalThis.sgmCanSetUA) return (await pyFetch(url, { timeout: 15000, headers: { "user-agent": ua }, signal })).status;
   const dnr = globalThis.chrome?.declarativeNetRequest;
   if (!dnr?.updateSessionRules) return null;
   await dnr.updateSessionRules({ removeRuleIds: [id], addRules: [{ id, priority: 1,
     action: { type: "modifyHeaders", requestHeaders: [{ header: "user-agent", operation: "set", value: ua }] },
     condition: { urlFilter: "|" + url + "|", resourceTypes: ["xmlhttprequest"] } }] });
-  try { return (await pyFetch(url, { timeout: 15000 })).status; } finally { await dnr.updateSessionRules({ removeRuleIds: [id] }); }
+  try { return (await pyFetch(url, { timeout: 15000, signal })).status; } finally { await dnr.updateSessionRules({ removeRuleIds: [id] }); }
 }
 
 /** Host permission patterns the site rating needs (the site, its http and www variants). */
@@ -255,20 +289,33 @@ export function siteOrigins(url) {
   // Explicit schemes: a "*://" pattern isn't covered by the manifest's separate http and https optional permissions.
   return hosts.flatMap((x) => [`https://${x}/*`, `http://${x}/*`]);
 }
+/** Server speed of one URL: time to the first byte, one request at a time, the middle of 3 tries (null if none answered). */
+async function medianTtfb(url, signal = null) {
+  const t = [];
+  for (let k = 0; k < 3; k++) { const r = await pyFetch(url, { timeout: 15000, signal }); if (r.ttfb_ms != null) t.push(r.ttfb_ms); }
+  t.sort((a, b) => a - b);
+  return t.length ? t[Math.floor(t.length / 2)] : null;
+}
 const isLocal = (url) => /^(localhost|127\.|10\.|192\.168\.|\[::1\])|\.(local|localhost|test)$/.test(new URL(url).hostname);
 
 // ------------------------------------------------------------------------------------------------ main
 /**
  * Rate a site exactly like `python scripts/rate_site.py <site>`.
- * opts: maxPages (30), psi (true: ask PageSpeed Insights; without a reading speed is left unscored), psiKey (optional API key), onProgress(text).
+ * opts: maxPages (30), psi (true: ask PageSpeed Insights; without a reading speed is left unscored), psiKey (optional API key), onProgress(text),
+ * signal (an AbortSignal: stops the rating and every request it has open).
  */
-export async function rateSite(siteUrl, { maxPages = 30, psi = true, psiKey = "", onProgress = () => {} } = {}) {
+export async function rateSite(siteUrl, { maxPages = 30, psi = true, psiKey = "", onProgress = () => {}, signal = null } = {}) {
+  const pyFetchS = (u, o = {}) => pyFetch(u, { ...o, signal });
+  const stop = () => { if (signal?.aborted) throw new Error("Stopped"); };
   const cache = new Map();
-  const get = (u, o) => { if (!cache.has(u)) cache.set(u, pyFetch(u, o)); return cache.get(u); };
+  const get = (u, o) => { if (!cache.has(u)) cache.set(u, pyFetchS(u, o)); return cache.get(u); };
   let site = normalizeUrl(siteUrl);
   onProgress("Loading the homepage…");
-  const home = await pyFetch(site);
+  const home = await pyFetchS(site);
   if (home.status == null) throw new Error(`Can't reach ${site}: ${home.error}`);
+  // A homepage that isn't the real page (an error, or a firewall's bot check) can't be rated: the score would be made up.
+  const challenge = botChallenge(home.status, home.headers, home.body);
+  if (home.status !== 200 || challenge) throw new Error(`Can't rate ${site}: the homepage returned ${challenge ? `a ${challenge} page` : `HTTP ${home.status}`}, not the site itself.`);
   { const f = new URL(home.final_url); site = normalizeUrl(f.origin + "/"); }
   const host = new URL(site).host;
   // PageSpeed Insights can't reach local or private addresses, so those use the estimate.
@@ -276,7 +323,7 @@ export async function rateSite(siteUrl, { maxPages = 30, psi = true, psiKey = ""
 
   onProgress("Reading robots.txt and the sitemap…");
   const robotsResp = await get(normalizeUrl("/robots.txt", site));
-  const rp = robotsFrom(robotsResp);
+  const rp = robotsFrom(robotsResp), robotsUnknown = robotsResp.status == null;
   const declared = robotsResp.status === 200 ? robotsResp.body.split(/\r?\n/).filter((l) => l.toLowerCase().startsWith("sitemap:")).map((l) => l.split(/:(.*)/s)[1].trim()) : [];
   const sitemap = declared[0] || normalizeUrl("/sitemap.xml", site);
   const smOk = (await get(sitemap)).status === 200;
@@ -285,6 +332,7 @@ export async function rateSite(siteUrl, { maxPages = 30, psi = true, psiKey = ""
   const root = site, queue = [root], seen = new Set([root]), pages = [], inlinks = new Map();
   if (smOk) for (let u of await sitemapUrls(sitemap, get)) { u = normalizeUrl(u); if (!seen.has(u) && sameSite(u, root)) { seen.add(u); queue.push(u); } }
   while (queue.length && pages.length < maxPages) {
+    stop();
     const batch = queue.splice(0, Math.min(4, maxPages - pages.length));
     onProgress(`Crawling page ${pages.length + 1} of up to ${maxPages}…`);
     const done = await Promise.all(batch.map(async (url) => (canFetch(rp, CRAWL_UA, url) ? analyse(await get(url), root, rp) : null)));
@@ -318,7 +366,7 @@ export async function rateSite(siteUrl, { maxPages = 30, psi = true, psiKey = ""
     if (r.chain.length > 1) return { url: e.loc, issue: "redirects" };
     if (r.status !== 200) return { url: e.loc, issue: `status ${r.status}` };
     const p = parsePage(r.body);
-    if ((p.robotsMeta + (r.headers["x-robots-tag"] || "")).toLowerCase().includes("noindex")) return { url: e.loc, issue: "noindex" };
+    if (isNoindex(p.robotsMeta + "," + (r.headers["x-robots-tag"] || ""))) return { url: e.loc, issue: "noindex" };
     if (p.canonical && normalizeUrl(p.canonical, e.loc) !== normalizeUrl(e.loc)) return { url: e.loc, issue: "canonical elsewhere" };
     return null;
   })).filter(Boolean);
@@ -364,19 +412,26 @@ export async function rateSite(siteUrl, { maxPages = 30, psi = true, psiKey = ""
   const kit = (check, title, lang, body) => kits.push({ check, title, lang, body });
 
   // ---- crawl & index
-  add("site-crawlable", "crawl", "Homepage crawlable by Googlebot and Bingbot", canFetch(rp, "Googlebot", site) && canFetch(rp, "Bingbot", site) ? 1 : 0, 6,
-    `robots.txt HTTP ${robotsResp.status}`, "Remove robots.txt rules that block Googlebot/Bingbot from the homepage.", "OBSERVED", "High");
+  // robots.txt didn't answer at all: what it allows is unknown, not "blocked".
+  add("site-crawlable", "crawl", "Homepage crawlable by Googlebot and Bingbot", robotsUnknown ? null : canFetch(rp, "Googlebot", site) && canFetch(rp, "Bingbot", site) ? 1 : 0, 6,
+    `robots.txt HTTP ${robotsResp.status}${robotsUnknown ? " (couldn't be fetched, so unknown)" : ""}`, "Remove robots.txt rules that block Googlebot/Bingbot from the homepage.", "OBSERVED", "High");
   add("site-https", "crawl", "HTTPS", site.startsWith("https://") ? 1 : 0, 3, site, "Serve the whole site over HTTPS and 301 http to https.", "OBSERVED", "High");
   const hostname = new URL(site).host;
   const variants = new Set(["http://" + hostname + "/", (hostname.startsWith("www.") ? "https://" + hostname.slice(4) : "https://www." + hostname) + "/"]);
   variants.delete(site);
   const consolidated = [];
+  // A browser that has seen the site's HSTS header upgrades http:// to https:// by itself, which looks just like a
+  // redirect. So when the site sends HSTS, an http:// "redirect" seen here can't be told from the browser's own: unsure.
+  const hsts = !!home.headers["strict-transport-security"], unsure = [];
   for (const v of variants) {
-    const r = await pyFetch(v, { timeout: 15000 });
-    if (r.status != null) consolidated.push([v, normalizeUrl(r.final_url) === site && r.chain.length > 1]);
+    const r = await pyFetchS(v, { timeout: 15000 });
+    if (r.status == null) continue;
+    const redirects = normalizeUrl(r.final_url) === site && r.chain.length > 1;
+    if (redirects && hsts && v.startsWith("http://") && !globalThis.sgmCanSetUA) unsure.push(v);
+    else consolidated.push([v, redirects]);
   }
-  add("site-host", "crawl", "One canonical host (http and www variants redirect)", consolidated.length ? share(consolidated, (x) => x[1]) : 1, 3,
-    consolidated.map(([v, k]) => `${v} → ${k ? "redirects" : "does not redirect to " + site}`).join("; ") || "variants don't resolve",
+  add("site-host", "crawl", "One canonical host (http and www variants redirect)", consolidated.length ? share(consolidated, (x) => x[1]) : unsure.length ? null : 1, 3,
+    [...consolidated.map(([v, k]) => `${v} → ${k ? "redirects" : "does not redirect to " + site}`), ...unsure.map((v) => `${v} → can't tell (the browser upgrades it to https itself)`)].join("; ") || "variants don't resolve",
     "301-redirect http:// and the other www/non-www variant to one canonical https host.", "OBSERVED", "High");
   add("site-sitemap", "crawl", "XML sitemap reachable and clean", (smOk ? 0.5 : 0) + (smOk && !urlIssues.length && !problems.length ? 0.5 : 0), 5,
     `${pathOf(sitemap)}: ${smOk ? "200" : "missing"}; ${urlIssues.length} non-indexable URL(s) listed`,
@@ -388,7 +443,7 @@ export async function rateSite(siteUrl, { maxPages = 30, psi = true, psiKey = ""
   const notidx = failing(ok, (p) => p.indexable);
   add("site-indexable", "crawl", "Pages are indexable", share(ok, (p) => p.indexable), 6, `${idx.length}/${ok.length} HTML pages indexable${eg(notidx)}`,
     "Remove unintended noindex tags and make canonicals self-referencing.", "OBSERVED", "High", notidx);
-  const bogus = await pyFetch(normalizeUrl(`/zz-${Math.random().toString(16).slice(2, 12)}-not-a-page`, site), { timeout: 15000 });
+  const bogus = await pyFetchS(normalizeUrl(`/zz-${Math.random().toString(16).slice(2, 12)}-not-a-page`, site), { timeout: 15000 });
   add("site-404", "crawl", "Missing pages return a real 404", [404, 410].includes(bogus.status) ? 1 : 0, 3, `random URL returned HTTP ${bogus.status}` + (bogus.status === 200 ? " (soft 404)" : ""),
     "Make unknown URLs return HTTP 404/410 instead of 200, so junk URLs don't get indexed.", "OBSERVED", "Medium");
   const nocanon = failing(ok, (p) => p.canonical);
@@ -446,9 +501,14 @@ export async function rateSite(siteUrl, { maxPages = 30, psi = true, psiKey = ""
   bad = failing(others, (p) => p.inlinks >= 2);
   add("site-inlinks", "content", "Pages are internally linked (2+ inlinks)", others.length ? share(others, (p) => p.inlinks >= 2) : 1, 4, `${others.length - bad.length}/${others.length} pages${eg(bad)}`,
     "Link every important page from the nav or 2–3 related pages with descriptive anchors.", "OBSERVED", "Medium", bad);
-  const times = ok.map((p) => p.elapsed_ms).sort((a, b) => a - b);
-  bad = failing(ok, (p) => p.elapsed_ms < 1000);
-  add("site-ttfb", "content", "Server responds fast (HTML < 1 s)", share(ok, (p) => p.elapsed_ms < 1000), 3, `median ${times.length ? times[Math.floor(times.length / 2)] : "?"} ms${eg(bad)}`,
+  // Server speed: time to first byte, one request at a time (not the crawl's parallel downloads), the middle of
+  // 3 tries, on the homepage and up to 4 more pages (rate_site.py does the same).
+  onProgress("Timing the server…");
+  const speed = [...ok.filter((p) => p.url === site).slice(0, 1), ...ok.filter((p) => p.url !== site).slice(0, 4)].map((p) => ({ url: p.url }));
+  for (const p of speed) { stop(); p.ttfb = await medianTtfb(p.url, signal); }
+  const timed = speed.filter((p) => p.ttfb != null), times = timed.map((p) => p.ttfb).sort((a, b) => a - b);
+  bad = failing(timed, (p) => p.ttfb < 1000);
+  add("site-ttfb", "content", "Server responds fast (HTML < 1 s)", share(timed, (p) => p.ttfb < 1000), 3, `median time to first byte ${times.length ? times[Math.floor(times.length / 2)] : "?"} ms over ${timed.length} page(s)${eg(bad)}`,
     "Add page caching/CDN; slow HTML hurts crawling and users.", "OBSERVED", "Medium", bad);
 
   // ---- structured data
@@ -476,8 +536,10 @@ export async function rateSite(siteUrl, { maxPages = 30, psi = true, psiKey = ""
 
   // ---- AEO
   const blockers = findings.filter((f) => f.area === "eligibility" && f.tag === "OBSERVED");
-  add("site-eligible", "aeo", "Pages eligible for snippets (no nosnippet/noindex)", Math.max(0, (share(rows, (r) => r.status === 200) || 0) - blockers.length / Math.max(1, rows.length)), 25,
-    `${blockers.length} snippet/index blocker(s)`, "Remove nosnippet / max-snippet:0 / noindex from pages you want quoted.", "OBSERVED", "High", blockers.map((f) => pathOf(f.url)));
+  // A page with two blockers (noindex and nosnippet) is still one page that can't be quoted.
+  const blockedPages = [...new Set(blockers.map((f) => f.url).filter(Boolean))];
+  add("site-eligible", "aeo", "Pages eligible for snippets (no nosnippet/noindex)", Math.max(0, (share(rows, (r) => r.status === 200) || 0) - blockedPages.length / Math.max(1, rows.length)), 25,
+    `${blockedPages.length} page(s) with a snippet/index blocker`, "Remove nosnippet / max-snippet:0 / noindex from pages you want quoted.", "OBSERVED", "High", blockedPages.map(pathOf));
   bad = failing(rows, (r) => (r.question_headings || 0) >= 1);
   add("site-questions", "aeo", "Question-style headings (what/how/why/cost…)", share(rows, (r) => (r.question_headings || 0) >= 1), 20, `${rows.length - bad.length}/${rows.length} pages${eg(bad)}`,
     "Add the real questions customers ask as H2/H3 headings on key pages.", "INFERRED", "Medium", bad);
@@ -499,24 +561,28 @@ export async function rateSite(siteUrl, { maxPages = 30, psi = true, psiKey = ""
   // ---- GEO
   const botNames = Object.keys(SEARCH_BOTS);
   const allowed = botNames.filter((b) => access[b]), blocked = botNames.filter((b) => !access[b]);
-  add("site-aibots", "geo", "AI search crawlers allowed in robots.txt", allowed.length / botNames.length, 20, `allowed: ${allowed.join(", ") || "none"}; blocked: ${blocked.join(", ") || "none"}`,
+  add("site-aibots", "geo", "AI search crawlers allowed in robots.txt", robotsUnknown ? null : allowed.length / botNames.length, 20, `allowed: ${allowed.join(", ") || "none"}; blocked: ${blocked.join(", ") || "none"}`,
     "Allow Googlebot, Bingbot, OAI-SearchBot, PerplexityBot, and Claude-SearchBot in robots.txt.", "OBSERVED", "High");
   if (blocked.length) kit("site-aibots", "robots.txt groups to allow AI search crawlers", "text", blocked.map((b) => `User-agent: ${b}\nAllow: /`).join("\n\n"));
   onProgress("Testing how the server treats AI crawlers…");
-  const probe = {};
+  const probe = {}, spoof = {};
   let i = 0;
-  for (const [b, ua] of Object.entries(SEARCH_BOTS)) probe[b] = await probeUA(site, ua, 7100 + i++);
-  const probed = Object.values(probe).some((s) => s !== null);
-  const wafBlocked = botNames.filter((b) => [401, 403, 429, 503].includes(probe[b]) && home.status === 200);
-  add("site-waf", "geo", "No CDN/WAF blocking of AI crawler user-agents", probed ? 1 - wafBlocked.length / botNames.length : null, 15,
-    probed ? `homepage HTTP by user-agent: ${botNames.map((b) => `${b} ${probe[b]}`).join(", ")}` : "user-agent probe unavailable in this browser",
-    `Check CDN/WAF bot settings: ${wafBlocked.join(", ") || "a crawler"} got an error status.`, "INFERRED", "High");
+  for (const [b, ua] of Object.entries(AI_PROBE)) { stop(); probe[b] = await probeUA(site, ua, 7100 + i++, signal); }
+  for (const b of SPOOF_PROBE) { stop(); spoof[b] = await probeUA(site, SEARCH_BOTS[b], 7100 + i++, signal); }
+  // The homepage was fetched as a normal browser (checked above to be a real 200 page).
+  const waf = wafVerdict(home.status, probe);
+  // The app names Anthropic's training crawler by its maker (the app's wording never says "Claude" beyond Claude-SearchBot).
+  const label = (b) => (b === "ClaudeBot" ? "Anthropic's training crawler" : b);
+  add("site-waf", "geo", "No CDN/WAF blocking of AI crawler user-agents", waf.ratio, 15,
+    waf.ratio != null ? `homepage HTTP by stand-in user-agent (sent from here, not from the crawlers' own addresses): browser ${home.status}, ${Object.keys(AI_PROBE).map((b) => `${label(b)} ${probe[b]}`).join(", ")}; for information only: fake ${SPOOF_PROBE.map((b) => `${b} ${spoof[b]}`).join(", ")} (CDNs often block fake Googlebot/Bingbot on purpose, so those don't count)`
+      : "user-agent probe unavailable in this browser",
+    `Check CDN/WAF bot settings: ${waf.blocked.map(label).join(", ") || "a crawler"} got an error status.`, "INFERRED", "High");
   const name = entity?.name || homeMeta.og["og:site_name"] || "";
-  const text = homeMeta.text.toLowerCase();
-  add("site-name", "geo", "Clear entity: business name stated in homepage text", name && text.includes(String(name).toLowerCase()) ? 1 : 0, 15, `entity name: ${name || "not found"}`,
+  // "Summit Ridge Roofing LLC" in schema and "Summit Ridge Roofing" on the page are the same name.
+  const core = typeof name === "string" ? nameCore(name) : "";
+  add("site-name", "geo", "Clear entity: business name stated in homepage text", core && ` ${nameCore(homeMeta.text)} `.includes(` ${core} `) ? 1 : 0, 15, `entity name: ${name || "not found"}`,
     "State the business name, what it does, and for whom in the first lines of the homepage.", "OBSERVED", "High");
-  const addr = entity?.address || {};
-  const loc = (addr && typeof addr === "object" && !Array.isArray(addr) ? addr.addressLocality : "") || "";
+  const loc = localityOf(entity?.address);
   const area = entity?.areaServed;
   const hasWhere = !!(loc || area);
   add("site-where", "geo", "Location/service area declared (schema)", localBiz || hasWhere ? (hasWhere ? 1 : 0) : null, 10,
@@ -552,7 +618,7 @@ export async function rateSite(siteUrl, { maxPages = 30, psi = true, psiKey = ""
   bad = failing(rows, (r) => (r.external_links || 0) >= 1);
   add("site-cites", "geo", "Cites sources (outbound links to evidence)", share(rows, (r) => (r.external_links || 0) >= 1), 10, `${rows.length - bad.length}/${rows.length} pages link out${eg(bad)}`,
     "Back claims and statistics with links to their sources; never publish unsourced numbers.", "INFERRED", "Low", bad);
-  add("site-bing", "geo", "Bing access (ChatGPT search and Copilot use Bing's index)", access.Bingbot ? 1 : 0, 5, access.Bingbot ? "Bingbot allowed" : "Bingbot blocked",
+  add("site-bing", "geo", "Bing access (ChatGPT search and Copilot use Bing's index)", robotsUnknown ? null : access.Bingbot ? 1 : 0, 5, access.Bingbot ? "Bingbot allowed" : "Bingbot blocked",
     "Allow Bingbot and register the site in Bing Webmaster Tools.", "OBSERVED", "Medium");
   const llms = (await get(normalizeUrl("/llms.txt", site))).status === 200;
   add("site-llms", "info", "llms.txt (optional, not scored)", null, 0, `/llms.txt ${llms ? "present" : "absent"}; Google Search does not use it`);

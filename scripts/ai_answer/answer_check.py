@@ -117,12 +117,13 @@ def check_page(url: str, profile: dict, queries: list[dict]) -> tuple[dict, list
     robots = (meta.robots_meta + "," + r["headers"].get("x-robots-tag", "")).lower()
 
     # Eligibility: indexed + snippet-eligible (Google's stated requirement).
-    if "noindex" in robots:
+    # Whole directives only: "max-image-preview:none" isn't "none", and data-nosnippet only hides that element.
+    if common.is_noindex(robots):
         fs.append(finding("OBSERVED", "eligibility", "noindex present — not eligible for Search or AI features", url))
-    if "nosnippet" in robots or re.search(r"max-snippet\s*:\s*0\b", robots):
+    if common.is_nosnippet(robots):
         fs.append(finding("OBSERVED", "eligibility", "nosnippet / max-snippet:0 — page cannot appear with a snippet, so not eligible for AI features", url))
     if bp.nosnippet_spans:
-        fs.append(finding("OBSERVED", "eligibility", f"{bp.nosnippet_spans} data-nosnippet element(s) — that text is excluded from snippets/AI features; confirm intended", url))
+        fs.append(finding("OBSERVED", "info", f"{bp.nosnippet_spans} data-nosnippet element(s) — only that text is left out of snippets; the page can still be quoted", url))
     if meta.canonical and common.normalize_url(meta.canonical, url) != common.normalize_url(r["final_url"]):
         fs.append(finding("OBSERVED", "eligibility", f"canonical points elsewhere ({meta.canonical})", url))
 
@@ -223,12 +224,13 @@ def main():
     findings: list[dict] = []
     # Site level: crawler allowlist.
     rr = common.fetch(common.normalize_url("/robots.txt", site))
-    rp = common.Robots(rr["body"]) if rr["status"] == 200 else common.Robots.fetch(site)
+    rp = common.Robots.from_response(rr)
     access = {}
     for bot in REQUIRED_BOTS + POLICY_BOTS:
-        access[bot] = all(rp.can_fetch(bot, u) for u in [site] + urls[:5])
+        # robots.txt didn't answer: unknown (None), not blocked.
+        access[bot] = None if rp.unknown else all(rp.can_fetch(bot, u) for u in [site] + urls[:5])
     for bot in REQUIRED_BOTS:
-        findings.append(finding("OBSERVED", "crawler-access", f"{bot}: {'allowed' if access[bot] else 'BLOCKED'} by robots.txt (HTTP {rr['status']})"))
+        findings.append(finding("OBSERVED", "crawler-access", f"{bot}: {'unknown' if access[bot] is None else 'allowed' if access[bot] else 'BLOCKED'} by robots.txt (HTTP {rr['status']})"))
     for bot in POLICY_BOTS:
         findings.append(finding("OBSERVED", "crawler-access", f"{bot} (training/other, client policy choice): {'allowed' if access[bot] else 'blocked'}"))
     findings.append(finding("UNKNOWN", "crawler-access", "CDN/WAF bot rules (e.g. Cloudflare AI-bot blocking) cannot be seen from robots.txt; check the host dashboard"))

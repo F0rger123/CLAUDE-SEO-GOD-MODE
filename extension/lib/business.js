@@ -42,8 +42,11 @@ export function directoriesFor(dirs, category = "") {
 
 // ---------------------------------------------------------------- reading
 export const normPhone = (s) => { const d = String(s || "").replace(/\D/g, ""); return d.length >= 10 ? d.slice(-10) : null; };
-const PHONE = /(?:\+?1[\s.-]?)?\(?\d{3}\)?[\s.-]?\d{3}[\s.-]?\d{4}\b/g;
+// The lookbehind stops a phone being read out of a longer number (an order number, a ZIP+4 run).
+const PHONE = /(?<![\w+])(?:\+?1[\s.-]?)?\(?\d{3}\)?[\s.-]?\d{3}[\s.-]?\d{4}\b/g;
 export const phonesIn = (text) => [...new Set((String(text || "").match(PHONE) || []).map(normPhone).filter(Boolean))];
+/** Each phone in the text with where it starts: [{ phone, at }]. */
+export const phoneSpots = (text) => [...String(text || "").matchAll(PHONE)].map((m) => ({ phone: normPhone(m[0]), at: m.index })).filter((x) => x.phone);
 const fmtPhone = (p) => (p ? `(${p.slice(0, 3)}) ${p.slice(3, 6)}-${p.slice(6)}` : "");
 /** Does this text name the business? Most of the name's distinctive words have to be there. */
 // Words that many businesses in a trade share: they don't tell two businesses apart.
@@ -61,8 +64,25 @@ export function namesBusiness(text, name) {
   const have = new Set(terms(text));
   return want.filter((w) => have.has(w)).length / want.length >= 0.6;
 }
-const streetNo = (a) => (String(a || "").match(/\b\d{2,6}\b/) || [null])[0];
+/**
+ * The street number of an address: a number right before a street name ("123 Main St" -> "123"), in its first two
+ * parts. A ZIP ("York, PA 17401") or a service area ("Serving York County") has none: null.
+ */
+export function streetNumber(a) {
+  for (const seg of String(a || "").split(",").slice(0, 2)) {
+    const m = seg.trim().match(/^(\d{1,6})[a-z]?\s+(?:[NSEW]\.?\s+)?(?:\d+(?:st|nd|rd|th)\b|[A-Za-z]{2,})/i);
+    if (m && !/^[A-Z]{2}$/.test(seg.trim().split(/\s+/)[1] || "")) return m[1];
+  }
+  return null;
+}
 const zip = (a) => (String(a || "").match(/\b\d{5}\b(?!.*\b\d{5}\b)/) || [null])[0];
+/** Same street address? Compared only when both have a street number; otherwise unknown (null). */
+export function sameAddress(a, b) {
+  const x = streetNumber(a), y = streetNumber(b);
+  if (!x || !y) return null;
+  const zx = zip(a), zy = zip(b);
+  return x === y && (!zx || !zy || zx === zy);
+}
 
 /** The Google searches an audit makes. Listings are checked a few sites per search, to keep the searches few. */
 export function auditSearches(biz, dirs) {
@@ -121,15 +141,28 @@ export function distanceKm(a, b) {
   const h = Math.sin(dLat / 2) ** 2 + Math.cos(rad(a.lat)) * Math.cos(rad(b.lat)) * Math.sin(dLng / 2) ** 2;
   return 2 * R * Math.asin(Math.sqrt(h));
 }
-const withTimeout = (p, ms) => Promise.race([p, new Promise((res) => setTimeout(() => res(null), ms))]);
+/**
+ * Run start(signal) for at most ms, then give up with null. The signal tells the work to stop too, so a slow crawl
+ * doesn't keep running in the background after the audit has moved on.
+ */
+export async function withTimeout(start, ms) {
+  const ac = new AbortController(), t = setTimeout(() => ac.abort(), ms);
+  try { return await Promise.race([Promise.resolve().then(() => start(ac.signal)), new Promise((res) => ac.signal.addEventListener("abort", () => res(null)))]); }
+  finally { clearTimeout(t); ac.abort(); }
+}
 
 // ---------------------------------------------------------------- scoring
 const ratio = (xs) => { const k = xs.filter((x) => x != null); return k.length ? k.filter(Boolean).length / k.length : null; };
 
-/** Same phone and address everywhere the business shows up; hours set on the profile and the website. */
-export function consistencyChecks({ site = {}, profile = null, listings = [] }) {
+/**
+ * Same phone and address everywhere the business shows up; hours set on the profile and the website.
+ * site: { phone (schema), pagePhone (a tel: link or phone shown on the homepage), address, hours }. scanned: false when
+ * the website hasn't been scanned yet, so its schema is unknown (not missing).
+ */
+export function consistencyChecks({ site = {}, profile = null, listings = [], scanned = true }) {
+  const sitePhone = normPhone(site.phone) || normPhone(site.pagePhone);
   const phones = [
-    ["Website", site.phone ? normPhone(site.phone) : null],
+    ["Website", sitePhone],
     ["Google Business Profile", profile?.phone ? normPhone(profile.phone) : null],
     ...listings.filter((l) => l.id !== "google" && l.status === "listed" && l.phones.length).map((l) => [l.name, l.phones[0]]),
   ].filter(([, p]) => p);
@@ -138,11 +171,13 @@ export function consistencyChecks({ site = {}, profile = null, listings = [] }) 
   if (phones.length >= 2) out.push({ id: "phone-match", label: "Same phone number everywhere", ok: distinct.length === 1,
     detail: phones.map(([w, p]) => `${w}: ${fmtPhone(p)}`).join(" · ") });
   if (site.address && profile?.address) {
-    const same = (streetNo(site.address) ?? "") === (streetNo(profile.address) ?? "") && (zip(site.address) ?? zip(profile.address)) === (zip(profile.address) ?? zip(site.address));
-    out.push({ id: "address-match", label: "Same address on the website and the profile", ok: same, detail: `Website: ${site.address} · Profile: ${profile.address}` });
+    const same = sameAddress(site.address, profile.address);
+    out.push({ id: "address-match", label: "Same address on the website and the profile", ok: same,
+      detail: `Website: ${site.address} · Profile: ${profile.address}${same == null ? " (no street number on both, so not compared)" : ""}` });
   }
-  out.push({ id: "site-hours", label: "Hours on the website's business schema", ok: site.hours == null ? null : !!site.hours, detail: site.hours ? "openingHours in schema" : "Not in the site's schema" });
-  if (site.phone == null) out.push({ id: "site-phone", label: "Phone number in the website's business schema", ok: false, detail: "No telephone in the site's schema" });
+  out.push({ id: "site-hours", label: "Hours on the website's business schema", ok: !scanned || site.hours == null ? null : !!site.hours, detail: !scanned ? "Website not scanned yet" : site.hours ? "openingHours in schema" : "Not in the site's schema" });
+  if (site.phone == null) out.push({ id: "site-phone", label: "Phone number in the website's business schema", ok: scanned ? false : null,
+    detail: !scanned ? "Website not scanned yet" : `No telephone in the site's schema${site.pagePhone ? ` (the homepage shows ${fmtPhone(normPhone(site.pagePhone))})` : ""}` });
   return out;
 }
 
@@ -160,8 +195,10 @@ export function businessScore(parts) {
  */
 export async function siteProfiles(origin) {
   const home = await fetchPage(origin + "/");
-  if (home.status !== 200) return { links: [], maps: null, names: [] };
+  if (home.status !== 200) return { links: [], maps: null, names: [], phones: [] };
   const p = parsePage(home.html), items = parseJsonld(p.jsonld).items;
+  // The phones a visitor sees: tel: links first, then numbers in the page's text.
+  const phones = [...new Set([...p.links.filter((l) => /^tel:/i.test(l.href)).map((l) => normPhone(decodeURIComponent(l.href.slice(4)))), ...phonesIn(p.text)].filter(Boolean))];
   const links = new Set(), names = new Set();
   let maps = null;
   for (const i of items) {
@@ -171,23 +208,43 @@ export async function siteProfiles(origin) {
   }
   for (const m of home.html.matchAll(/href=["'](https?:\/\/[^"'#]+)["']/gi)) if (/(yelp|bbb|facebook|nextdoor|instagram|linkedin|houzz|angi|thumbtack|porch|bark|buildzoom|homeguide|yellowpages|manta|hotfrog|foursquare|alignable|maps\.google|google\.[a-z.]+\/maps|g\.page|maps\.app\.goo\.gl|bing\.com\/maps|maps\.apple)/i.test(m[1])) links.add(m[1]);
   if (!maps) maps = [...links].find((u) => /maps\.google|google\.[a-z.]+\/maps|g\.page|maps\.app\.goo\.gl/i.test(u)) || null;
-  return { links: [...links], maps, names: [...names] };
+  return { links: [...links], maps, names: [...names], phones };
 }
-/** Whether text names this business, under any of its names. */
-/** "York's Jolly Light Installers" and yorksjollylights.com: the same business, by a long shared start of letters. */
-const squash = (s) => String(s || "").toLowerCase().replace(/^https?:\/\/(www\.)?/, "").replace(/\.[a-z.]+$/, "").replace(/[^a-z0-9]/g, "");
+/**
+ * Are two names (or a name and a web address) the same business? "York's Jolly Light Installers" and
+ * yorksjollylights.com are: the address is the name's own words run together (common trade words may be left out,
+ * a plural "s" added). "Summit Ridge Electric" and summitridgeroofing.com aren't: "roofing" isn't in the name.
+ */
+const LEGAL_WORDS = new Set("llc inc co corp ltd company corporation incorporated limited pllc llp lp the".split(" "));
+const squash = (s) => String(s || "").toLowerCase().replace(/^https?:\/\/(www\.)?/, "").replace(/\/.*$/, "").replace(/\.[a-z.]+$/, "").replace(/[^a-z0-9]/g, "");
+const isAddress = (s) => /^https?:\/\/|^(www\.)?[a-z0-9-]+(\.[a-z0-9-]+)+(\/|$)/i.test(String(s || "").trim());
+/** A name's words (no LLC, Inc, "the"); a web address is one word ("yorksjollylights"). */
+const nameWords = (s) => (isAddress(s) ? [squash(s)] : String(s || "").toLowerCase().replace(/['’]/g, "").match(/[a-z0-9]+/g) || []).filter((w) => w && !LEGAL_WORDS.has(w));
+/** Is `target` the words run together, in order, using every distinctive word (others may be skipped, a plural "s" added)? */
+function runsTogether(target, words) {
+  const must = words.map((w) => !COMMON.has(w));
+  if (!must.some(Boolean)) must.fill(true);
+  const go = (at, i) => {
+    if (i === words.length) return at === target.length;
+    if (!must[i] && go(at, i + 1)) return true;
+    const w = words[i];
+    if (!target.startsWith(w, at)) return false;
+    return go(at + w.length, i + 1) || (target[at + w.length] === "s" && go(at + w.length + 1, i + 1));
+  };
+  return target.length >= 4 && go(0, 0);
+}
 export function sameBusiness(a, b) {
-  const x = squash(a), y = squash(b);
+  const wa = nameWords(a), wb = nameWords(b), x = wa.join(""), y = wb.join("");
   if (!x || !y) return false;
-  let n = 0; while (n < x.length && x[n] === y[n]) n++;
-  return n >= 10 || (Math.min(x.length, y.length) >= 6 && (x.includes(y) || y.includes(x)));
+  if (x === y) return x.length >= 4;
+  return runsTogether(y, wa) || runsTogether(x, wb);
 }
 export const namesMe = (text, biz) => [biz.name, ...(biz.altNames || [])].filter(Boolean).some((n) => namesBusiness(text, n));
 
 /** Open a profile page and confirm it's up and names the business (some sites block apps: then it's "linked"). */
 async function verifyProfile(url, biz) {
   try {
-    const r = await withTimeout(fetch(url, { signal: AbortSignal.timeout(12000) }), 14000);
+    const r = await withTimeout((signal) => fetch(url, { signal }), 14000);
     if (!r) return "linked";
     if (r.status === 404 || r.status === 410) return "broken";
     if (!r.ok) return "linked";
@@ -219,7 +276,8 @@ export async function runBusinessAudit({ biz, scan, websiteScore = null, search,
   let profileSerp = own.maps && searchProfile ? await searchProfile(own.maps).catch(() => null) : null;
   if (!profileSerp?.business || !namesMe(profileSerp.business.name, biz))
     profileSerp = searchProfile ? await searchProfile(profileQ).catch(() => null) : (await search([profileQ]))[0]?.serp || null;
-  const packMe = (profileSerp?.local || []).find((m) => namesMe(m.name, biz));
+  // The map pack on a results page, or the list of places when Google Maps shows several matches.
+  const packMe = [...(profileSerp?.local || []), ...(profileSerp?.places || [])].find((m) => namesMe(m.name, biz));
   const foundPanel = profileSerp?.business && namesMe(profileSerp.business.name, biz) ? profileSerp.business : null;
   // No full panel, but the business is in the map pack: that's its profile, with what the map pack shows.
   const panel = foundPanel || (packMe ? { name: packMe.name, rating: packMe.rating, reviews: packMe.reviews, category: packMe.category, address: packMe.address, website: null, claimed: null, hasHours: null } : null);
@@ -253,16 +311,16 @@ export async function runBusinessAudit({ biz, scan, websiteScore = null, search,
 
   // Consistency, from the site's own schema and what was found
   const ent = scan?.entity || {};
-  const site = { phone: ent.phone ?? null, address: ent.address ?? null, hours: ent.hours ?? null };
-  const consistency = consistencyChecks({ site, profile: panel, listings });
+  const site = { phone: ent.phone ?? null, pagePhone: own.phones?.[0] || null, address: ent.address ?? null, hours: scan ? ent.hours ?? null : null };
+  const consistency = consistencyChecks({ site, profile: panel, listings, scanned: !!scan });
 
   // Mentions: other websites that name the business (reviews, news, suppliers, partners), and whether they link to it.
-  const myPhone = normPhone(site.phone) || normPhone(panel?.phone) || null;
+  const myPhone = normPhone(site.phone) || normPhone(site.pagePhone) || normPhone(panel?.phone) || null;
   const mq = mentionSearches(biz, myPhone);
   onProgress("Looking for other websites that mention you…");
   const mgot = await search(mq.map((m) => m.q)).catch(() => []);
   const mlist = readMentions(mq.map((m, i) => ({ serp: mgot[i]?.serp || null, byPhone: i > 0 })), biz, { names: (t) => namesMe(t, biz), phonesIn, myPhone });
-  if (mlist.length) { onProgress(`Checking which of ${mlist.length} mentions link to your website…`); await checkLinks(mlist, biz).catch(() => 0); }
+  if (mlist.length) { onProgress(`Checking which of ${mlist.length} mentions link to your website…`); await checkLinks(mlist, biz, { names: (t) => namesMe(t, biz) }).catch(() => 0); }
   const mentions = mgot.some((g) => g?.serp && !g.serp.blocked) ? { list: mlist, ...mentionsSummary(mlist), queries: mq.map((m) => m.q) } : null;
 
   // Competitors
@@ -280,9 +338,10 @@ export async function runBusinessAudit({ biz, scan, websiteScore = null, search,
   const competitors = [], dropped = [...fc.dropped];
   for (const c of found.sites) {
     onProgress(`Rating ${c.origin ? hostOf(c.origin) : c.name}…`);
-    // A slow or huge site shouldn't hold up the audit: each gets a few minutes at most.
-    const r = rate && c.origin ? await withTimeout(rate(c.origin).catch(() => null), 150000) : null;
-    const t = c.origin ? await withTimeout(detectTargets(c.origin + "/").catch(() => null), 45000) : null;
+    // A slow or huge site shouldn't hold up the audit: each gets a few minutes at most, then is told to stop.
+    // rate(origin, { signal }): pass the signal on to rateSite so its crawl stops too.
+    const r = rate && c.origin ? await withTimeout((signal) => Promise.resolve(rate(c.origin, { signal })).catch(() => null), 150000) : null;
+    const t = c.origin ? await withTimeout((signal) => detectTargets(c.origin + "/", { signal }).catch(() => null), 45000) : null;
     const services = (t?.services || []).map((s) => s.phrase).slice(0, 14);
     const offers = services.filter((ph) => terms(ph).some((w) => !myServices.has(w))).slice(0, 6);
     const pack = found.mapPack.find((m) => namesBusiness(m.name, c.name) || namesBusiness(c.name, m.name)) || null;
@@ -328,7 +387,7 @@ export async function runBusinessAudit({ biz, scan, websiteScore = null, search,
   const parts = {
     website: websiteScore ?? scan?.scores?.overall ?? null,
     // Searched, but Google showed no profile for the name and town: counted as missing.
-    profile: profile ? profile.score : profileSerp ? 0 : null,
+    profile: profile ? profile.score : pageWasRead(profileSerp) ? 0 : null,
     listings: listingScore == null ? null : Math.round(100 * listingScore),
     consistency: ratio(consistency.map((c) => c.ok)) == null ? null : Math.round(100 * ratio(consistency.map((c) => c.ok))),
     reviews: rv && ratio(rv) != null ? Math.round(100 * ratio(rv)) : null,
@@ -346,6 +405,16 @@ export async function runBusinessAudit({ biz, scan, websiteScore = null, search,
   report.issues = issuesFrom(report);
   report.levers = levers(report);
   return report;
+}
+
+/**
+ * Was this Google page really read? A results page with its results list, or a Maps page with its place or its list
+ * of places. A robot check, an empty read or a Maps list that couldn't be parsed is unknown, so "no profile" can't be said.
+ */
+export function pageWasRead(s) {
+  if (!s || s.blocked) return false;
+  if (s.kind === "maps") return !!s.business || (Array.isArray(s.places) && s.places.length > 0);
+  return Array.isArray(s.organic);
 }
 
 // ---------------------------------------------------------------- what to do, step by step
@@ -598,8 +667,8 @@ export function mergeBiz(have, found, { prefer = [] } = {}) {
 
 // ---------------------------------------------------------------- finding competitors, carefully
 /** Does this website look like a local business in this trade? Reads its homepage once. */
-export async function checkCompetitor(origin, words) {
-  const home = await fetchPage(origin + "/", 15000);
+export async function checkCompetitor(origin, words, signal = null) {
+  const home = await fetchPage(origin + "/", 15000, signal);
   if (home.status !== 200) return { ok: false, why: `its website didn't open (${home.status ?? home.error})` };
   const p = parsePage(home.html), items = parseJsonld(p.jsonld).items;
   const text = `${p.title} ${p.meta?.description || ""} ${(p.text || "").slice(0, 12000)}`.toLowerCase();
@@ -682,13 +751,17 @@ export async function findCompetitors({ biz, search, searchProfile = null, ownBu
   const dropped = [];
   const me = mePlace || (home ? await geocode(home).catch(() => null) : null);
   for (const c of [...cands]) {
-    if (c.origin && (notABusiness(c.origin) || NOT_BUSINESS.test(hostOf(c.origin)) || isOwn(c.name, c.origin) || sameDomain(c.origin, biz.origin))) { cands.splice(cands.indexOf(c), 1); continue; }
+    const inPack = c.hits.some((h) => h.where === "pack");
+    if (c.origin && (isOwn(c.name, c.origin) || sameDomain(c.origin, biz.origin))) { cands.splice(cands.indexOf(c), 1); continue; }
+    // A map pack business whose "website" is its Facebook (or another directory) page is still a real competitor:
+    // keep it, without a website of its own to check. Anyone else on such a site is a directory listing, not a business.
+    if (c.origin && (notABusiness(c.origin) || NOT_BUSINESS.test(hostOf(c.origin)))) { if (inPack) { c.page = c.origin; c.origin = null; } else { cands.splice(cands.indexOf(c), 1); continue; } }
     // The brand you install or sell ("govee installation" and govee.com) is a maker, not a local competitor.
     const label = c.origin ? hostOf(c.origin).split(".").slice(-2, -1)[0] : "";
     if (label && brandWords.includes(label)) { dropped.push({ name: c.name, origin: c.origin, why: `it's ${label}'s own website (the brand), not a local business` }); cands.splice(cands.indexOf(c), 1); continue; }
     if (c.origin) {
       onProgress(`Checking ${hostOf(c.origin)}…`);
-      const chk = await withTimeout(checkCompetitor(c.origin, words).catch((e) => ({ ok: false, why: String(e.message || e) })), 25000) || { ok: false, why: "its website was too slow to check" };
+      const chk = await withTimeout((signal) => checkCompetitor(c.origin, words, signal).catch((e) => ({ ok: false, why: String(e.message || e) })), 25000) || { ok: false, why: "its website was too slow to check" };
       // Map pack businesses are real local businesses already; a website that doesn't mention the trade still counts there.
       if (!chk.ok && !c.hits.some((h) => h.where === "pack")) { dropped.push({ name: c.name, origin: c.origin, why: chk.why }); cands.splice(cands.indexOf(c), 1); continue; }
       c.address = c.address || chk.address || null;
@@ -698,7 +771,8 @@ export async function findCompetitors({ biz, search, searchProfile = null, ownBu
     if (me && (c.address || titled)) {
       const at = await geocode(c.address || titled).catch(() => null);
       if (at) { c.place = at; c.km = Math.round(distanceKm(me, at)); }
-      if (c.km != null && c.km > maxKm) { dropped.push({ name: c.name, origin: c.origin, why: `it's ${c.km} km away` }); cands.splice(cands.indexOf(c), 1); continue; }
+      // Far away, but Google put it in the map pack for this search: it's competing here, so it stays.
+      if (c.km != null && c.km > maxKm && !inPack) { dropped.push({ name: c.name, origin: c.origin, why: `it's ${c.km} km away` }); cands.splice(cands.indexOf(c), 1); continue; }
     }
   }
 

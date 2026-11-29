@@ -4,6 +4,8 @@
  * why, steps, platform (extra steps by detected platform), goal (used in the fix prompt).
  * Add a check: one entry here, a fixture assertion in tests/e2e.mjs, and a guide link in lib/skills.js.
  */
+import { isNoindex, isNosnippet } from "./pyparse.js";
+
 const share = (arr, pred) => (arr.length ? arr.filter(pred).length / arr.length : null);
 const LOCAL = /LocalBusiness|Store|Restaurant|Contractor|Plumber|Electrician|Roofing|HVAC|Dentist|AutoRepair|LegalService|ProfessionalService|HomeAndConstruction|MedicalBusiness|CleaningService/;
 const ENTITY = /Organization|LocalBusiness|Corporation|ProfessionalService|Store|Restaurant|Contractor|Person|NGO|OnlineStore|OnlineBusiness/;
@@ -22,11 +24,15 @@ const wordsOf = (s) => new Set((s || "").toLowerCase().match(/[a-z0-9]{3,}/g) ||
 const overlap = (a, b) => { const A = wordsOf(a), B = wordsOf(b); return A.size && B.size ? [...A].filter((w) => B.has(w)).length / Math.min(A.size, B.size) : 0; };
 const n = (v, good, bad) => (v == null ? null : v <= good ? 1 : v >= bad ? 0 : 1 - (v - good) / (bad - good));
 const yes = (b) => (b ? 1 : 0);
+// robots.txt couldn't be fetched (no answer at all): which crawlers it allows is unknown, so those checks are left out.
+const robotsUnknown = (s) => s.robotsStatus == null;
+const unknownRobots = { ratio: null, detail: "robots.txt couldn't be fetched, so unknown" };
 
 export const CHECKS = [
   // ===================================================================== SEO: crawl & index
   { id: "indexable", cat: "seo", group: "Crawl & index", name: "Indexable (no noindex)", weight: 8, tag: "OBSERVED",
-    test: (p, s) => { const ni = /noindex|none/.test(p.robotsMeta + "," + (s.xRobotsTag || "").toLowerCase()); return { ratio: ni ? 0 : 1, detail: ni ? "noindex found" : "no noindex" }; },
+    // Whole directives only: "max-image-preview:none" isn't "none".
+    test: (p, s) => { const ni = isNoindex(p.robotsMeta + "," + (s.xRobotsTag || "")); return { ratio: ni ? 0 : 1, detail: ni ? "noindex found" : "no noindex" }; },
     why: "A noindex page can't appear in Google or AI Overviews.", steps: ["Remove noindex from the robots meta tag or X-Robots-Tag header if this page should rank."],
     platform: { WordPress: ["Settings → Reading: untick 'Discourage search engines'. Check the page's SEO plugin 'Allow in search results'."] },
     goal: "Remove the noindex directive from this page if it should be in search results; confirm with me first if unsure." },
@@ -35,7 +41,7 @@ export const CHECKS = [
     why: "Search engines index final 200 pages; redirects and errors waste crawl and dilute links.", steps: ["Link to the final URL directly; fix or redirect error pages."], platform: {},
     goal: "Make sure this URL returns 200 directly (no redirect hop) and update internal links to the final URL." },
   { id: "robots", cat: "seo", group: "Crawl & index", name: "robots.txt allows Googlebot and Bingbot", weight: 6, tag: "OBSERVED",
-    test: (p, s) => ({ ratio: (s.bots.Googlebot ? 0.5 : 0) + (s.bots.Bingbot ? 0.5 : 0), detail: `Googlebot ${s.bots.Googlebot ? "allowed" : "blocked"}, Bingbot ${s.bots.Bingbot ? "allowed" : "blocked"} (robots.txt HTTP ${s.robotsStatus})` }),
+    test: (p, s) => robotsUnknown(s) ? unknownRobots : ({ ratio: (s.bots.Googlebot ? 0.5 : 0) + (s.bots.Bingbot ? 0.5 : 0), detail: `Googlebot ${s.bots.Googlebot ? "allowed" : "blocked"}, Bingbot ${s.bots.Bingbot ? "allowed" : "blocked"} (robots.txt HTTP ${s.robotsStatus})` }),
     why: "Blocked pages can't be crawled or described properly.", steps: ["Remove the Disallow rule that matches this page for Googlebot and Bingbot."], platform: {},
     goal: "Fix robots.txt so Googlebot and Bingbot can crawl this page; keep private areas disallowed." },
   { id: "sitemap", cat: "seo", group: "Crawl & index", name: "XML sitemap reachable", weight: 4, tag: "OBSERVED",
@@ -241,7 +247,9 @@ export const CHECKS = [
 
   // ===================================================================== AEO
   { id: "snippet", cat: "aeo", group: "Eligibility", name: "Eligible for snippets", weight: 14, tag: "OBSERVED",
-    test: (p) => { const bad = /nosnippet|max-snippet\s*:\s*0\b/.test(p.robotsMeta); return { ratio: bad ? 0 : p.nosnippetEls ? 0.7 : 1, detail: bad ? "nosnippet/max-snippet:0 set" : p.nosnippetEls ? `${p.nosnippetEls} data-nosnippet element(s)` : "no snippet blockers" }; },
+    // Only the page-wide meta tag or X-Robots-Tag header blocks snippets. data-nosnippet hides just that element's
+    // text, so it's mentioned, not marked down.
+    test: (p, s = {}) => { const bad = isNosnippet(p.robotsMeta + "," + (s.xRobotsTag || "")); return { ratio: bad ? 0 : 1, detail: bad ? "nosnippet/max-snippet:0 set" : p.nosnippetEls ? `no snippet blockers (${p.nosnippetEls} data-nosnippet element(s) keep only their own text out of snippets)` : "no snippet blockers" }; },
     why: "Google says a page must be snippet-eligible to appear in AI Overviews and AI Mode.", steps: ["Remove nosnippet / max-snippet:0 unless intentional."], platform: {},
     goal: "Remove snippet blockers (nosnippet, max-snippet:0) from this page unless they're intentional; ask me first." },
   { id: "imagepreview", cat: "aeo", group: "Eligibility", name: "Large image previews allowed", weight: 3, tag: "OBSERVED",
@@ -289,17 +297,17 @@ export const CHECKS = [
 
   // ===================================================================== GEO
   { id: "aibots", cat: "geo", group: "Access", name: "AI search crawlers allowed", weight: 14, tag: "OBSERVED",
-    test: (p, s) => { const bots = ["OAI-SearchBot", "PerplexityBot", "Claude-SearchBot", "Googlebot", "Bingbot"]; const ok = bots.filter((b) => s.bots[b]);
+    test: (p, s) => { if (robotsUnknown(s)) return unknownRobots; const bots = ["OAI-SearchBot", "PerplexityBot", "Claude-SearchBot", "Googlebot", "Bingbot"]; const ok = bots.filter((b) => s.bots[b]);
       return { ratio: ok.length / bots.length, detail: `blocked: ${bots.filter((b) => !s.bots[b]).join(", ") || "none"}` }; },
     why: "ChatGPT, Perplexity and Claude search can only cite pages their crawlers can fetch.",
     steps: ["In robots.txt allow OAI-SearchBot, PerplexityBot and Claude-SearchBot (training bots are your call).", "Check Cloudflare/CDN 'block AI bots' settings too."], platform: {},
     goal: "Update robots.txt to allow OAI-SearchBot, PerplexityBot and Claude-SearchBot (keep my choice for training bots). Check CDN bot settings." },
   { id: "userbots", cat: "geo", group: "Access", name: "AI 'fetch for user' agents allowed", weight: 4, tag: "OBSERVED",
-    test: (p, s) => { const bots = ["ChatGPT-User", "Claude-User", "Perplexity-User"]; const ok = bots.filter((b) => s.bots[b]); return { ratio: ok.length / bots.length, detail: `blocked: ${bots.filter((b) => !s.bots[b]).join(", ") || "none"}` }; },
+    test: (p, s) => { if (robotsUnknown(s)) return unknownRobots; const bots = ["ChatGPT-User", "Claude-User", "Perplexity-User"]; const ok = bots.filter((b) => s.bots[b]); return { ratio: ok.length / bots.length, detail: `blocked: ${bots.filter((b) => !s.bots[b]).join(", ") || "none"}` }; },
     why: "These fetch your page when someone asks an assistant about it directly.", steps: ["Don't disallow ChatGPT-User, Claude-User or Perplexity-User in robots.txt."], platform: {},
     goal: "Make sure robots.txt doesn't block ChatGPT-User, Claude-User or Perplexity-User." },
   { id: "bing", cat: "geo", group: "Access", name: "Bing can crawl (ChatGPT/Copilot)", weight: 5, tag: "OBSERVED",
-    test: (p, s) => ({ ratio: yes(s.bots.Bingbot), detail: s.bots.Bingbot ? "Bingbot allowed" : "Bingbot blocked" }), why: "ChatGPT search and Copilot use Bing's index.",
+    test: (p, s) => (robotsUnknown(s) ? unknownRobots : { ratio: yes(s.bots.Bingbot), detail: s.bots.Bingbot ? "Bingbot allowed" : "Bingbot blocked" }), why: "ChatGPT search and Copilot use Bing's index.",
     steps: ["Allow Bingbot; add the site in Bing Webmaster Tools (import from Search Console)."], platform: {}, goal: "Allow Bingbot and walk me through adding the site to Bing Webmaster Tools." },
   { id: "entity", cat: "geo", group: "Entity", name: "Business/organization schema", weight: 10, tag: "OBSERVED",
     test: (p) => { const e = entityOf(p); return { ratio: e ? (textHas(p, e.name) ? 1 : 0.6) : 0, detail: e ? `${types(e).join("/")}: ${e.name || "no name"}${textHas(p, e.name) ? "" : " (name not in page text)"}` : "none on this page" }; },

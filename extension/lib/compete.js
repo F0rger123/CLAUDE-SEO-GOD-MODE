@@ -26,10 +26,12 @@ const has = (text, ts) => { const t = " " + String(text || "").toLowerCase().rep
 const pLimit = async (items, n, fn) => { const out = new Array(items.length); let i = 0;
   await Promise.all(Array.from({ length: Math.min(n, items.length) }, async () => { while (i < items.length) { const k = i++; out[k] = await fn(items[k], k); } })); return out; };
 
-export async function fetchPage(url, timeout = 15000) {
+/** Fetch a page. signal (optional): the caller's "stop now", on top of the timeout. */
+export async function fetchPage(url, timeout = 15000, signal = null) {
   const t0 = performance.now();
   try {
-    const r = await fetch(url, { credentials: "omit", cache: "no-store", signal: AbortSignal.timeout(timeout) });
+    const stop = signal && AbortSignal.any ? AbortSignal.any([AbortSignal.timeout(timeout), signal]) : signal || AbortSignal.timeout(timeout);
+    const r = await fetch(url, { credentials: "omit", cache: "no-store", signal: stop });
     const html = await r.text();
     return { url, finalUrl: r.url, status: r.status, html, ms: Math.round(performance.now() - t0), headers: Object.fromEntries([...r.headers].map(([k, v]) => [k.toLowerCase(), v])) };
   } catch (e) { return { url, status: null, html: "", error: String(e.message || e) }; }
@@ -217,17 +219,18 @@ export function auditBusiness(b, { keyword = "", mySite = "", local = [] } = {})
   const checks = [
     C("claimed", "Profile is claimed by the owner", b.claimed === false ? false : null, b.claimed === false ? "Google shows \"Claim this business\"" : "No claim prompt seen (likely claimed)",
       "Claim and verify the profile at business.google.com. Unclaimed profiles can be edited by anyone and rank worse.", 3),
-    C("category", "Primary category matches what you sell", b.category ? (ts.length ? has(b.category, ts) > 0 || null : null) : false,
-      b.category ? `Category: ${b.category}` : "No category visible", "Set the primary category to your main service (the closest exact match Google offers); add secondary categories for other services.", 3),
+    // A field that wasn't seen on the page is unknown (null), not missing: Google's layout may just have hidden it.
+    C("category", "Primary category matches what you sell", b.category ? (ts.length ? has(b.category, ts) > 0 || null : null) : null,
+      b.category ? `Category: ${b.category}` : "No category seen (not checked)", "Set the primary category to your main service (the closest exact match Google offers); add secondary categories for other services.", 3),
     C("rating", "Rating 4.5 or higher", b.rating == null ? null : b.rating >= 4.5, b.rating == null ? "Rating not visible" : `${b.rating} stars` + (peerRating ? ` (map pack median ${peerRating})` : ""),
       "Ask every happy customer for a review (a short link in texts and invoices), and reply to every review, including bad ones.", 2),
     C("reviews", "Review count competitive", b.reviews == null ? null : peerReviews ? b.reviews >= peerReviews : b.reviews >= 25,
       b.reviews == null ? "Review count not visible" : `${b.reviews} reviews` + (peerReviews ? ` vs map pack median ${peerReviews}` : ""), "Set a steady review habit (a few a week beats a burst). Never buy or gate reviews.", 2),
-    C("website", "Website link points to your site", b.website ? (mySite ? sameDomain(b.website, mySite) : true) : false,
-      b.website ? `Links to ${hostOf(b.website)}` : "No website link", "Add your website (the most relevant page, usually the homepage or the location page) to the profile.", 2),
-    C("phone", "Phone number listed", b.phone ? true : false, b.phone || "No phone visible", "Add a local phone number that matches your website exactly.", 1),
+    C("website", "Website link points to your site", b.website ? (mySite ? sameDomain(b.website, mySite) : true) : null,
+      b.website ? `Links to ${hostOf(b.website)}` : "No website link seen (not checked)", "Add your website (the most relevant page, usually the homepage or the location page) to the profile.", 2),
+    C("phone", "Phone number listed", b.phone ? true : null, b.phone || "No phone seen (not checked)", "Add a local phone number that matches your website exactly.", 1),
     C("address", "Address or service area shown", b.address ? true : null, b.address || "Not visible (fine for service-area businesses)", "Service-area businesses should hide the address and set service areas instead.", 1),
-    C("hours", "Opening hours set", b.hasHours, b.hasHours ? "Hours listed" : "No hours visible", "Add regular and holiday hours; profiles with hours get more actions.", 1),
+    C("hours", "Opening hours set", b.hasHours ? true : null, b.hasHours ? "Hours listed" : "No hours seen (not checked)", "Add regular and holiday hours; profiles with hours get more actions.", 1),
     C("photos", "Photos (10+)", b.photos ? b.photos >= 10 : null, b.photos ? `${b.photos} visible on this screen` : "Photo count not visible", "Upload real photos of work, team, vehicles and storefront; add new ones monthly.", 1),
     C("description", "Business description mentions your services", b.description ? (ts.length ? has(b.description, ts) >= 0.5 : true) : null,
       b.description ? `"${b.description.slice(0, 90)}${b.description.length > 90 ? "…" : ""}"` : "Description not visible here (open the profile's About tab)",
@@ -252,9 +255,9 @@ const US = { alabama: "al", alaska: "ak", arizona: "az", arkansas: "ar", califor
  * places from LocalBusiness schema (areaServed, address) and titles. Returns keyword suggestions with where they came
  * from. INFERRED from the site's content; it doesn't know search volumes.
  */
-export async function detectTargets(siteUrl, { maxPages = 10 } = {}) {
+export async function detectTargets(siteUrl, { maxPages = 10, signal = null } = {}) {
   const origin = new URL(siteUrl).origin;
-  const home = await fetchPage(origin + "/");
+  const home = await fetchPage(origin + "/", 15000, signal);
   if (home.status !== 200) return { origin, services: [], places: [], keywords: [], error: `Homepage returned ${home.status ?? home.error}` };
   const hp = parsePage(home.html);
   const { items } = parseJsonld(hp.jsonld);
@@ -270,7 +273,7 @@ export async function detectTargets(siteUrl, { maxPages = 10 } = {}) {
   const links = [...new Set(hp.links.map((l) => { try { const u = new URL(l.href, origin); u.hash = ""; u.search = ""; return u.origin === origin ? u.href : null; } catch { return null; } }).filter(Boolean))]
     .filter((u) => { const p = new URL(u).pathname; return p !== "/" && p.split("/").filter(Boolean).length <= 2 && !/about|contact|blog|news|privacy|terms|cart|login|account|careers|jobs|faq|reviews|gallery|team|wp-|feed|tag|category|author|sitemap/i.test(p); })
     .slice(0, maxPages);
-  const pages = [{ url: origin + "/", p: hp }, ...(await pLimit(links, 4, async (u) => { const r = await fetchPage(u); return r.status === 200 ? { url: u, p: parsePage(r.html) } : null; })).filter(Boolean)];
+  const pages = [{ url: origin + "/", p: hp }, ...(await pLimit(links, 4, async (u) => { if (signal?.aborted) return null; const r = await fetchPage(u, 15000, signal); return r.status === 200 ? { url: u, p: parsePage(r.html) } : null; })).filter(Boolean)];
   const placeWords = () => new Set([...places.keys()].flatMap((k) => terms(k)));
   for (const { p } of pages) for (const m of `${p.title} ${p.headings.filter((h) => h[0] === 1).map((h) => h[1]).join(" ")}`.matchAll(/\b(?:in|serving)\s+([A-Z][a-z]+(?:\s[A-Z][a-z]+)?),?\s+([A-Z]{2})\b/g)) addPlace(`${m[1]} ${m[2]}`);
   // Services: title segments and H1s with brand, place and generic words removed.
