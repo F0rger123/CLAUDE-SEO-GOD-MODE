@@ -77,7 +77,7 @@ def analyse(resp: dict, root: str, rp, googlebot_rp) -> tuple[dict, list[str]]:
             else:
                 external.append(entry)
         canonical = common.normalize_url(p.canonical, resp["final_url"]) if p.canonical else None
-        noindex = "noindex" in (p.robots_meta + page["x_robots_tag"]).lower()
+        noindex = common.is_noindex(p.robots_meta + "," + page["x_robots_tag"])
         words = len(p.text.split())
         page.update({
             "title": p.title, "meta_description": p.meta.get("description", ""),

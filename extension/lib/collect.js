@@ -30,7 +30,9 @@ export async function collectPageFacts() {
   const thirdParty = [...new Set(resources.map((r) => host(r.name)).filter((h) => h && !h.endsWith(myHost)))];
 
   // ---- text
-  const main = $("main") || $("article") || document.body;
+  // The main content: <main>, else the one <article> (a blog list has many, and the first is only one post), else the page.
+  const articles = $$("article");
+  const main = $("main") || (articles.length === 1 ? articles[0] : null) || document.body;
   const text = clean(main?.innerText || "");
   const paras = $$("main p, article p, body p").map((p) => clean(p.textContent)).filter((t) => words(t) >= 5);
   const paraWords = paras.map(words);
@@ -145,7 +147,14 @@ export async function collectPageFacts() {
     mixed, requests: resources.length, thirdParty: thirdParty.slice(0, 30),
     lcpMs: lcp ? Math.round(lcp.startTime) : null, lcpTag: lcp?.element?.tagName?.toLowerCase() || null,
     lcpLazy: lcp?.element?.tagName === "IMG" ? lcp.element.loading === "lazy" : false,
-    cls: shiftEntries.filter((e) => !e.hadRecentInput).reduce((a, e) => a + e.value, 0),
+    // CLS the way Google measures it: shifts grouped into session windows (a new window after a 1 s gap, or once a
+    // window is 5 s long), and the worst window counts, not every shift over the page's whole life.
+    cls: (() => { let best = 0, cur = 0, first = 0, last = 0;
+      for (const e of shiftEntries.filter((x) => !x.hadRecentInput)) {
+        if (cur && e.startTime - last < 1000 && e.startTime - first < 5000) cur += e.value; else { cur = e.value; first = e.startTime; }
+        last = e.startTime; best = Math.max(best, cur);
+      }
+      return best; })(),
     ttfbMs: nav ? Math.round(nav.responseStart) : null, loadMs: nav ? Math.round(nav.loadEventEnd || nav.domContentLoadedEventEnd) : null,
     transferKB: nav ? Math.round((nav.transferSize || nav.encodedBodySize || 0) / 1024) : null,
     viewportBlocksZoom: /user-scalable\s*=\s*(no|0)|maximum-scale\s*=\s*1(\.0)?\b/i.test(meta("viewport") || ""),

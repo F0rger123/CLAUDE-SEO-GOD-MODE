@@ -5,6 +5,16 @@
  * Google's markup changes often, so every field has fallbacks (aria labels, data attributes, visible text) and a
  * field that can't be found comes back null instead of a guess.
  */
+/**
+ * The Google search address the app opens: English, United States, not personalised by the account's history
+ * (pws=0), so positions are the same for everyone. start: the result to begin at (10 for page 2).
+ */
+export function searchUrl(q, { start = 0 } = {}) {
+  const p = new URLSearchParams({ q, hl: "en", gl: "us", pws: "0" });
+  if (start) p.set("start", String(start));
+  return "https://www.google.com/search?" + p;
+}
+
 export function readGoogle() {
   // Google prefixes fields with icon-font glyphs (private-use characters); drop them.
   const txt = (el) => (el?.innerText || el?.textContent || "").replace(/[-]/g, "").replace(/\s+/g, " ").trim();
@@ -41,7 +51,10 @@ export function readGoogle() {
     const phone = (item("phone:tel:")?.getAttribute("data-item-id") || "").replace("phone:tel:", "") || unlabel(txt(attr("phone")));
     const site = root.querySelector('a[data-item-id="authority"]')?.href || [...root.querySelectorAll("a")].find((a) => /^website$/i.test(txt(a)) || /website/i.test(a.getAttribute("aria-label") || ""))?.href || null;
     const hours = !!(item("oh") || attr("hours") || label(/hours/i));
-    const photos = root.querySelectorAll('button[aria-label^="Photo of"], [data-photo-index], img[src*="googleusercontent"]').length;
+    // Photos of the business, not the reviewers' small profile pictures (googleusercontent.com/a/… or /a-/…, or
+    // inside a review).
+    const photos = [...root.querySelectorAll('button[aria-label^="Photo of"], [data-photo-index], img[src*="googleusercontent"]')]
+      .filter((e) => !(e.tagName === "IMG" && (/googleusercontent\.com\/a-?\//.test(e.src) || e.closest("[data-review-id], [jsaction*='review'], [aria-label*='review' i]") || (e.width && e.width <= 60)))).length;
     const all = txt(root);
     const description = txt(root.querySelector('[data-attrid*="merchant_description"], .PYvSYb')).replace(/^From\s.+?\s"/, "").replace(/"$/, "") || null;
     return {
@@ -59,7 +72,9 @@ export function readGoogle() {
     // A search with several matches shows a list ("Results") instead of one place: read each entry.
     const feed = document.querySelector('[role="feed"]');
     if (feed) {
-      out.places = [...feed.querySelectorAll('a[href*="/maps/place/"][aria-label]')].slice(0, 20).map((a) => {
+      // Sponsored entries are ads, not where Google ranks the business: left out, and positions count without them.
+      const entries = [...feed.querySelectorAll('a[href*="/maps/place/"][aria-label]')].filter((a) => !/\bSponsored\b/.test(txt(a.parentElement).slice(0, 200)));
+      out.places = entries.slice(0, 20).map((a) => {
         const card = a.parentElement;
         // Rows read "Plumber · 2125 Montana Ave" / "Open 24 hours · (513) 631-0595".
         const parts = [...card.querySelectorAll(".W4Efsd > *")].map(txt).flatMap((s) => s.split("·")).map((s) => s.trim()).filter(Boolean);
@@ -72,6 +87,9 @@ export function readGoogle() {
           address: parts.find((s) => /^\d+\s+\S/.test(s) && !/\(\d{3}\)/.test(s)) || null,
           website: [...card.querySelectorAll("a")].find((x) => /website/i.test(x.getAttribute("aria-label") || "") || /^website$/i.test(txt(x)))?.href || null };
       }).filter((p) => p.name).map((p, i) => ({ ...p, position: i + 1 }));
+      // A list is on screen but nothing could be read from it (still loading, or Google changed its layout): unknown
+      // (null), never "no businesses".
+      if (!out.places.length) out.places = null;
       return out;
     }
     out.business = business(document.querySelector('[role="main"]') || document.body);
@@ -83,10 +101,17 @@ export function readGoogle() {
 
   // ---- search results page
   out.query = new URLSearchParams(location.search).get("q") || txt(document.querySelector("textarea[name=q], input[name=q]")) || "";
-  const seen = new Set();
+  // Page 2 starts at result 11 (start=10).
+  const start = Math.max(0, parseInt(new URLSearchParams(location.search).get("start") || "0", 10) || 0);
+  const seen = new Set(), usedBlocks = new Map();
   const organic = [];
+  // Blocks that aren't ordinary results: video and image carousels, "Discussions and forums", top stories, People also ask.
+  const SPECIAL = /^(videos|short videos|discussions and forums|top stories|perspectives|images|what people are saying|people also ask|people also search for|things to know|latest posts)\b/i;
+  const special = (el) => !!el.closest("g-scrolling-carousel, video-voyager, g-section-with-header, [data-attrid*='VideoResult'], [jscontroller] [role='list'][aria-label]")
+    || [...((el.closest(".MjjYud") || el.closest(".hlcw0c, .ULSxyf") || el.closest("[data-hveid]"))?.querySelectorAll("[role='heading'][aria-level='2'], h2") || [])].some((h) => SPECIAL.test(txt(h)));
   for (const h3 of document.querySelectorAll('#search a h3, #rso a h3, #rso a [role="heading"]')) {
     const a = h3.closest("a");
+    if (special(a)) continue;
     let href = a?.href || "";
     // Google sometimes wraps each result in an encrypted redirect (/goto?url=…, /url?…). The address it shows under
     // the title ("https://example.com › services › roofing") still names the site, so read that instead.
@@ -100,27 +125,33 @@ export function readGoogle() {
     if (!/^https?:/.test(href) || /google\.[a-z.]+\/(search|url|maps|goto)|googleadservices|webcache/.test(href)) continue;
     if (a.closest('[data-text-ad], #tads, #bottomads, [aria-label="Ads"]')) continue;
     const u = new URL(href); u.hash = "";
-    const key = u.href;
+    // One position per result: the same page twice (with and without "?ref=…", or www) counts once.
+    const key = u.hostname.replace(/^www\./, "") + u.pathname.replace(/\/$/, "");
     if (seen.has(key)) continue;
+    // Sitelinks under a result live in the same top-level block as it, on the same site: not positions of their own.
+    const top = a.closest(".MjjYud") || [...document.querySelectorAll("#rso .g")].find((g) => g.contains(a) && !g.parentElement.closest("#rso .g"));
+    if (top && usedBlocks.get(top) === u.hostname.replace(/^www\./, "")) continue;
     seen.add(key);
+    if (top) usedBlocks.set(top, u.hostname.replace(/^www\./, ""));
     const block = a.closest("[data-hveid], .g, [jscontroller]") || a.parentElement;
     const snippet = txt(block?.querySelector('[data-sncf], .VwiC3b, [style*="-webkit-line-clamp"]')) || "";
-    organic.push({ position: organic.length + 1, url: u.href, title: txt(h3), snippet: snippet.slice(0, 300) });
+    organic.push({ position: start + organic.length + 1, url: u.href, title: txt(h3), snippet: snippet.slice(0, 300) });
   }
   out.organic = organic.slice(0, 20);
   out.ads = document.querySelectorAll('#tads [data-text-ad], #tads .uEierd, [data-text-ad]').length;
 
-  // Map pack: blocks with a star rating and a link to a Maps place or a local result.
+  // Map pack: each entry in the local pack (.VkpGBb / .rllt__details), with or without a star rating, so a business
+  // with no reviews yet still counts. Star ratings outside the pack (a directory's reviews, shopping cards) don't.
   const local = [];
-  for (const r of document.querySelectorAll('[role="img"][aria-label*="out of 5"], [role="img"][aria-label*="stars"], span[aria-label^="Rated"]')) {
-    const block = r.closest('[data-cid], [jscontroller][data-hveid], .VkpGBb, [role="listitem"], .rllt__details')?.closest("div") || r.parentElement?.parentElement;
-    if (!block || block.closest("#rhs")) continue;
-    // A star rating inside an ordinary result (a directory's or a site's own reviews) isn't the map pack.
-    // Only the map pack's own entries: shopping and product cards have star ratings too.
-    if (!r.closest(".rllt__details, .VkpGBb")) continue;
+  const packEntries = [...document.querySelectorAll(".VkpGBb, .rllt__details")].filter((e) => !e.closest("#rhs") && !e.parentElement?.closest(".VkpGBb, .rllt__details"));
+  for (const entry of packEntries) {
+    const r = entry.querySelector('[role="img"][aria-label*="out of 5"], [role="img"][aria-label*="stars"], span[aria-label^="Rated"]');
+    const block = entry;
+    // Sponsored entries in the pack are ads.
+    if (/^\s*Sponsored\b/.test(txt(block)) || block.closest("[data-text-ad]")) continue;
     const name = txt(block.querySelector('[role="heading"], .OSrXXb, .dbg0pd')) || txt(block).split(/\s*\d[.,]\d\s*\(/)[0].slice(0, 80);
     if (!name || local.some((l) => l.name === name)) continue;
-    const label = r.getAttribute("aria-label") || "";
+    const label = r?.getAttribute("aria-label") || "";
     const t = txt(block);
     // Its Website and Directions links sit a few levels up, in the box that holds only this business.
     // Climb until the box has its Website or Directions link, without taking in another business (another heading).
@@ -139,7 +170,9 @@ export function readGoogle() {
       reviews: count((t.match(/\(([\d,.]+\s*[KM]?)\)/i) || [])[1]), category: (t.match(/\)\s*·\s*([A-Za-z][A-Za-z &]*?[A-Za-z])(?=\s*\d|\s*·|$)/) || [])[1] || null });
     if (local.length >= 6) break;
   }
-  out.local = local;
+  // A map pack is on screen but no entry could be read: unknown (null), not "nobody in the pack".
+  const packShown = !!document.querySelector("#lu_map, .rllt__details, .VkpGBb, [data-local-attribute], a[href*='tbm=lcl']");
+  out.local = local.length || !packShown ? local : null;
   out.paa = [...new Set([...document.querySelectorAll("[data-q]")].map((e) => e.getAttribute("data-q")).filter(Boolean))].slice(0, 12);
   if (!out.paa.length) out.paa = [...document.querySelectorAll('[jsname] [role="button"] span, .related-question-pair span')].map(txt).filter((s) => /\?$/.test(s) && s.length < 140).slice(0, 12);
   const relatedRoot = [...document.querySelectorAll("#botstuff, #bres, [data-abe]")];

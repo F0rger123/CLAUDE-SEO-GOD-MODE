@@ -8,7 +8,7 @@
  *  - Suggests new keywords from the searches' "People also ask" and related searches, minus the ones already tracked.
  * The report is saved per site ("kwreport:<origin>") and merged with earlier checks.
  */
-import { readGoogle } from "./google.js";
+import { readGoogle, searchUrl } from "./google.js";
 import { breakdown } from "./breakdown.js";
 import { notABusiness } from "./compete.js";
 import { recordPositions, trackedSites } from "./track.js";
@@ -52,7 +52,8 @@ export async function googleSearch(qs, { onProgress = () => {} } = {}) {
       const deadline = Date.now() + 45000;
       const wait = Promise.race([loaded(tab.id), sleep(45000)]);
       // A link (a Google Maps profile) opens as is; anything else is searched.
-      await chrome.tabs.update(tab.id, { url: /^https?:/.test(q) ? q : "https://www.google.com/search?q=" + encodeURIComponent(q) });
+      // English, US, not personalised (searchUrl), so positions are the same for everyone.
+      await chrome.tabs.update(tab.id, { url: /^https?:/.test(q) ? q : searchUrl(q) });
       await wait;
       let serp = (await Promise.race([chrome.scripting.executeScript({ target: { tabId: tab.id }, func: readGoogle }).catch(() => [{}]), sleep(15000).then(() => [{}])]))[0]?.result;
       // Maps fills a place in after the page loads.

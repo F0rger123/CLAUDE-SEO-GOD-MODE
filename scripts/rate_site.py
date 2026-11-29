@@ -35,7 +35,7 @@ import common  # noqa: E402
 
 S = Path(__file__).resolve().parent
 RUBRIC_VERSION = "2.1"
-PHONE_RE = re.compile(r"(?:\+?1[\s.-]?)?\(?\d{3}\)?[\s.-]?\d{3}[\s.-]?\d{4}\b")
+PHONE_RE = re.compile(r"(?<![\w+])(?:\+?1[\s.-]?)?\(?\d{3}\)?[\s.-]?\d{3}[\s.-]?\d{4}\b")
 SEARCH_BOTS = {  # robots token -> user-agent string used for the live CDN/WAF probe
     "Googlebot": "Mozilla/5.0 (compatible; Googlebot/2.1; +http://www.google.com/bot.html)",
     "Bingbot": "Mozilla/5.0 (compatible; bingbot/2.0; +http://www.bing.com/bingbot.htm)",
@@ -43,6 +43,33 @@ SEARCH_BOTS = {  # robots token -> user-agent string used for the live CDN/WAF p
     "PerplexityBot": "Mozilla/5.0 (compatible; PerplexityBot/1.0; +https://perplexity.ai/perplexitybot)",
     "Claude-SearchBot": "Mozilla/5.0 (compatible; Claude-SearchBot/1.0; +https://www.anthropic.com)",
 }
+# The CDN/WAF probe. Fake Googlebot and Bingbot requests are blocked on purpose by many CDNs (real ones come from
+# Google's and Microsoft's own addresses), so those are shown for information only. A block counts only when a
+# normal browser got the homepage and an AI crawler's user-agent got an error.
+AI_PROBE = {
+    "OAI-SearchBot": SEARCH_BOTS["OAI-SearchBot"], "PerplexityBot": SEARCH_BOTS["PerplexityBot"], "Claude-SearchBot": SEARCH_BOTS["Claude-SearchBot"],
+    "GPTBot": "Mozilla/5.0 AppleWebKit/537.36 (KHTML, like Gecko; compatible; GPTBot/1.1; +https://openai.com/gptbot)",
+    "ClaudeBot": "Mozilla/5.0 AppleWebKit/537.36 (KHTML, like Gecko; compatible; ClaudeBot/1.0; +claudebot@anthropic.com)",
+}
+SPOOF_PROBE = ("Googlebot", "Bingbot")
+WAF_CODES = (401, 403, 429, 503)
+LEGAL = re.compile(r"\b(llc|l\.l\.c|inc|incorporated|co|company|corp|corporation|ltd|limited|pllc|llp|lp)\b\.?", re.I)
+
+
+def name_core(s) -> str:
+    """A business name for comparing: lowercase, no punctuation, no LLC/Inc/Co. "Summit Ridge Roofing, LLC" -> "summit ridge roofing"."""
+    s = re.sub(r"[^a-z0-9& ]+", " ", re.sub(r"['\u2019]", "", str(s or "").lower()))
+    return " ".join(LEGAL.sub(" ", s).split())
+
+
+def locality_of(addr) -> str:
+    """Where a schema address says the business is: a PostalAddress, a plain string, or a list of either."""
+    a = addr[0] if isinstance(addr, list) and addr else addr
+    if isinstance(a, dict):
+        return a.get("addressLocality") or a.get("streetAddress") or ""
+    return a.strip() if isinstance(a, str) else ""
+
+
 BROWSER_UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0 Safari/537.36"
 ENTITY_TYPES = {"Organization", "LocalBusiness", "Corporation", "ProfessionalService", "Store", "Restaurant",
                 "MedicalBusiness", "LegalService", "HomeAndConstructionBusiness", "GeneralContractor", "Plumber",
@@ -154,6 +181,10 @@ def main():
     home = common.fetch(site, user_agent=BROWSER_UA)
     if home["status"] is None:
         sys.exit(f"Cannot reach {site}: {home['error']}")
+    # A homepage that isn't the real page (an error, or a firewall's bot check) can't be rated: the score would be made up.
+    challenge = common.bot_challenge(home["status"], home["headers"], home["body"])
+    if home["status"] != 200 or challenge:
+        sys.exit(f"Cannot rate {site}: the homepage returned {'a ' + challenge + ' page' if challenge else 'HTTP ' + str(home['status'])}, not the site itself.")
     site = common.normalize_url(urlparse(home["final_url"])._replace(path="/", query="").geturl())
     host = urlparse(site).netloc
     out = Path(a.out or Path(tempfile.gettempdir()) / f"rating-{host}-{common.today()}")
@@ -190,8 +221,9 @@ def main():
 
     # ================================================================ SEO: crawl & index
     rb = common.Robots.fetch(site)
-    c.add("crawl", "Homepage crawlable by Googlebot and Bingbot", 1.0 if rb.can_fetch("Googlebot", site) and rb.can_fetch("Bingbot", site) else 0.0, 6,
-          f"robots.txt HTTP {robots.get('status')}", "Remove robots.txt rules that block Googlebot/Bingbot from the homepage.", impact="High")
+    # robots.txt didn't answer at all: what it allows is unknown, not "blocked".
+    c.add("crawl", "Homepage crawlable by Googlebot and Bingbot", None if rb.unknown else 1.0 if rb.can_fetch("Googlebot", site) and rb.can_fetch("Bingbot", site) else 0.0, 6,
+          f"robots.txt HTTP {robots.get('status')}" + (" (couldn't be fetched, so unknown)" if rb.unknown else ""), "Remove robots.txt rules that block Googlebot/Bingbot from the homepage.", impact="High")
     c.add("crawl", "HTTPS", 1.0 if site.startswith("https://") else 0.0, 3, site, "Serve the whole site over HTTPS and 301 http to https.", impact="High")
     variants = {"http://" + host + "/"}
     variants.add(("https://" + host[4:] if host.startswith("www.") else "https://www." + host) + "/")
@@ -299,10 +331,16 @@ def main():
     c.add("content", "Pages are internally linked (2+ inlinks)", 1.0 if not others else share(others, lambda p: p.get("inlinks", 0) >= 2), 4,
           f"{len(others) - len(bad)}/{len(others)} pages{eg(bad)}",
           "Link every important page from the nav or 2–3 related pages with descriptive anchors.", impact="Medium", pages=bad)
-    times = sorted(p.get("elapsed_ms", 0) for p in pages)
-    bad = failing(pages, lambda p: p.get("elapsed_ms", 9999) < 1000)
-    c.add("content", "Server responds fast (HTML < 1 s)", share(pages, lambda p: p.get("elapsed_ms", 9999) < 1000), 3,
-          f"median {times[len(times) // 2] if times else '?'} ms{eg(bad)}", "Add page caching/CDN; slow HTML hurts crawling and users.",
+    # Server speed: time to first byte, one request at a time (not the crawl's parallel downloads), the middle of
+    # 3 tries, on the homepage and up to 4 more pages.
+    speed = [p for p in pages if p["url"] == site][:1] + [p for p in pages if p["url"] != site][:4]
+    for p in speed:
+        p["ttfb_ms"] = common.median_ttfb(p["url"], user_agent=BROWSER_UA)
+    speed = [p for p in speed if p.get("ttfb_ms") is not None]
+    times = sorted(p["ttfb_ms"] for p in speed)
+    bad = failing(speed, lambda p: p["ttfb_ms"] < 1000)
+    c.add("content", "Server responds fast (HTML < 1 s)", share(speed, lambda p: p["ttfb_ms"] < 1000), 3,
+          f"median time to first byte {times[len(times) // 2] if times else '?'} ms over {len(speed)} page(s){eg(bad)}", "Add page caching/CDN; slow HTML hurts crawling and users.",
           impact="Medium", pages=bad)
 
     # ================================================================ SEO: structured data
@@ -340,9 +378,11 @@ def main():
 
     # ================================================================ AEO
     blockers = [f for f in ans["findings"] if f["area"] == "eligibility" and f["tag"] == "OBSERVED"]
-    c.add("aeo", "Pages eligible for snippets (no nosnippet/noindex)", max(0.0, (share(rows, lambda r: r.get("status") == 200) or 0) - len(blockers) / max(1, len(rows))), 25,
-          f"{len(blockers)} snippet/index blocker(s)", "Remove nosnippet / max-snippet:0 / noindex from pages you want quoted.", impact="High",
-          pages=[path_of(f["url"]) for f in blockers if f.get("url")])
+    # A page with two blockers (noindex and nosnippet) is still one page that can't be quoted.
+    blocked_pages = list(dict.fromkeys(f["url"] for f in blockers if f.get("url")))
+    c.add("aeo", "Pages eligible for snippets (no nosnippet/noindex)", max(0.0, (share(rows, lambda r: r.get("status") == 200) or 0) - len(blocked_pages) / max(1, len(rows))), 25,
+          f"{len(blocked_pages)} page(s) with a snippet/index blocker", "Remove nosnippet / max-snippet:0 / noindex from pages you want quoted.", impact="High",
+          pages=[path_of(u) for u in blocked_pages])
     bad = failing(rows, lambda r: r.get("question_headings", 0) >= 1)
     c.add("aeo", "Question-style headings (what/how/why/cost…)", share(rows, lambda r: r.get("question_headings", 0) >= 1), 20,
           f"{len(rows) - len(bad)}/{len(rows)} pages{eg(bad)}", tag="INFERRED",
@@ -370,23 +410,30 @@ def main():
     acc = ans["crawler_access"]
     allowed = [b for b in SEARCH_BOTS if acc.get(b)]
     blocked = [b for b in SEARCH_BOTS if not acc.get(b)]
-    c.add("geo", "AI search crawlers allowed in robots.txt", len(allowed) / len(SEARCH_BOTS), 20,
+    c.add("geo", "AI search crawlers allowed in robots.txt", None if rb.unknown else len(allowed) / len(SEARCH_BOTS), 20,
           f"allowed: {', '.join(allowed) or 'none'}; blocked: {', '.join(blocked) or 'none'}",
           "Allow Googlebot, Bingbot, OAI-SearchBot, PerplexityBot, and Claude-SearchBot in robots.txt.", impact="High")
     if blocked:
         kits.append({"title": "robots.txt groups to allow AI search crawlers", "lang": "text",
                      "body": "\n\n".join(f"User-agent: {b}\nAllow: /" for b in blocked)})
-    probe = {b: common.fetch(site, user_agent=ua, timeout=15)["status"] for b, ua in SEARCH_BOTS.items()}
-    waf_blocked = [b for b, s in probe.items() if s in (401, 403, 429, 503) and home["status"] == 200]
-    c.add("geo", "No CDN/WAF blocking of AI crawler user-agents", 1 - len(waf_blocked) / len(SEARCH_BOTS), 15,
-          f"homepage HTTP by user-agent: {', '.join(f'{b} {s}' for b, s in probe.items())}", tag="INFERRED",
+    probe = {b: common.fetch(site, user_agent=ua, timeout=15)["status"] for b, ua in AI_PROBE.items()}
+    spoof = {b: common.fetch(site, user_agent=SEARCH_BOTS[b], timeout=15)["status"] for b in SPOOF_PROBE}
+    # Counts only when a normal browser got the homepage (checked above) and some AI crawler got an answer.
+    browser_ok = home["status"] == 200 and any(s is not None for s in probe.values())
+    waf_blocked = [b for b, s in probe.items() if s in WAF_CODES] if browser_ok else []
+    c.add("geo", "No CDN/WAF blocking of AI crawler user-agents", (1 - len(waf_blocked) / len(AI_PROBE)) if browser_ok else None, 15,
+          f"homepage HTTP by stand-in user-agent (sent from here, not from the crawlers' own addresses): browser {home['status']}, "
+          f"{', '.join(f'{b} {s}' for b, s in probe.items())}; for information only: fake {', '.join(f'{b} {s}' for b, s in spoof.items())} "
+          "(CDNs often block fake Googlebot/Bingbot on purpose, so those don't count)", tag="INFERRED",
           tip=f"Check CDN/WAF bot settings: {', '.join(waf_blocked) or 'a crawler'} got an error status.", impact="High")
     name = (entity or {}).get("name") or home_meta.og.get("og:site_name") or ""
     text = home_meta.text.lower()
-    c.add("geo", "Clear entity: business name stated in homepage text", 1.0 if name and name.lower() in text else 0.0, 15,
+    # "Summit Ridge Roofing LLC" in schema and "Summit Ridge Roofing" on the page are the same name.
+    core = name_core(name) if isinstance(name, str) else ""
+    named = bool(core) and f" {core} " in f" {name_core(text)} "
+    c.add("geo", "Clear entity: business name stated in homepage text", 1.0 if named else 0.0, 15,
           f"entity name: {name or 'not found'}", "State the business name, what it does, and for whom in the first lines of the homepage.", impact="High")
-    addr = (entity or {}).get("address") or {}
-    loc = (addr.get("addressLocality") if isinstance(addr, dict) else "") or ""
+    loc = locality_of((entity or {}).get("address"))
     area = (entity or {}).get("areaServed")
     has_where = bool(loc or area)
     c.add("geo", "Location/service area declared (schema)", (1.0 if has_where else 0.0) if (is_local or has_where) else None, 10,
@@ -428,7 +475,7 @@ def main():
     bad = failing(rows, lambda r: r.get("external_links", 0) >= 1)
     c.add("geo", "Cites sources (outbound links to evidence)", cited, 10, f"{len(rows) - len(bad)}/{len(rows)} pages link out{eg(bad)}",
           tag="INFERRED", tip="Back claims and statistics with links to their sources; never publish unsourced numbers.", impact="Low", pages=bad)
-    c.add("geo", "Bing access (ChatGPT search and Copilot use Bing's index)", 1.0 if acc.get("Bingbot") else 0.0, 5,
+    c.add("geo", "Bing access (ChatGPT search and Copilot use Bing's index)", None if rb.unknown else 1.0 if acc.get("Bingbot") else 0.0, 5,
           "Bingbot allowed" if acc.get("Bingbot") else "Bingbot blocked", "Allow Bingbot and register the site in Bing Webmaster Tools.", impact="Medium")
     llms = common.fetch(common.normalize_url("/llms.txt", site))["status"] == 200
     c.add("info", "llms.txt (optional, not scored)", None, 0, f"/llms.txt {'present' if llms else 'absent'}; Google Search does not use it")

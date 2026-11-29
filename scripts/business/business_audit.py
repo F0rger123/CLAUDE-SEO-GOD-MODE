@@ -8,6 +8,7 @@ findings.json (fill in what you checked; leave a part out, or null, if you could
   {"business": {"name": "...", "city": "...", "category": "...", "site": "https://..."},
    "website": 72,                                   # seo_rate_site overall
    "profile": {"found": true, "score": 64},         # Google Business Profile audit, or {"found": false}
+                                                    # ({"found": false, "read": false}: the search couldn't be read, so unknown)
    "listings": {"yelp": "listed", "bbb": "missing", "apple": "unknown"},   # ids from `directories`
    "consistency": {"phone-match": true, "address-match": false, "profile-hours": true, "site-hours": null},
    "reviews": {"rating_ok": true, "count_ok": false},
@@ -59,7 +60,8 @@ def parts_from(f: dict) -> dict:
     revs = _ratio([rv.get("rating_ok"), rv.get("count_ok")])
     return {
         "website": f.get("website"),
-        "profile": None if prof is None else (prof.get("score") if prof.get("found") else 0),
+        # "Not found" counts as 0 only when the search page was really read; an unread page is unknown.
+        "profile": None if prof is None else (prof.get("score") if prof.get("found") else 0 if prof.get("read", True) else None),
         "listings": round(100 * sum(3 if core else 1 for core, v in listed if v == "listed") / weight) if weight else None,
         "consistency": None if cons is None else round(100 * cons),
         "reviews": None if revs is None else round(100 * revs),
@@ -84,7 +86,7 @@ def report(f: dict) -> str:
     lines += [f"- {label}: {parts[k] if parts[k] is not None else 'not checked (left out of the score)'}" for k, (label, _) in PARTS.items()]
     lines += ["", "## Fix these, biggest first", ""]
     items: list[tuple[int, str]] = []
-    if (f.get("profile") or {}).get("found") is False:
+    if (f.get("profile") or {}).get("found") is False and (f.get("profile") or {}).get("read", True):
         items.append((5, "**Create or claim the Google Business Profile** at https://business.google.com: search the business, "
                          "claim or add it, pick the exact primary category, add phone, website, hours and service area, then verify."))
     for k, v in (f.get("listings") or {}).items():

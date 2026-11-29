@@ -19,6 +19,36 @@ const DIRECTORY = /(^|\.)(mapquest|manta|hotfrog|foursquare|chamberofcommerce|cy
 const NEWS = /(^|\.)(patch|news|times|gazette|herald|tribune|journal|post|daily|record|dispatch|ldnews|ydr|abc\d*|cbs\d*|nbc\d*|fox\d*|wgal|wpmt|whtm|pennlive)[a-z0-9-]*\.[a-z.]+$/i;
 const SKIP = /(^|\.)(google|gstatic|bing|duckduckgo|wikipedia|reddit|quora|amazon|ebay|indeed|glassdoor|ziprecruiter)\.[a-z.]+$/i;
 
+// "Top 10 roofers in York", "Best plumbers near me": a list page names many businesses, each with its own phone.
+const LIST_PAGE = /\b(top|best)\s+\d+\b|\b\d+\s+best\b|\bbest\b[^.|]{0,60}\b(in|near)\b|\blist of\b|\bnear me\b/i;
+const PHONE = /(?<![\w+])(?:\+?1[\s.-]?)?\(?\d{3}\)?[\s.-]?\d{3}[\s.-]?\d{4}\b/g;
+const NEAR = 120;  // characters: how close a phone has to be to the business's name to be its phone
+// Lowercase letters and digits, every other character a space: the same length as the text, so places line up.
+const flat = (s) => String(s || "").toLowerCase().replace(/[^a-z0-9]/g, " ");
+const words = (s) => flat(s).split(/\s+/).filter(Boolean).join(" ");
+
+/** Where the business's name (or its most distinctive word) starts in text, or -1. */
+export function nameSpot(text, biz) {
+  const t = flat(text);
+  for (const n of [biz.name, ...(biz.altNames || [])].filter(Boolean)) { const k = flat(n).trim(), i = k ? t.indexOf(k) : -1; if (i >= 0) return i; }
+  const word = (flat(biz.name).match(/[a-z0-9]{4,}/g) || []).sort((a, b) => b.length - a.length)[0];
+  return word ? t.search(new RegExp(`\\b${word}\\b`)) : -1;
+}
+
+/**
+ * Is the phone in a search snippet this business's phone? true (it's the business's own number), false (a different
+ * number right next to its name), or null (can't tell: no phone, a list of many businesses, or the name isn't near).
+ */
+export function judgePhone(title, snippet, biz, myPhone) {
+  const text = `${title || ""} · ${snippet || ""}`, off = text.length - String(snippet || "").length;
+  const spots = [...String(snippet || "").matchAll(PHONE)].map((m) => ({ phone: m[0].replace(/\D/g, "").slice(-10), at: off + m.index })).filter((x) => x.phone.length === 10);
+  if (!myPhone || !spots.length) return null;
+  if (spots.some((s) => s.phone === myPhone)) return true;
+  if (LIST_PAGE.test(text)) return null;
+  const at = nameSpot(text, biz);
+  return at >= 0 && spots.some((s) => Math.abs(s.at - at) <= NEAR) ? false : null;
+}
+
 export const KINDS = { reviews: "Review sites", directory: "Directories", social: "Social", news: "News", other: "Other websites" };
 
 /** What kind of site this is. */
@@ -51,20 +81,35 @@ export function readMentions(serps, biz, { names, phonesIn, myPhone = null }) {
     if (!byPhone && !names(text)) continue;
     const phones = phonesIn(o.snippet);
     seen.set(h, { url: o.url, host: h, title: o.title, snippet: o.snippet || "", kind: kindOf(o.url), position: o.position, phones,
-      phoneOk: myPhone && phones.length ? phones.includes(myPhone) : null, links: null });
+      phoneOk: judgePhone(o.title, o.snippet, biz, myPhone), links: null });
   }
   const order = Object.keys(KINDS);
   return [...seen.values()].sort((a, b) => order.indexOf(a.kind) - order.indexOf(b.kind) || a.position - b.position);
 }
 
-/** Open up to max "other" and "news" pages and see whether they link to the business's website. */
-export async function checkLinks(list, biz, { max = 6, fetcher = fetchPage } = {}) {
+/**
+ * Does this page's HTML link to the business's website? Every href is read (full, //protocol-relative or on any
+ * subdomain of the site). null when the HTML doesn't even name the business (a page built by JavaScript, or a
+ * different page than Google showed): then whether it links can't be told.
+ */
+export function linksTo(html, pageUrl, biz, names = null) {
   const host = hostOf(biz.origin);
+  if (!host || !html) return null;
+  const text = String(html).replace(/<(script|style|noscript)\b[\s\S]*?<\/\1>/gi, " ").replace(/<[^>]+>/g, " ").replace(/&amp;/g, "&").replace(/&#0?39;|&rsquo;/g, "'");
+  const named = names ? names(text) : ` ${words(text)} `.includes(` ${words(biz.name)} `);
+  const linked = [...String(html).matchAll(/href\s*=\s*["']?([^"'\s>]+)/gi)].some((m) => {
+    try { const h = hostOf(new URL(m[1].replace(/&amp;/g, "&"), pageUrl).href); return h === host || h.endsWith("." + host); } catch { return false; }
+  });
+  return linked ? true : named ? false : null;
+}
+
+/** Open up to max "other" and "news" pages and see whether they link to the business's website. names(text): as in readMentions. */
+export async function checkLinks(list, biz, { max = 6, fetcher = fetchPage, names = null } = {}) {
   const look = list.filter((m) => m.kind === "other" || m.kind === "news").slice(0, max);
   await Promise.all(look.map(async (m) => {
     const res = await fetcher(m.url, 12000).catch(() => null);
     if (!res?.html || res.status !== 200) return;
-    m.links = new RegExp(`href=["']?https?://(www\\.)?${host.replace(/\./g, "\\.")}`, "i").test(res.html);
+    m.links = linksTo(res.html, res.finalUrl || m.url, biz, names);
   }));
   return look.length;
 }

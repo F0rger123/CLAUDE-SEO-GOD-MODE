@@ -45,17 +45,19 @@ const BUILT = [
   ["BigCommerce", /cdn\d*\.bigcommerce\.com/i], ["Magento", /Magento_|mage\/cookies|static\/version\d+\/frontend/],
   ["Next.js", /__NEXT_DATA__|\/_next\/static/], ["Nuxt", /__NUXT__|\/_nuxt\//], ["Gatsby", /___gatsby/], ["Astro", /astro-island|data-astro-cid/],
   ["SvelteKit", /__sveltekit/], ["Remix", /__remixContext/], ["Angular", /ng-version=/], ["Vue", /data-v-[0-9a-f]{6,}/], ["React", /data-reactroot|react-dom/i],
-  ["jQuery", /jquery(\.min)?\.js|jquery-\d/i], ["Bootstrap", /bootstrap(\.min)?\.(css|js)/i], ["Tailwind CSS", /tailwind/i],
+  ["jQuery", /jquery(\.min)?\.js|jquery-\d/i], ["Bootstrap", /bootstrap(\.min)?\.(css|js)/i], ["Tailwind CSS", /cdn\.tailwindcss\.com|tailwindcss(?:@[\d.]+)?\/|\/tailwind(?:\.min)?\.css|--tw-[a-z-]+\s*:/],
 ];
 
+// Matched on script addresses, known globals and class names, not plain words: a blog post saying "Zendesk" or
+// "Tailwind" isn't the site using it.
 const TOOLS = [
   ["Google Analytics 4", /gtag\/js\?id=G-|googletagmanager\.com\/gtag\/js\?id=G-/], ["Google Tag Manager", /googletagmanager\.com\/gtm\.js|GTM-[A-Z0-9]{4,}/],
   ["Google Ads tag", /gtag\/js\?id=AW-|AW-\d{6,}/], ["Meta Pixel", /connect\.facebook\.net\/[^"']*fbevents/], ["Microsoft Clarity", /clarity\.ms/],
-  ["Hotjar", /static\.hotjar\.com|hotjar/i], ["Plausible", /plausible\.io\/js/], ["Fathom", /usefathom\.com/], ["Matomo", /matomo|piwik/i],
-  ["LinkedIn Insight", /snap\.licdn\.com/], ["TikTok Pixel", /analytics\.tiktok\.com/], ["CallRail", /callrail/i], ["Intercom", /intercom/i],
-  ["Tawk.to", /tawk\.to/], ["Drift", /js\.driftt\.com|drift\.com/], ["Zendesk", /zdassets\.com|zendesk/i], ["Calendly", /calendly\.com/],
+  ["Hotjar", /static\.hotjar\.com|hjSettings/], ["Plausible", /plausible\.io\/js/], ["Fathom", /usefathom\.com/], ["Matomo", /matomo\.js|piwik\.js|_paq\.push/],
+  ["LinkedIn Insight", /snap\.licdn\.com/], ["TikTok Pixel", /analytics\.tiktok\.com/], ["CallRail", /callrail/i], ["Intercom", /widget\.intercom\.io|js\.intercomcdn\.com|window\.intercomSettings|\bIntercom\(/],
+  ["Tawk.to", /tawk\.to/], ["Drift", /js\.driftt\.com|drift\.com/], ["Zendesk", /static\.zdassets\.com|ze-snippet|zEmbed|zESettings/], ["Calendly", /calendly\.com/],
   ["Housecall Pro", /housecallpro/i], ["Jobber", /getjobber|jobber\.com/i], ["ServiceTitan", /servicetitan/i],
-  ["Google reCAPTCHA", /recaptcha/i], ["Cloudflare Turnstile", /challenges\.cloudflare\.com\/turnstile/], ["Font Awesome", /font-?awesome/i], ["Google Fonts", /fonts\.googleapis\.com/],
+  ["Google reCAPTCHA", /google\.com\/recaptcha\/|gstatic\.com\/recaptcha|recaptcha\.net\/recaptcha|class=["'][^"']*\bg-recaptcha\b|grecaptcha\./], ["Cloudflare Turnstile", /challenges\.cloudflare\.com\/turnstile/], ["Font Awesome", /font-?awesome/i], ["Google Fonts", /fonts\.googleapis\.com/],
 ];
 
 /** headers: plain object with lowercase keys. */

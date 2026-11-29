@@ -39,7 +39,9 @@ def main():
             findings.append("No Sitemap: line in robots.txt (optional but recommended).")
         if any(l.strip().lower() == "disallow: /" for l in lines):
             findings.append("A 'Disallow: /' rule exists — check which user-agent it applies to.")
-    rp = common.Robots(r["body"]) if r["status"] == 200 else common.Robots.fetch(a.site)
+    rp = common.Robots.from_response(r)
+    if rp.unknown:
+        findings.append("robots.txt couldn't be fetched, so what it allows is unknown (not counted as blocked).")
     for path in a.test:
         full = common.normalize_url(path, a.site)
         result["tests"][full] = {ag: rp.can_fetch(ag, full) for ag in AGENTS}

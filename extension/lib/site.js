@@ -3,6 +3,8 @@
  * robots.txt matching follows Google's rules: most specific user-agent group, longest matching path wins,
  * Allow wins ties, '*' and '$' wildcards. Mirrors scripts/common.py Robots.
  */
+import { textOf } from "./pyparse.js";
+
 export const SEARCH_BOTS = ["Googlebot", "Bingbot", "OAI-SearchBot", "PerplexityBot", "Claude-SearchBot"];
 export const OTHER_BOTS = ["ChatGPT-User", "Claude-User", "Perplexity-User", "Applebot", "DuckDuckBot"];
 export const TRAINING_BOTS = ["GPTBot", "ClaudeBot", "Google-Extended", "Applebot-Extended", "CCBot", "Bytespider", "meta-externalagent"];
@@ -58,8 +60,8 @@ async function get(url, opts = {}) {
   } catch (e) { return { status: null, error: String(e.message || e) }; }
 }
 
-const htmlText = (html) => (new DOMParser().parseFromString(html || "", "text/html").body?.textContent || "")
-  .replace(/\s+/g, " ").trim();
+// The words a crawler reads in the raw HTML: scripts, styles, noscript and templates left out (as pyparse.js does).
+const htmlText = (html) => { const b = new DOMParser().parseFromString(html || "", "text/html").body; return (b ? textOf(b) : "").replace(/\s+/g, " ").trim(); };
 
 export async function collectSiteFacts(pageUrl) {
   const page = new URL(pageUrl);
@@ -71,9 +73,10 @@ export async function collectSiteFacts(pageUrl) {
     get(origin + "/zz-" + Math.random().toString(36).slice(2, 9) + "-not-a-page"),
   ]);
   const rawFollow = raw.type === "opaqueredirect" ? await get(pageUrl) : raw;
-  const groups = robots.status === 200 ? parseRobots(robots.text) : robots.status >= 400 && robots.status < 500 ? [] : [[["*"], [[false, "/"]]]];
+  // No answer at all (status null): unknown. Each bot is null, never "blocked" (robotsStatus null tells the checks).
+  const groups = robots.status === 200 ? parseRobots(robots.text) : robots.status == null || (robots.status >= 400 && robots.status < 500) ? [] : [[["*"], [[false, "/"]]]];
   const allBots = [...SEARCH_BOTS, ...OTHER_BOTS, ...TRAINING_BOTS];
-  const bots = Object.fromEntries(allBots.map((b) => [b, robotsAllows(groups, b, pageUrl)]));
+  const bots = Object.fromEntries(allBots.map((b) => [b, robots.status == null ? null : robotsAllows(groups, b, pageUrl)]));
   const sitemaps = robots.status === 200 ? [...robots.text.matchAll(/^\s*sitemap:\s*(\S+)/gim)].map((m) => m[1]) : [];
   const smUrl = sitemaps[0] || origin + "/sitemap.xml";
   const sm = await get(smUrl);
@@ -83,7 +86,11 @@ export async function collectSiteFacts(pageUrl) {
   let httpVariant = null;
   if (page.protocol === "https:") {
     const v = await get("http://" + page.host + "/", { redirect: "manual" });
-    httpVariant = v.status === null ? "unreachable" : v.type === "opaqueredirect" || (v.status >= 300 && v.status < 400) ? "redirects" : "serves-content";
+    // "redirects" only from a 30x with a Location seen. The browser hides redirects here (opaqueredirect), and when the
+    // site sends HSTS it upgrades http:// to https:// itself, which looks the same: then it's unsure (null).
+    const seen30x = v.status >= 300 && v.status < 400 && !!v.headers?.get("location");
+    const hstsSite = !!rawFollow.headers?.get("strict-transport-security");
+    httpVariant = v.status === null ? "unreachable" : seen30x ? "redirects" : v.type === "opaqueredirect" ? (hstsSite ? null : "redirects") : "serves-content";
   }
   const h = (k) => rawFollow.headers?.get(k) || "";
   return {
