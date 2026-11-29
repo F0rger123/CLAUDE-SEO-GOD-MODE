@@ -9,11 +9,14 @@
     "sync": "node build.mjs && npx cap sync android"
   },
   "dependencies": {
+    "@capacitor-mlkit/barcode-scanning": "8.2.1",
     "@capacitor/android": "8.6.0",
     "@capacitor/app": "8.1.2",
     "@capacitor/core": "8.6.0",
-    "@capacitor-mlkit/barcode-scanning": "8.2.1",
+    "@capacitor/filesystem": "8.1.5",
     "@capacitor/haptics": "8.0.2",
+    "@capacitor/local-notifications": "8.3.0",
+    "@capacitor/share": "8.0.2",
     "@capawesome-team/capacitor-android-foreground-service": "8.1.0",
     "@capgo/capacitor-updater": "8.54.0",
     "@capgo/inappbrowser": "8.6.14"

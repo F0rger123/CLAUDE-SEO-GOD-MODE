@@ -5,6 +5,8 @@
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <meta name="color-scheme" content="light dark">
   <meta name="theme-color" content="#000000">
+  <!-- Only the app's own scripts run (Capacitor adds its bridge inline); no plugins or frames, links and pictures from the web. -->
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'unsafe-inline'; object-src 'none'; base-uri 'none'; frame-src 'none'; form-action 'none'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https:; font-src 'self' data:; connect-src 'self' https: http://localhost:* http://127.0.0.1:*">
   <title>SEO God Mode</title>
   <link rel="stylesheet" href="lib/sidepanel.css">
   <link rel="stylesheet" href="lib/vendor/leaflet/leaflet.css">
@@ -22,9 +24,9 @@
   </header>
   <div id="notice" class="notice" role="status" hidden></div>
   <main id="view" class="view"></main>
-  <nav id="mode" class="mode three" aria-label="Sections" hidden>
+  <nav id="mode" class="mode four" aria-label="Sections" hidden>
     <span id="pill" aria-hidden="true"></span>
-    <button data-tab="sites" aria-pressed="true"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5h16v14H4zM4 10h16M9 10v9"/></svg>Sites</button><button data-tab="compare" aria-pressed="false"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 20V11M12 20V4M19 20v-6"/></svg>Compare</button><button data-tab="account" aria-pressed="false"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 12a4 4 0 1 0 0-8 4 4 0 0 0 0 8zM4 21c1-4.5 4-6 8-6s7 1.500 8 6"/></svg>Account</button>
+    <button data-tab="sites" aria-pressed="true"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5h16v14H4zM4 10h16M9 10v9"/></svg>Sites</button><button data-tab="compare" aria-pressed="false"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 20V11M12 20V4M19 20v-6"/></svg>Compare</button><button data-tab="prospect" aria-pressed="false"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="6.5"/><path d="M16 16l4.5 4.5M11 8v6M8 11h6"/></svg>Prospect</button><button data-tab="account" aria-pressed="false"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 12a4 4 0 1 0 0-8 4 4 0 0 0 0 8zM4 21c1-4.5 4-6 8-6s7 1.500 8 6"/></svg>Account</button>
   </nav>
   <div id="sheet" class="sheet" hidden><div class="sheetbox" role="dialog" aria-modal="true" aria-labelledby="sheettitle"></div></div>
   <div id="toast" class="toast" role="status"></div>

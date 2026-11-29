@@ -629,6 +629,10 @@ assert.equal(await xp.$eval("#code", (e) => e.textContent.trim()), code, "extens
 assert.deepEqual([...sb.accounts].map(([n, a]) => [n, a.code]), [["owner.roofing", code.replace(/-/g, "")]], "account remembers the code");
 await phone.click('#mode [data-tab="account"]');
 await phone.click("#signout");
+// Asked first: nothing is turned off until it's confirmed.
+await phone.waitForSelector("#soyes");
+assert.match(await phone.$eval("#signoutbox", (e) => e.textContent), /Turn off sync\?/);
+await phone.click("#soyes");
 await phone.waitForSelector("#sacct");
 assert.ok(await phone.$('#mode [data-tab="sites"]'), "turning off sync keeps the app open");
 await phone.click("#sacct");
@@ -641,6 +645,9 @@ await phone.click('#mode [data-tab="account"]');
 assert.match(await phone.$eval("#view", (e) => e.textContent), /Signed in as owner\.roofing/);
 // Phone only, no computer: sign out, start without an account (empty list), then save it to a new account later.
 await phone.click("#signout");
+await phone.waitForSelector("#soyes");
+assert.match(await phone.$eval("#signoutbox", (e) => e.textContent), /Sign out\?.*stay in the account/s);
+await phone.click("#soyes");
 await phone.waitForSelector("#syncnew"); await phone.click("#syncnew");
 await phone.waitForFunction(() => /Synced/.test(document.getElementById("status").textContent), null, { timeout: 15000 });
 assert.equal(await phone.$$eval("[data-open]", (x) => x.length), 0, "starts empty");
@@ -672,7 +679,7 @@ sb.flags.notReady = true;
 await phone.click('#mode [data-tab="sites"]');
 await phone.click("#quickadd"); await phone.click('[data-qa="client"]');
 await phone.fill("#qurl", "waiting-client.example"); await phone.click("#qsave");
-await phone.waitForFunction(() => /sync server is set up/.test(document.getElementById("status").textContent), null, { timeout: 15000 });
+await phone.waitForFunction(() => /Sync isn't available yet/.test(document.getElementById("status").textContent), null, { timeout: 15000 });
 assert.doesNotMatch(await phone.$eval("#notice", (e) => (e.hidden ? "" : e.textContent)), /schema cache/);
 await phone.click('#mode [data-tab="sites"]');
 assert.match(await phone.$eval("#view", (e) => e.textContent), /waiting-client\.example/);
@@ -829,8 +836,9 @@ assert.match(await phone.$eval("#view", (e) => e.textContent), /Where you show u
 assert.match(await phone.$eval("#view", (e) => e.textContent), /Your area/);
 // The ranking plan prompt is built from the area scan.
 assert.match(await phone.evaluate(async () => { const { areaPrompt } = await import("./lib/prompts.js"); const db = await new Promise((r) => { const q = indexedDB.open("sgm", 1); q.onsuccess = () => r(q.result); });
-  const data = await new Promise((r) => { const g = db.transaction("kv").objectStore("kv").get("data"); g.onsuccess = () => r(g.result); });
-  const k = Object.keys(data).find((x) => x.startsWith("area:")); return areaPrompt({ biz: { name: "Test", origin: k.slice(5) }, area: data[k] }); }), /PROTECT WHAT ALREADY WORKS[\s\S]*doorway page/);
+  // Saved one record per key ("d:" + key).
+  const [k, area] = await new Promise((r) => { const c = db.transaction("kv").objectStore("kv").openCursor(IDBKeyRange.bound("d:area:", "d:area:￿")); c.onsuccess = () => r([c.result.key.slice(2), c.result.value]); });
+  return areaPrompt({ biz: { name: "Test", origin: k.slice(5) }, area }); }), /PROTECT WHAT ALREADY WORKS[\s\S]*doorway page/);
 assert.ok(await phone.$("#areaprompt"), "ranking plan prompt button");
 await phone.click('[data-sview="rank"]');
 await phone.waitForFunction(() => document.querySelectorAll("#map .pin").length === 1 && document.querySelector("#map .heatlbl"));

@@ -8,6 +8,8 @@
 import { locationsOf, PARTS, serviceMatrix } from "./business.js";
 import { KINDS } from "./mentions.js";
 
+// Links only ever open web pages (a synced value can't become a script link).
+const link = (u) => (/^https?:\/\//i.test(String(u || "")) ? esc(u) : "#");
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
 const st = (n) => (n == null ? "" : n >= 85 ? "s-pass" : n >= 65 ? "s-part" : "s-fail");
 const day = (iso) => new Date(iso).toLocaleDateString(undefined, { month: "short", day: "numeric", year: "numeric" });
@@ -31,10 +33,10 @@ export function auditHtml(r, { tracked = new Set() } = {}) {
 
   const plan = `${lv.length ? `<h2 class="sec">Do these first</h2><ol class="ba-levers">${lv.map((x, i) => `<li class="ba-lever i${x.impact}" style="--i:${i}">
         <div class="lv-top"><b>${esc(x.title)}</b><span class="lv-imp">${IMPACT[x.impact]}</span></div><p>${esc(x.detail)}</p>
-        <details><summary>How</summary><ol>${x.steps.map((s) => `<li>${esc(s)}</li>`).join("")}</ol>${x.link ? `<a class="btn" href="${esc(x.link)}" target="_blank" rel="noopener">Open ${esc(host(x.link))}</a>` : ""}</details></li>`).join("")}</ol>` : ""}
+        <details><summary>How</summary><ol>${x.steps.map((s) => `<li>${esc(s)}</li>`).join("")}</ol>${x.link ? `<a class="btn" href="${link(x.link)}" target="_blank" rel="noopener">Open ${esc(host(x.link))}</a>` : ""}</details></li>`).join("")}</ol>` : ""}
     <h2 class="sec">Everything to fix <small>${issues.length}</small></h2>
     ${issues.length ? `<div class="ba-issues">${issues.slice(0, 30).map((i, n) => `<details class="ba-issue" style="--i:${Math.min(n, 12)}"><summary><span class="dot ${i.size >= 3 ? "s-fail" : "s-part"}"></span><b>${esc(i.title)}</b><small>${PARTS[i.part]?.label || (i.part === "mentions" ? "Mentions" : "")}</small></summary>
-        <div class="pad"><p>${esc(i.why)}</p><ol>${i.steps.map((s) => `<li>${esc(s)}</li>`).join("")}</ol>${i.link ? `<a class="btn" href="${esc(i.link)}" target="_blank" rel="noopener">Open ${esc(host(i.link))}</a>` : ""}</div></details>`).join("")}</div>`
+        <div class="pad"><p>${esc(i.why)}</p><ol>${i.steps.map((s) => `<li>${esc(s)}</li>`).join("")}</ol>${i.link ? `<a class="btn" href="${link(i.link)}" target="_blank" rel="noopener">Open ${esc(host(i.link))}</a>` : ""}</div></details>`).join("")}</div>`
       : `<p class="verdict">Nothing to fix in what could be checked.</p>`}`;
 
   const map = `<div class="ba-mapwrap"><div id="bamap" class="map" role="region" aria-label="Map of ${esc(r.biz.name)} and its competitors"></div></div>
@@ -62,14 +64,14 @@ export function auditHtml(r, { tracked = new Set() } = {}) {
     ${r.mapPack.length ? `<h2 class="sec">Google map pack <small>${r.searches?.length > 1 ? "all searches" : `"${esc(`${r.biz.category} ${locationsOf(r.biz)[0] || ""}`.trim())}"`}</small></h2>
       <div class="ba-list">${r.mapPack.map((x, i) => `<div class="ba-row"><span class="rk">${i + 1}</span><span><b>${esc(x.name)}</b><small>${x.rating ?? "–"}★${x.category ? ` · ${esc(x.category)}` : ""}</small></span><span class="pack">${bar(x.reviews, maxReviews)}<small>${x.reviews ?? "–"} reviews</small></span></div>`).join("")}</div>` : ""}`;
 
-  const listingsTab = `<div class="ba-list">${r.listings.map((l) => { const [cls, label] = STATUS[l.status]; return `<div class="ba-row"><span class="dot ${cls}"></span><span><b>${esc(l.name)}</b><small>${l.status === "listed" && l.source ? esc(l.source) : label}${l.url ? ` · <a href="${esc(l.url)}" target="_blank" rel="noopener">view</a>` : ""}${l.core ? " · important" : ""}</small></span>${l.status !== "listed" && (l.signup || l.check) ? `<a class="btn" href="${esc(l.status === "unknown" ? l.check || l.signup : l.signup)}" target="_blank" rel="noopener">${l.status === "unknown" ? "Check" : "Add free"}</a>` : ""}</div>`; }).join("")}</div>
+  const listingsTab = `<div class="ba-list">${r.listings.map((l) => { const [cls, label] = STATUS[l.status]; return `<div class="ba-row"><span class="dot ${cls}"></span><span><b>${esc(l.name)}</b><small>${l.status === "listed" && l.source ? esc(l.source) : label}${l.url ? ` · <a href="${link(l.url)}" target="_blank" rel="noopener">view</a>` : ""}${l.core ? " · important" : ""}</small></span>${l.status !== "listed" && (l.signup || l.check) ? `<a class="btn" href="${link(l.status === "unknown" ? l.check || l.signup : l.signup)}" target="_blank" rel="noopener">${l.status === "unknown" ? "Check" : "Add free"}</a>` : ""}</div>`; }).join("")}</div>
     <p class="unknowns">Found by searching Google for the business on each site. "Not found" means Google didn't show a listing for it, which usually means there isn't one. Every site here has a free listing.</p>`;
 
   const mz = r.mentions;
   const linkNote = (m) => (m.links === true ? "links to you" : m.links === false ? "no link to you yet" : "");
   const mentionsTab = !mz ? `<p class="lede">This audit didn't look for mentions. Run the audit again to find the other websites that name you.</p>`
     : `<div class="ba-facts">${Object.entries(KINDS).map(([k, l]) => `<span><b>${mz.by[k]}</b>${l.toLowerCase()}</span>`).join("")}</div>
-    ${mz.list.length ? `<div class="ba-list">${mz.list.map((m, i) => `<div class="ba-row" style="--i:${Math.min(i, 12)}"><span class="dot ${m.phoneOk === false ? "s-fail" : m.links === false ? "s-part" : "s-pass"}"></span><span><b>${esc(m.host)}</b><small>${[KINDS[m.kind], linkNote(m), m.phoneOk === false ? "different phone number" : m.phoneOk ? "phone matches" : ""].filter(Boolean).join(" · ")}</small><small class="excerpt">${esc(m.title)}</small></span><a class="btn" href="${esc(m.url)}" target="_blank" rel="noopener">View</a></div>`).join("")}</div>`
+    ${mz.list.length ? `<div class="ba-list">${mz.list.map((m, i) => `<div class="ba-row" style="--i:${Math.min(i, 12)}"><span class="dot ${m.phoneOk === false ? "s-fail" : m.links === false ? "s-part" : "s-pass"}"></span><span><b>${esc(m.host)}</b><small>${[KINDS[m.kind], linkNote(m), m.phoneOk === false ? "different phone number" : m.phoneOk ? "phone matches" : ""].filter(Boolean).join(" · ")}</small><small class="excerpt">${esc(m.title)}</small></span><a class="btn" href="${link(m.url)}" target="_blank" rel="noopener">View</a></div>`).join("")}</div>`
       : `<p class="lede">Google showed no other websites naming ${esc(r.biz.name)}. Mentions on local sites (suppliers, partners, the chamber, local news) help you rank.</p>`}
     <p class="unknowns">Found by searching Google for ${mz.queries.map((q) => `<b>${esc(q)}</b>`).join(" and ")}. Green: fine. Amber: names you without a link (ask for one). Red: a different phone number. Links are checked on news and other websites only, not the big platforms.</p>`;
 

@@ -2,6 +2,9 @@
 //  - Google's QR scanner downloads with the app.
 //  - A foreground service, so a business audit keeps running while the app is in the background (with a notification).
 //  - Notifications (Android 13+ asks first), and a small status-bar icon for them.
+//  - Share into the app: a link from Chrome or a place from Google Maps opens here and gets rated.
+//  - A home-screen widget with your main business's score (SgmWidget), filled in by the app (SgmNative plugin).
+//  - No cloud backup of the app's data (it holds the sync code), and the share menu can only reach the app's cache.
 // Safe to run more than once.
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
@@ -27,7 +30,28 @@ for (const tag of inApp) {
   const key = tag.match(/android:name="([^"]+)"/)[1];
   if (!m.includes(`"${key}"`)) m = m.replace("</application>", `    ${tag}\n    </application>`);
 }
+// Share into the app: "Share" a link or a Google Maps place, pick SEO God Mode.
+if (!m.includes("android.intent.action.SEND")) m = m.replace(/(<activity[^>]*MainActivity[\s\S]*?)(\s*<\/activity>)/, `$1
+            <intent-filter>
+                <action android:name="android.intent.action.SEND" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="text/plain" />
+            </intent-filter>$2`);
+if (!m.includes(".SgmWidget")) m = m.replace("</application>", `    <receiver android:name=".SgmWidget" android:exported="true" android:label="SEO score">
+            <intent-filter><action android:name="android.appwidget.action.APPWIDGET_UPDATE" /></intent-filter>
+            <meta-data android:name="android.appwidget.provider" android:resource="@xml/sgm_widget_info" />
+        </receiver>
+    </application>`);
+m = m.replace(/android:allowBackup="true"/, 'android:allowBackup="false"');
 writeFileSync(manifestPath, m);
+// The share menu (pictures of reports) only ever needs the app's cache folder.
+const xml = join(res, "res", "xml");
+mkdirSync(xml, { recursive: true });
+writeFileSync(join(xml, "file_paths.xml"), `<?xml version="1.0" encoding="utf-8"?>
+<paths xmlns:android="http://schemas.android.com/apk/res/android">
+    <cache-path name="my_cache_images" path="." />
+</paths>
+`);
 
 // The mark: a diamond ring around a diamond core (squares turned 45°, rounded corners), the same shapes as the header logo.
 const square = (h, r) => `M${r - h},${-h} H${h - r} A${r},${r} 0 0 1 ${h},${r - h} V${h - r} A${r},${r} 0 0 1 ${h - r},${h} H${r - h} A${r},${r} 0 0 1 ${-h},${h - r} V${r - h} A${r},${r} 0 0 1 ${r - h},${-h} Z`;
@@ -108,6 +132,7 @@ if (existsSync(styles)) {
 const activity = join(res, "java", "com", "theagencyzero", "seogodmode", "MainActivity.java");
 writeFileSync(activity, `package com.theagencyzero.seogodmode;
 
+import android.content.Intent;
 import android.graphics.Color;
 import android.graphics.drawable.Drawable;
 import android.os.Bundle;
@@ -119,9 +144,27 @@ import com.getcapacitor.WebViewListener;
 
 public class MainActivity extends BridgeActivity {
 
+    /** A link or place shared into the app, until the page takes it (SgmNative.takeShared). */
+    static String shared = null;
+
+    private static void keepShared(Intent intent) {
+        if (intent == null || !Intent.ACTION_SEND.equals(intent.getAction())) return;
+        String text = intent.getStringExtra(Intent.EXTRA_TEXT);
+        if (text != null && !text.trim().isEmpty()) shared = text.trim();
+    }
+
+    @Override
+    protected void onNewIntent(Intent intent) {
+        super.onNewIntent(intent);
+        keepShared(intent);
+        if (shared != null && bridge != null) bridge.triggerWindowJSEvent("sgmShared");
+    }
+
     @Override
     public void onCreate(Bundle savedInstanceState) {
         long shown = System.currentTimeMillis();
+        registerPlugin(SgmNativePlugin.class);
+        keepShared(getIntent());
         SplashScreen splash = SplashScreen.installSplashScreen(this);
         super.onCreate(savedInstanceState);
         // Let the launch animation finish on fast phones.
@@ -152,5 +195,107 @@ public class MainActivity extends BridgeActivity {
         });
     }
 }
+`);
+const pkgDir = join(res, "java", "com", "theagencyzero", "seogodmode");
+// The app's own plugin: what was shared into it, and what the widget shows.
+writeFileSync(join(pkgDir, "SgmNativePlugin.java"), `package com.theagencyzero.seogodmode;
+
+import android.appwidget.AppWidgetManager;
+import android.content.ComponentName;
+import android.content.Context;
+import com.getcapacitor.JSObject;
+import com.getcapacitor.Plugin;
+import com.getcapacitor.PluginCall;
+import com.getcapacitor.PluginMethod;
+import com.getcapacitor.annotation.CapacitorPlugin;
+
+@CapacitorPlugin(name = "SgmNative")
+public class SgmNativePlugin extends Plugin {
+
+    @PluginMethod
+    public void takeShared(PluginCall call) {
+        JSObject r = new JSObject();
+        r.put("text", MainActivity.shared);
+        MainActivity.shared = null;
+        call.resolve(r);
+    }
+
+    @PluginMethod
+    public void setWidget(PluginCall call) {
+        Context c = getContext();
+        c.getSharedPreferences(SgmWidget.PREFS, Context.MODE_PRIVATE).edit().putString("data", call.getString("data", "{}")).apply();
+        AppWidgetManager m = AppWidgetManager.getInstance(c);
+        int[] ids = m.getAppWidgetIds(new ComponentName(c, SgmWidget.class));
+        for (int id : ids) SgmWidget.draw(c, m, id);
+        call.resolve();
+    }
+}
+`);
+// The home-screen widget: your main business, its Overall score in its rating colour, SEO/AEO/GEO and its best town.
+writeFileSync(join(pkgDir, "SgmWidget.java"), `package com.theagencyzero.seogodmode;
+
+import android.app.PendingIntent;
+import android.appwidget.AppWidgetManager;
+import android.appwidget.AppWidgetProvider;
+import android.content.Context;
+import android.content.Intent;
+import android.graphics.Color;
+import android.widget.RemoteViews;
+import org.json.JSONObject;
+
+public class SgmWidget extends AppWidgetProvider {
+    static final String PREFS = "sgm_widget";
+
+    @Override
+    public void onUpdate(Context c, AppWidgetManager m, int[] ids) {
+        for (int id : ids) draw(c, m, id);
+    }
+
+    static void draw(Context c, AppWidgetManager m, int id) {
+        RemoteViews v = new RemoteViews(c.getPackageName(), R.layout.sgm_widget);
+        JSONObject d;
+        try { d = new JSONObject(c.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getString("data", "{}")); } catch (Exception e) { d = new JSONObject(); }
+        boolean has = d.has("overall") && !d.isNull("overall");
+        int n = d.optInt("overall", -1);
+        v.setTextViewText(R.id.w_name, d.optString("name", "SEO God Mode"));
+        v.setTextViewText(R.id.w_score, has ? String.valueOf(n) : "–");
+        v.setTextColor(R.id.w_score, !has ? Color.WHITE : n >= 85 ? Color.parseColor("#4ADE80") : n >= 65 ? Color.parseColor("#FACC15") : Color.parseColor("#F87171"));
+        v.setTextViewText(R.id.w_change, d.optString("change", ""));
+        v.setTextViewText(R.id.w_parts, d.optString("parts", has ? "" : "Open the app and add your business"));
+        v.setTextViewText(R.id.w_line, d.optString("line", ""));
+        v.setTextViewText(R.id.w_when, d.optString("when", ""));
+        Intent open = new Intent(c, MainActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_SINGLE_TOP);
+        v.setOnClickPendingIntent(R.id.w_root, PendingIntent.getActivity(c, 0, open, PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT));
+        m.updateAppWidget(id, v);
+    }
+}
+`);
+const layout = join(res, "res", "layout");
+mkdirSync(layout, { recursive: true });
+const tv = (id, size, color, extra = "") => `    <TextView android:id="@+id/${id}" android:layout_width="match_parent" android:layout_height="wrap_content"
+        android:textSize="${size}sp" android:textColor="${color}" android:maxLines="1" android:ellipsize="end"${extra} />`;
+writeFileSync(join(layout, "sgm_widget.xml"), `<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android" android:id="@+id/w_root"
+    android:layout_width="match_parent" android:layout_height="match_parent" android:orientation="vertical"
+    android:padding="14dp" android:background="@drawable/sgm_widget_bg">
+${tv("w_name", 13, "#FFFFFFFF", ' android:textStyle="bold"')}
+    <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content" android:orientation="horizontal" android:gravity="bottom">
+        <TextView android:id="@+id/w_score" android:layout_width="wrap_content" android:layout_height="wrap_content" android:textSize="44sp" android:textStyle="bold" android:textColor="#FFFFFFFF" android:includeFontPadding="false" />
+        <TextView android:id="@+id/w_change" android:layout_width="wrap_content" android:layout_height="wrap_content" android:layout_marginStart="6dp" android:layout_marginBottom="6dp" android:textSize="13sp" android:textStyle="bold" android:textColor="#B3FFFFFF" />
+    </LinearLayout>
+${tv("w_parts", 12, "#CCFFFFFF")}
+${tv("w_line", 12, "#CCFFFFFF", ' android:layout_marginTop="2dp"')}
+${tv("w_when", 10, "#80FFFFFF", ' android:layout_marginTop="2dp"')}
+</LinearLayout>
+`);
+writeFileSync(join(drawable, "sgm_widget_bg.xml"), `<shape xmlns:android="http://schemas.android.com/apk/res/android" android:shape="rectangle">
+  <solid android:color="#F2000000" /><corners android:radius="22dp" /><stroke android:width="1dp" android:color="#33FFFFFF" />
+</shape>
+`);
+writeFileSync(join(xml, "sgm_widget_info.xml"), `<?xml version="1.0" encoding="utf-8"?>
+<appwidget-provider xmlns:android="http://schemas.android.com/apk/res/android"
+    android:minWidth="140dp" android:minHeight="110dp" android:targetCellWidth="2" android:targetCellHeight="2"
+    android:resizeMode="horizontal|vertical" android:updatePeriodMillis="0" android:widgetCategory="home_screen"
+    android:initialLayout="@layout/sgm_widget" android:description="@string/app_name" />
 `);
 console.log("android extras applied");

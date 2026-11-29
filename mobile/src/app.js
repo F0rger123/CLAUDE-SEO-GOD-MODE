@@ -12,6 +12,11 @@
  *    with no account or database needed. Scans of tracked sites sync to the extension.
  *  - Check Google positions here too: a browser window on the phone searches each keyword (native.js), then the same
  *    keyword report as the extension: where the site ranks, what to change, new keyword ideas.
+ *  - Prospect: pick a trade and a town; the businesses on Google Maps there with weak or no websites, and a message
+ *    to send each one (prospect.js).
+ *  - Share a link from Chrome or a place from Google Maps into the app and it gets rated.
+ *  - A weekly check rescans your businesses and clients and says what changed; a home-screen widget shows the main
+ *    business's score; a report picture (before, or before and after) goes to a client in one tap (report.js).
  * Everything is saved on the phone first and synced only if sync is on.
  */
 import { cleanCode, EPOCH, makeCloud, newCode, siteFromRow, siteRow } from "./lib/cloud.js";
@@ -26,7 +31,9 @@ import { addReading } from "./lib/track.js";
 import { OFF_PAGE } from "./lib/breakdown.js";
 import { rateSite } from "./lib/siterate.js";
 import { SB_URL } from "./lib/cloud.js";
-import { askChatGPT, canKeepRunning, canLiveUpdate, canScan, canSearch, haptic, installNativeFetch, isNative, keepRunning, keptRunning, liveApply, onBack, liveDownload, liveReady, newerBuild, scanQR, searchGoogle, searchMaps, stopAll, stopKeepRunning } from "./native.js";
+import { askChatGPT, cancelBrowse, canKeepRunning, canLiveUpdate, canScan, canSearch, canWidget, haptic, installNativeFetch, isNative, keepRunning, keptRunning, liveApply, onBack, liveDownload, liveReady, newerBuild, notify, onNotificationTap, onShared, scanQR, searchGoogle, searchMaps, setWidget, shareImage, stopAll, stopKeepRunning, weeklyReminder } from "./native.js";
+import { findProspects, pitchText } from "./prospect.js";
+import { reportImage } from "./report.js";
 import { readChat } from "./readers.js";
 import { detectBusiness, locationsOf, marketsOf, lookupOnGoogle, mergeBiz, namesBusiness, runBusinessAudit } from "./lib/business.js";
 import { sameDomain } from "./lib/compete.js";
@@ -49,6 +56,8 @@ const owned = () => [...S.sites.values()].filter((s) => s.role === "mine" || s.r
 const canLink = (role) => role === "competitor" || role === "general";
 const competitorsOf = (o) => [...S.sites.values()].filter((s) => s.role === "competitor" && s.competitorOf === o);
 const linkedTo = (o) => [...S.sites.values()].filter((s) => s.role === "general" && s.competitorOf === o);
+// Links shown in the app only ever open web pages (a synced value can't become a script link).
+const safeHref = (u) => (/^https?:\/\//i.test(String(u || "")) ? esc(u) : "#");
 const originOf = (raw) => { const u = new URL(/^https?:/i.test(raw.trim()) ? raw.trim() : "https://" + raw.trim()); if (!u.hostname.includes(".")) throw new Error(); return u.origin; };
 
 // ------------------------------------------------------------------ storage: session in localStorage, data in IndexedDB
@@ -61,7 +70,22 @@ const idb = async (mode, fn) => { const d = await dbp; return new Promise((res, 
 const getK = (k) => idb("readonly", (s) => s.get(k));
 const setK = (k, v) => idb("readwrite", (s) => s.put(v, k));
 
-const S = { sites: new Map(), data: new Map(), cursor: { sites: EPOCH, data: EPOCH }, tab: "sites", open: null, lastSync: 0, error: null, busy: false,
+// Data keys changed since the last save: saving writes only those, not everything every time.
+const dirty = new Set();
+class DataMap extends Map {
+  set(k, v) { dirty.add(k); return super.set(k, v); }
+  delete(k) { dirty.add(k); return super.delete(k); }
+}
+// Every key a site's data is kept under (removed with the site when it stops being tracked).
+const SITE_KEYS = ["scan:", "trend:", "kwpos:", "kwreport:", "baudit:", "binfo:", "area:", "geo:", "ai:", "target:"];
+/** Every data record ([key, value]) saved on the phone. */
+const allData = async () => { const d = await dbp; return new Promise((res, rej) => {
+  const out = [], c = d.transaction("kv").objectStore("kv").openCursor(IDBKeyRange.bound("d:", "d:\uffff"));
+  c.onsuccess = () => { const cur = c.result; if (!cur) return res(out); out.push([cur.key.slice(2), cur.value]); cur.continue(); };
+  c.onerror = () => rej(c.error);
+}); };
+
+const S = { sites: new Map(), data: new DataMap(), cursor: { sites: EPOCH, data: EPOCH }, tab: "sites", open: null, lastSync: 0, error: null, busy: false,
   // Changes saved here but not sent yet: site rows by origin, and data keys.
   pending: { sites: {}, keys: [] }, scanning: null, lookup: null };
 const trend = (o) => S.data.get("trend:" + o) || [];
@@ -88,17 +112,37 @@ const latestPos = (o, q) => [...kwpos(o)].reverse().find((r) => r.q === q) || nu
 
 async function loadCache() {
   S.sites = new Map((await getK("sites") || []).map((s) => [s.origin, s]));
-  S.data = new Map(Object.entries((await getK("data")) || {}));
+  // Saved in one big record before: moved to one record per key, once.
+  const old = await getK("data");
+  if (old) await idb("readwrite", (st) => { for (const [k, v] of Object.entries(old)) st.put(v, "d:" + k); st.delete("data"); });
+  S.data = new DataMap(old ? Object.entries(old) : await allData());
+  dirty.clear();
+  S.recent = (await getK("recent")) || [];
   S.cursor = (await getK("cursor")) || { sites: EPOCH, data: EPOCH };
   S.lastSync = (await getK("lastSync")) || 0;
   S.pending = (await getK("pending")) || { sites: {}, keys: [] };
 }
-const saveCache = () => Promise.all([setK("sites", [...S.sites.values()]), setK("data", Object.fromEntries(S.data)), setK("cursor", S.cursor), setK("lastSync", S.lastSync), setK("pending", S.pending)]);
+/** Save what changed on the phone. If the phone's storage is full, says so (and keeps the changes to save later). */
+async function saveCache() {
+  const keys = [...dirty]; dirty.clear();
+  try {
+    await idb("readwrite", (st) => {
+      st.put([...S.sites.values()], "sites"); st.put(S.cursor, "cursor"); st.put(S.lastSync, "lastSync"); st.put(S.pending, "pending");
+      for (const k of keys) S.data.has(k) ? st.put(S.data.get(k), "d:" + k) : st.delete("d:" + k);
+    });
+  } catch (e) {
+    keys.forEach((k) => dirty.add(k));
+    if (/quota/i.test(`${e?.name} ${e?.message}`)) notice("This phone's storage is full, so the newest changes couldn't be saved. Free up some space, or stop tracking sites you don't need.");
+    throw e;
+  }
+}
+// How many times each data key changed: a key leaves the waiting list only if it didn't change while it was being sent.
+const ver = new Map();
 const pendingCount = () => Object.keys(S.pending.sites).length + S.pending.keys.length;
 
 /** Send what's waiting. Throws (and keeps it waiting) if the server can't take it. */
 async function flush() {
-  const sites = Object.values(S.pending.sites), keys = [...S.pending.keys];
+  const sites = Object.values(S.pending.sites), keys = [...S.pending.keys], sent = new Map(keys.map((k) => [k, ver.get(k) || 0]));
   // General sites go last and separately, so a server without that site type yet still takes everything else.
   const general = sites.filter((r) => r.role === "general"), rest = sites.filter((r) => r.role !== "general");
   if (rest.length) await cloud.putSites(rest);
@@ -106,7 +150,7 @@ async function flush() {
   if (general.length) await cloud.putSites(general).catch((e) => { if (!e.needsUpdate) throw e; S.oldServer = true; });
   if (keys.length) await cloud.putData(keys.map((key) => { const value = S.data.get(key) ?? null; return { key, value, deleted_at: value == null ? new Date().toISOString() : null }; }));
   for (const r of S.oldServer ? rest : sites) if (S.pending.sites[r.origin] === r) delete S.pending.sites[r.origin];
-  S.pending.keys = S.pending.keys.filter((k) => !keys.includes(k));
+  S.pending.keys = S.pending.keys.filter((k) => !sent.has(k) || (ver.get(k) || 0) !== sent.get(k));
   await saveCache();
 }
 
@@ -130,7 +174,8 @@ async function pull({ quiet = true } = {}) {
     if (data.length) S.cursor.data = data[data.length - 1].updated_at;
     S.lastSync = Date.now(); S.error = null;
     await saveCache();
-    if (sites.length || data.length || !quiet) render();
+    if (sites.length || data.length) updateWidget();
+    if (sites.length || data.length || !quiet) quiet ? softRender() : render();
   } catch (e) {
     S.error = e.notReady ? "notready" : e.paused ? "paused" : String(e.message || e);
     if (e.paused) S.pausedAt = Date.now();
@@ -145,12 +190,19 @@ async function pull({ quiet = true } = {}) {
 async function putSite(site, deleted = false) {
   S.pending.sites[site.origin] = siteRow(site, deleted);
   deleted ? S.sites.delete(site.origin) : S.sites.set(site.origin, site);
+  // Stopped tracking: its scans, scores, positions and audits go too (here and, at the next sync, everywhere).
+  if (deleted) {
+    const keys = SITE_KEYS.map((p) => p + site.origin).filter((k) => S.data.has(k));
+    keys.forEach((k) => { S.data.delete(k); ver.set(k, (ver.get(k) || 0) + 1); });
+    S.pending.keys = [...new Set([...S.pending.keys, ...keys])];
+  }
   await saveCache();
   render();
   pull();
 }
 /** Save data keys (already set in S.data) on the phone, then send them when it can. */
 async function putData(keys) {
+  keys.forEach((k) => ver.set(k, (ver.get(k) || 0) + 1));
   S.pending.keys = [...new Set([...S.pending.keys, ...keys])];
   await saveCache();
   pull();
@@ -159,7 +211,13 @@ async function putData(keys) {
 // ------------------------------------------------------------------ UI helpers
 let toastT;
 function toast(t) { haptic("ok"); const el = $("toast"); el.textContent = t; el.classList.remove("on"); void el.offsetWidth; el.classList.add("on"); clearTimeout(toastT); toastT = setTimeout(() => el.classList.remove("on"), 2200); }
-function notice(html) { if (html) haptic("warn"); const n = $("notice"); n.hidden = !html; n.innerHTML = html || ""; n.classList.remove("shake"); if (html) { void n.offsetWidth; n.classList.add("shake"); } }
+function notice(html) {
+  if (html) haptic("warn");
+  const n = $("notice"); n.hidden = !html;
+  n.innerHTML = html ? `<span>${html}</span><button class="ndismiss" aria-label="Dismiss">×</button>` : "";
+  n.classList.remove("shake");
+  if (html) { n.querySelector(".ndismiss").onclick = () => notice(""); void n.offsetWidth; n.classList.add("shake"); }
+}
 async function copy(text, msg) {
   const b = document.activeElement?.closest?.("button");
   try { await navigator.clipboard.writeText(text); toast(msg); copied(b); } catch { notice("Couldn't copy. Long-press the text below to copy it."); }
@@ -179,12 +237,17 @@ function paintStatus() {
   const waiting = pendingCount();
   el.className = `url ${S.busy ? "busy" : S.local || !S.error && !S.oldServer ? "ok" : "wait"}`;
   if (S.local) { el.innerHTML = `<i class="syncdot"></i>Saved on this phone`; return; }
-  el.innerHTML = `<i class="syncdot"></i>${S.busy ? "Syncing…" : S.oldServer ? "Synced, except General sites (sync server needs its newest script)" : S.error === "notready" ? "Saved on this phone. Sync starts once the sync server is set up"
+  el.innerHTML = `<i class="syncdot"></i>${S.busy ? "Syncing…" : S.oldServer ? "Synced, except General sites: the sync server needs an update" : S.error === "notready" ? "Saved on this phone. Sync isn't available yet"
     : S.error === "paused" ? `Saved on this phone${waiting ? ` (${waiting} to send later)` : ""}. Sync paused`
     : S.error ? `Saved on this phone${waiting ? ` (${waiting} to send)` : ""}. Can't reach sync right now` : S.lastSync ? `Synced ${ago(S.lastSync)}` : "Not synced yet"} <button class="linkish" id="syncbtn">Sync</button>`;
   $("syncbtn").onclick = () => pull({ quiet: false });
-  // The reason, in words, only when asked.
-  el.title = S.error === "paused" ? "The online database used up its free monthly allowance, so phone and computer don't share changes for now. Everything stays saved on this phone and sends once sync is back." : S.error && S.error !== "notready" ? S.error : "";
+  // The reason, in words, when the line is tapped (a phone has no hover).
+  const why = S.error === "paused" ? "The online database used up its free monthly allowance, so phone and computer don't share changes for now. Everything stays saved on this phone and sends once sync is back."
+    : S.oldServer ? "General sites stay on this phone for now: the online database is missing its newest setup step. Everything else syncs."
+    : S.error === "notready" ? "The online database for sync isn't set up yet. Everything is saved on this phone and you can keep using the app."
+    : S.error ? `Couldn't reach sync: ${S.error}. Everything stays saved on this phone and sends once it's back.` : "";
+  el.title = why;
+  el.onclick = (e) => { if (why && !e.target.closest("button")) notice(esc(why)); };
 }
 
 // ------------------------------------------------------------------ pair with the extension (or another phone)
@@ -232,7 +295,7 @@ async function switchKeeping(change, done) {
   if (S.error) {
     const why = S.error === "notready" ? "the sync server isn't set up yet" : S.error;
     if (before) localStorage.setItem("sgm.sync", before); else await cloud.signOut();
-    S.sites = new Map(mine.sites.map((s) => [s.origin, s])); S.data = new Map(mine.data); await saveCache();
+    S.sites = new Map(mine.sites.map((s) => [s.origin, s])); S.data = new DataMap(mine.data); await saveCache();
     notice(`Couldn't connect (${esc(why)}), so this phone stays as it was. Try again when you're online.`);
     return start();
   }
@@ -264,15 +327,15 @@ function renderAccountForm() {
     catch (e) { notice(esc(e.message || e)); }
   };
   $("aform").onsubmit = (e) => { e.preventDefault(); go("signin"); };
-  $("ain").onclick = () => go("signin");
-  $("aup").onclick = () => go("signup");
+  $("ain").onclick = once($("ain"), () => go("signin"));
+  $("aup").onclick = once($("aup"), () => go("signup"));
   $("aback").onclick = () => renderAccount();
 }
 
 async function clearCache() {
-  await Promise.all(["sites", "data", "cursor", "lastSync"].map((k) => setK(k, undefined)));
-  S.sites.clear(); S.data.clear(); S.cursor = { sites: EPOCH, data: EPOCH }; S.lastSync = 0; S.tab = "sites"; S.open = null; S.compare = null;
-  S.pending = { sites: {}, keys: [] }; await setK("pending", undefined);
+  await idb("readwrite", (st) => st.clear());
+  S.sites.clear(); S.data = new DataMap(); dirty.clear(); S.cursor = { sites: EPOCH, data: EPOCH }; S.lastSync = 0; S.tab = "sites"; S.open = null; S.compare = null;
+  S.pending = { sites: {}, keys: [] }; S.recent = [];
 }
 
 // ------------------------------------------------------------------ rate a website on the phone
@@ -285,51 +348,61 @@ function scanFrom(r, origin) {
 }
 /** Keep a scan for a tracked site: newest scan and a point on its score history, then sync. */
 async function keepScan(origin, scan) {
+  if (!scan?.scores) return;
+  // A competitor's or general site's scan keeps only its first pages (the scores and checks are all there).
+  if (["competitor", "general"].includes(S.sites.get(origin)?.role) && scan.pages?.length > 5) scan = { ...scan, pages: scan.pages.slice(0, 5) };
   const s = scan.scores, h = trend(origin);
   S.data.set("scan:" + origin, scan);
   S.data.set("trend:" + origin, [...h, { t: scan.page.scannedAt, overall: s.overall, seo: s.seo, aeo: s.aeo, geo: s.geo, potential: s.potential_after_top5 ?? null,
     pages: scan.pagesRated ?? null, failing: scan.results.filter((r) => r.ratio != null && r.ratio < 0.999).length }].slice(-200));
   await putData(["scan:" + origin, "trend:" + origin]);
+  updateWidget();
 }
 /** Rate a site (tracked or not). Shows progress in #scanprog while it runs. */
-async function scanSite(origin) {
-  if (S.scanning) return notice("A scan is already running. Wait for it to finish.");
-  S.scanning = { origin, text: "Starting…" };
-  await keepRunning(`Rating ${hostOf(origin)}`, "Keeps going in the background. This goes away when it's done.");
-  const show = () => {
-    const el = $("scanprog"); if (el) el.textContent = S.scanning ? `${hostOf(origin)}: ${S.scanning.text}` : "";
-    const box = $("bastatus"); if (box && S.setup === origin && S.scanning) box.outerHTML = auditProgress(origin);
-  };
+async function scanSite(origin, { quiet = false } = {}) {
+  if (S.scanning) return notice("A scan is already running. Wait for it to finish, or press Stop.");
+  const me = { origin, text: "Starting…", t0: Date.now(), pages: 0, step: 0 };
+  S.scanning = me;
+  const show = () => { if (S.scanning === me) paintScan(me); else { const box = $("bastatus"); if (box && S.setup === origin) box.outerHTML = auditProgress(origin); } };
   render();
+  await keepRunning(`Rating ${hostOf(origin)}`, "Keeps going in the background. This goes away when it's done.");
   try {
-    const r = await rateSite(origin + "/", { psi: isNative, onProgress: (text) => { S.scanning.text = text; show(); } });
+    const r = await stoppable(rateSite(origin + "/", { psi: isNative, onProgress: (text) => { if (S.scanning !== me) return; me.text = text; scanStep(me, text); show(); const box = $("bastatus"); if (box && S.setup === origin) box.outerHTML = auditProgress(origin); } }), me);
     const scan = scanFrom(r, origin);
     if (S.sites.has(origin)) await keepScan(origin, scan);
-    else S.lookup = { origin, scan };
+    else { S.lookup = { origin, scan }; remember(origin, scan); }
     S.fresh = origin; // the next draw celebrates the new score once
     setTimeout(() => { if (S.fresh === origin) S.fresh = null; }, 4000);
-    toast(`${hostOf(origin)} scored ${scan.scores.overall}`);
+    if (!quiet) toast(`${hostOf(origin)} scored ${scan.scores.overall}`);
+    return scan;
   } catch (e) {
-    if (!S.sites.has(origin)) S.lookup = { origin, scan: null };
-    notice(esc(e.message || e));
-  } finally { S.scanning = null; stopKeepRunning(); lastScreen = null; render(); }
+    if (!S.sites.has(origin) && !e.stopped) S.lookup = { origin, scan: null };
+    if (!quiet) fail(e);
+  } finally { if (S.scanning === me) S.scanning = null; stopKeepRunning(); lastScreen = null; render(); }
+}
+/** Keep the last 10 ratings of sites that aren't tracked, so going back to one doesn't scan it again. */
+function remember(origin, scan) {
+  S.recent = [{ origin, scan, t: scan.page.scannedAt }, ...(S.recent || []).filter((r) => r.origin !== origin)].slice(0, 10);
+  setK("recent", S.recent).catch(() => {});
 }
 
 function renderLookup(o) {
   const scan = S.lookup?.origin === o ? S.lookup.scan : null, running = S.scanning?.origin === o;
+  const shareable = scan && !running;
   const failed = scan ? scan.results.filter((r) => r.ratio != null && r.ratio < 0.999 && r.cat !== "info").sort((a, b) => (b.gain || 0) - (a.gain || 0)) : [];
   $("view").innerHTML = `<nav class="crumb"><button class="back" id="back">‹ Sites</button></nav>
-    <div class="hero"><div><b>${esc(hostOf(o))}</b><small>Not tracked · <a href="${esc(o)}" target="_blank" rel="noopener">${esc(o)}</a></small></div></div>
-    ${running ? scanBox("Rating the whole site…", "scanprog", `${hostOf(o)}: ${S.scanning.text}`, "Same crawl, checks and scores as the Chrome extension. Takes up to a minute.")
+    <div class="hero"><div><b>${esc(hostOf(o))}</b><small>Not tracked · <a href="${safeHref(o)}" target="_blank" rel="noopener">${esc(o)}</a></small></div></div>
+    ${running ? scanStage(S.scanning)
       : scan ? `${scoreBoxes(scan.scores, null, S.fresh === o)}<h2 class="sec">SEO snapshot <small>${scan.pagesRated} pages, ${when(scan.page.scannedAt)}</small></h2><div class="summarytext">${summaryText(scan).split("\n").map((l) => `<p>${esc(l)}</p>`).join("")}</div>
         ${mapSection(hostOf(o), o)}
         ${failed.length ? `<h2 class="sec">Top fixes <small>${failed.length}</small></h2><div class="list">${failed.slice(0, 6).map(fixRow).join("")}</div>` : ""}
-        <div class="btns stack">${failed.length ? `<button id="copyfix">Copy fix prompt</button><button id="plainprompt">Copy plain-English prompt</button>` : ""}<button id="track" class="primary">Keep this site</button><button id="rescan">Scan again</button></div>`
+        <div class="btns stack">${failed.length ? `<button id="copyfix">Copy fix prompt</button><button id="plainprompt">Copy plain-English prompt</button>` : ""}<button id="report">Send report picture</button><button id="track" class="primary">Keep this site</button><button id="rescan">Scan again</button></div>`
       : `<div class="emptybox"><b>Couldn't rate it</b><p>Check the address and your connection, then try again.</p></div><div class="btns stack"><button id="rescan" class="primary">Try again</button></div>`}`;
   $("back").onclick = () => { S.open = null; render(); };
   if ($("copyfix")) $("copyfix").onclick = () => copy(fixAllPrompt(scan), "Fix prompt copied");
   if ($("plainprompt")) $("plainprompt").onclick = () => copy(plainPrompt({ biz: { name: hostOf(o), origin: o }, scan }), "Plain-English prompt copied");
   if ($("track")) $("track").onclick = () => quickAdd({ url: o });
+  if ($("report") && shareable) $("report").onclick = () => reportSheet({ name: hostOf(o), origin: o, scan, points: [pointOf(scan)] });
   if ($("rescan")) $("rescan").onclick = () => scanSite(o);
   if (scan && !running) siteMap(null, o, scan);
 }
@@ -342,10 +415,12 @@ async function siteMap(s, o, scan) {
   // Any site: its linked competitors, and for your businesses the ones the business audit found; the area scan's for all.
   const owns = s && (s.role === "mine" || s.role === "client");
   const all = s ? [...competitorsOf(o), ...(owns ? autoRivals(o) : [])] : [];
-  let g = S.data.get("geo:" + o);
-  if (!g) {
+  let g = S.data.get("geo:" + o) || GEO.get(o);
+  // Looked up once per site: a place that couldn't be found isn't looked up again on every redraw.
+  if (!g && !GEO.has(o)) {
     const p = await placeFromEntity(scan?.entity).catch(() => null);
-    if (p) { g = { ...p, src: "site", t: new Date().toISOString() }; if (s) { S.data.set("geo:" + o, g); await putData(["geo:" + o]); } }
+    GEO.set(o, p ? { ...p, src: "site", t: new Date().toISOString() } : null);
+    if (p) { g = GEO.get(o); if (s) { S.data.set("geo:" + o, g); await putData(["geo:" + o]); } }
   }
   if (!$("sitemap")) return;
   const area = S.data.get("area:" + o) || null, mine = { origin: o, name: s?.name || hostOf(o), scores: scan?.scores || lastPoint(o) };
@@ -355,6 +430,7 @@ async function siteMap(s, o, scan) {
   showScoreMap(document, "sitemap", { pins: withArea(pins, area, mine), area, metric: S.metric, view: S.mapView, missing: placed.filter((r) => !r.g).map((r) => r.x.name), approx: g?.approx,
     onMetric: (k) => (S.metric = k), onView: (v) => (S.mapView = v), onOpen: (x) => S.sites.has(x) && openSite(x) });
 }
+const GEO = new Map();
 const fixRow = (r) => `<div class="factor"><span class="dot ${r.ratio > 0.5 ? "s-part" : "s-fail"}"></span><div><b>${esc(r.name)}</b><small>${esc(r.detail || "")}${r.gain ? ` · <i class="gain">+${Math.round(r.gain)} pts</i>` : ""}</small></div></div>`;
 
 
@@ -374,15 +450,20 @@ function renderSites() {
   const groups = [["mine", "Your businesses"], ["client", "Clients you manage"], ["competitor", "Competitors"], ["general", "General"]];
   $("view").innerHTML = `<form id="paste" class="ratehero"><label for="pasteurl">Rate any website</label><small>SEO, AI answers and AI search, scored out of 100.</small><div class="row"><input id="pasteurl" class="search big" inputmode="url" autocomplete="off" placeholder="Paste a link"><button class="primary">Rate it</button></div></form>
     ${list.length ? groups.map(([role, title]) => { const xs = list.filter((s) => s.role === role); return xs.length ? `<h2 class="sec">${title} <small>${xs.length}</small></h2><div class="tlist">${xs.map(card).join("")}</div>` : ""; }).join("")
-      : `<div class="emptybox"><div class="empty-art" aria-hidden="true"><span></span><span></span><span></span></div><b>Nothing tracked yet</b><p>Paste a link above to rate any website, or press + Quick add to keep one here. Everything works on this phone, with no computer needed.</p></div>`}`;
+      : `<div class="emptybox"><div class="empty-art" aria-hidden="true"><span></span><span></span><span></span></div><b>Nothing tracked yet</b><p>Paste a link above to rate any website, or press + Quick add to keep one here. You can also share a link from Chrome or a place from Google Maps into this app. Everything works on this phone, with no computer needed.</p></div>`}
+    ${weeklyCard()}
+    ${S.recent?.length ? `<h2 class="sec">Recent ratings <small>not tracked</small></h2><div class="tlist">${S.recent.filter((r) => !S.sites.has(r.origin)).map((r) => `<div class="tcard"><button class="topen" data-recent="${esc(r.origin)}"><div class="thead"><div><b>${esc(hostOf(r.origin))}</b><small>Rated ${when(r.t)}</small></div><div class="tscore">${ring(r.scan?.scores?.overall)}</div></div></button></div>`).join("")}</div>` : ""}`;
   $("paste").onsubmit = (e) => {
     e.preventDefault();
     let o; try { o = originOf($("pasteurl").value); } catch { return notice("That doesn't look like a website address. Try something like example.com."); }
     notice("");
     if (S.sites.has(o)) return openSite(o);
-    S.lookup = null; S.open = o; scrollTo(0, 0);
-    scanSite(o);
+    const had = S.recent?.find((r) => r.origin === o);
+    S.lookup = had ? { origin: o, scan: had.scan } : null; S.open = o; scrollTo(0, 0);
+    had ? render() : scanSite(o);
   };
+  document.querySelectorAll("[data-recent]").forEach((b) => (b.onclick = () => { const r = S.recent.find((x) => x.origin === b.dataset.recent); S.lookup = { origin: r.origin, scan: r.scan }; S.open = r.origin; render(); scrollTo(0, 0); }));
+  if ($("weeklyhide")) $("weeklyhide").onclick = () => { localStorage.removeItem("sgm.weeklyResult"); render(); };
   bindOpen();
 }
 const bindOpen = () => document.querySelectorAll("[data-open]").forEach((b) => (b.onclick = () => openSite(b.dataset.open)));
@@ -394,7 +475,269 @@ function scoreBoxes(p, prev = null, fresh = false) {
   const d = p?.overall != null && prev?.overall != null ? p.overall - prev.overall : null;
   return `<div class="scorebox${fresh ? " fresh" : ""}"><div class="big">${ring(p?.overall, "lg")}<span>Overall${d ? ` <i class="delta ${d > 0 ? "up" : "down"}">${d > 0 ? "+" : ""}${d}</i>` : ""}</span></div><div class="three">${[["SEO", p?.seo], ["AEO", p?.aeo], ["GEO", p?.geo]].map(([k, n]) => `<div>${ring(n)}<span>${k}</span></div>`).join("")}</div></div>`;
 }
-const scanBox = (title, id, text, sub = "") => `<div class="scanbox"><span class="sweep" aria-hidden="true"></span><div><b>${title}</b><p id="${id}">${esc(text)}</p>${sub ? `<small>${sub}</small>` : ""}</div><i class="scanbar" aria-hidden="true"></i></div>`;
+const scanBox = (title, id, text, sub = "", stop = true) => `<div class="scanbox"><span class="sweep" aria-hidden="true"></span><div><b>${title}</b><p id="${id}">${esc(text)}</p>${sub ? `<small>${sub}</small>` : ""}</div>${stop ? `<button class="stopjob linkish">Stop</button>` : ""}<i class="scanbar" aria-hidden="true"></i></div>`;
+
+// ------------------------------------------------------------------ rating a website: the scan stage
+// The steps a whole-site rating goes through (lib/siterate.js progress), in order, and how far along each one is.
+const STAGES = [["Homepage", /homepage/i, 4], ["Robots and sitemap", /robots|sitemap/i, 10], ["Reading pages", /crawling page/i, 14], ["Answers and AI access", /answers|ai crawler/i, 66], ["Speed", /pagespeed/i, 78], ["Scoring", /scoring|treats ai/i, 92]];
+function scanStep(me, text) {
+  const i = STAGES.findIndex(([, re]) => re.test(text));
+  if (i > me.step) me.step = i;
+  const m = text.match(/crawling page (\d+) of up to (\d+)/i);
+  if (m) { me.pages = Math.max(me.pages, +m[1] - 1); me.max = +m[2]; }
+  if (me.step > 2) me.pages = Math.max(me.pages, me.reached || 0);
+  if (me.step === 2) me.reached = me.pages;
+}
+const stagePct = (me) => me.step === 2 ? 14 + Math.round(48 * me.pages / (me.max || 30)) : STAGES[me.step]?.[2] ?? 0;
+/**
+ * A site being rated: a page being read by a moving beam, a tile lighting up for each page read, the steps ticking off
+ * and a bar that fills. It all updates in place (paintScan), so nothing redraws while it runs.
+ */
+function scanStage(me) {
+  const max = me.max || 30;
+  return `<section class="stage" id="stage" aria-label="Rating ${esc(hostOf(me.origin))}">
+    <div class="st-top"><div><small>Rating the whole site</small><b>${esc(hostOf(me.origin))}</b></div><span class="st-time" id="stagetime">${Math.round((Date.now() - me.t0) / 1000)}s</span><button class="stopjob linkish">Stop</button></div>
+    <div class="st-screen" aria-hidden="true">
+      <div class="st-page"><i class="st-nav"></i><i class="st-hero"></i>${[92, 78, 85, 60, 88, 70, 50].map((w, k) => `<i class="st-line" style="--w:${w}%;--k:${k}"></i>`).join("")}</div>
+      <div class="st-beam"></div>
+      <div class="st-count"><b id="stpages">${me.pages}</b><small>pages read</small></div>
+    </div>
+    <div class="st-tiles" aria-hidden="true">${Array.from({ length: max }, (_, k) => `<i class="${k < me.pages ? "on" : ""}" style="--k:${k}"></i>`).join("")}</div>
+    <ol class="st-steps" id="ststeps">${STAGES.map(([label], i) => `<li class="${i < me.step ? "done" : i === me.step ? "now" : ""}"><i></i>${label}</li>`).join("")}</ol>
+    <div class="st-meter" aria-hidden="true"><i id="stmeter" style="--p:${stagePct(me)}%"></i></div>
+    <p class="st-now" id="scanprog" aria-live="polite">${esc(me.text)}</p>
+  </section>`;
+}
+function paintScan(me) {
+  if (!$("stage")) return;
+  $("scanprog").textContent = me.text;
+  $("stpages").textContent = me.pages;
+  $("stmeter").style.setProperty("--p", stagePct(me) + "%");
+  document.querySelectorAll("#ststeps li").forEach((li, i) => (li.className = i < me.step ? "done" : i === me.step ? "now" : ""));
+  const tiles = document.querySelectorAll(".st-tiles i");
+  tiles.forEach((t, k) => t.classList.toggle("on", k < me.pages));
+}
+
+// ------------------------------------------------------------------ one job at a time, and Stop
+const stopErr = () => Object.assign(new Error("Stopped"), { stopped: true });
+/** p, but it ends with "Stopped" as soon as Stop is pressed (owner.stop). */
+const stoppable = (p, owner) => new Promise((res, rej) => { owner.stop = () => rej(stopErr()); p.then(res, rej); });
+/**
+ * Run a job that uses the phone's Google or ChatGPT window. Only one at a time: they share that window. fn(job) gets
+ * job.alive() (false once stopped) and job.guard(f) (f, refused once stopped, so a stopped job opens nothing new).
+ */
+async function withBrowser(label, fn) {
+  if (S.job) { notice(`${esc(S.job.label)} is still running. Wait for it to finish, or press Stop.`); return; }
+  if (navigator.onLine === false) { notice("This phone is offline. Connect to the internet, then try again."); return; }
+  const job = { label, stopped: false };
+  job.alive = () => S.job === job && !job.stopped;
+  job.guard = (f) => (...a) => (job.alive() ? f(...a) : Promise.reject(stopErr()));
+  S.job = job; paintBusy();
+  try { return await fn(job); } finally { if (S.job === job) S.job = null; paintBusy(); }
+}
+/** The buttons that start a Google or ChatGPT job are off while one runs. */
+const paintBusy = () => document.querySelectorAll(".needsweb").forEach((b) => { b.disabled = !!S.job; b.title = S.job ? `${S.job.label} is running` : ""; });
+function stopJob() {
+  const j = S.job;
+  if (j) { j.stopped = true; j.stop?.(); }
+  cancelBrowse();
+  S.scanning?.stop?.();
+  if (S.weekly) S.weekly.stopped = true;
+  if (S.setup) S.setupStopped = true;
+  toast("Stopping…");
+}
+/** fn with the button off while it runs, so a second tap can't run it twice. */
+const once = (b, fn) => async (...a) => { if (!b || b.disabled) return; b.disabled = true; try { return await fn(...a); } finally { if (b.isConnected) b.disabled = false; } };
+
+// ------------------------------------------------------------------ report picture (before, or before and after)
+const pointOf = (scan) => ({ t: scan.page.scannedAt, overall: scan.scores.overall, seo: scan.scores.seo, aeo: scan.scores.aeo, geo: scan.scores.geo,
+  failing: scan.results.filter((r) => r.ratio != null && r.ratio < 0.999).length });
+/** Pick a report (before, or before and after), see it, then send it through the phone's share menu. */
+function reportSheet({ name, origin, scan, points }) {
+  const first = points[0], last = points[points.length - 1];
+  if (!last) return notice("Scan the site first.");
+  const canCompare = points.length > 1 && first.t !== last.t;
+  const sheet = $("sheet"), box = sheet.querySelector(".sheetbox"), me = {};
+  const close = () => closeSheet();
+  sheet.onclick = (e) => { if (e.target === sheet) close(); };
+  const area = S.data.get("area:" + origin), areaLine = area ? areaSummary(area).headline.replace(/^You /, "Shows ") : "";
+  const fixes = (scan || scanOf(origin))?.results?.filter((r) => r.ratio != null && r.ratio < 0.999 && r.cat !== "info").sort((a, b) => (b.gain || 0) - (a.gain || 0)).map((r) => ({ name: r.name, gain: r.gain })) || [];
+  const pick = () => {
+    box.innerHTML = `<div class="sheethead"><h2 id="sheettitle" class="q">Send a report picture</h2><button id="rclose" class="linkish">Close</button></div>
+      <p class="lede">A picture of ${esc(name)}'s scores to send a client in a text, email or chat.</p>
+      <div class="tiles"><button class="tile" data-rk="before"><b>Before</b><small>Where it stands now: the scores and the top fixes (${when(last.t)}).</small></button>
+      <button class="tile" data-rk="compare" ${canCompare ? "" : "disabled"}><b>Before &amp; after</b><small>${canCompare ? `First scan (${when(first.t)}) next to the newest (${when(last.t)}).` : "Needs two scans: scan the site again after the fixes."}</small></button></div>`;
+    $("rclose").onclick = close;
+    box.querySelectorAll("[data-rk]").forEach((b) => (b.onclick = () => make(b.dataset.rk)));
+  };
+  const make = async (kind) => {
+    box.innerHTML = `<div class="sheethead"><h2 id="sheettitle" class="q">Making the picture…</h2></div><div class="rprev wait"></div>`;
+    let url;
+    try { url = await reportImage({ kind, name, host: hostOf(origin), first, last, fixes, areaLine }); } catch (e) { return fail(e); }
+    if (S.sheetOwner !== me) return;
+    const file = `${hostOf(origin).replace(/[^a-z0-9]+/gi, "-")}-${kind === "compare" ? "before-after" : "report"}-${last.t.slice(0, 10)}.png`;
+    box.innerHTML = `<div class="sheethead"><h2 id="sheettitle" class="q">${kind === "compare" ? "Before &amp; after" : "Before"}</h2><button id="rclose" class="linkish">Close</button></div>
+      <img class="rprev" src="${url}" alt="Report picture for ${esc(name)}">
+      <div class="btns stack"><button id="rsend" class="primary">Send</button><button id="rback">Pick another</button></div>`;
+    $("rclose").onclick = close; $("rback").onclick = pick;
+    $("rsend").onclick = once($("rsend"), async () => {
+      const how = await shareImage(url, file, `${name}: SEO report from SEO God Mode`).catch(fail);
+      if (how === "downloaded") toast("Saved the picture");
+    });
+  };
+  pick();
+  openSheet(me);
+}
+
+// ------------------------------------------------------------------ the weekly check
+const weeklyOn = () => localStorage.getItem("sgm.weekly") !== "off";
+const WEEK = 6.5 * 864e5;
+/**
+ * Rescan every business and client scanned more than a week ago (all of them when asked), then say what changed: a
+ * notification, a card on Sites and the widget. Runs when the reminder is tapped or the app opens a week after the last.
+ */
+async function weeklyCheck({ asked = false, fromReminder = false } = {}) {
+  if (!asked && !weeklyOn()) return;
+  if (S.weekly || S.scanning || S.job || S.auditing || S.setup) { if (asked) notice("Something is still running. Run the weekly check once it's done."); return; }
+  const last = +localStorage.getItem("sgm.weeklyLast") || 0;
+  // The first time: start counting from now (and set up the reminder), so nothing rescans right after installing.
+  if (!last && !asked) { localStorage.setItem("sgm.weeklyLast", String(Date.now())); weeklyReminder(true); return; }
+  if (!asked && !fromReminder && Date.now() - last < WEEK) return;
+  const due = owned().filter((s) => { const p = trend(s.origin).at(-1); return p && (asked || Date.now() - Date.parse(p.t) > WEEK); });
+  localStorage.setItem("sgm.weeklyLast", String(Date.now()));
+  if (!due.length) { if (asked) toast(owned().length ? "Scan your businesses once first, then the weekly check rescans them" : "Add your business or a client first"); return; }
+  const me = (S.weekly = { i: 0, n: due.length, name: "" }), rows = [];
+  render();
+  await keepRunning("Weekly check", `Rescanning ${due.length} site${due.length === 1 ? "" : "s"}. This goes away when it's done.`);
+  try {
+    for (const [i, s] of due.entries()) {
+      if (me.stopped) break;
+      me.i = i + 1; me.name = s.name; paintWeekly();
+      const before = trend(s.origin).at(-1);
+      const scan = await scanSite(s.origin, { quiet: true });
+      if (scan) rows.push({ name: s.name, origin: s.origin, before: before?.overall ?? null, after: scan.scores.overall });
+    }
+  } finally { S.weekly = null; stopKeepRunning(); }
+  if (!rows.length) return render();
+  rows.sort((a, b) => (a.after - (a.before ?? a.after)) - (b.after - (b.before ?? b.after)));
+  localStorage.setItem("sgm.weeklyResult", JSON.stringify({ t: new Date().toISOString(), rows }));
+  const line = (r) => { const d = r.before == null ? null : r.after - r.before; return `${r.name} ${r.after}${d ? ` (${d > 0 ? "+" : "−"}${Math.abs(d)})` : ""}`; };
+  const drops = rows.filter((r) => r.before != null && r.after < r.before);
+  notify(drops.length ? `Weekly check: ${drops.length} went down` : "Weekly check done", rows.map(line).join(", "));
+  toast(`Weekly check done: ${rows.length} rescanned`);
+  updateWidget(); render();
+}
+const paintWeekly = () => { const el = $("weeklyprog"); if (el && S.weekly) el.textContent = `Rescanning ${S.weekly.name} (${S.weekly.i} of ${S.weekly.n})…`; };
+function weeklyCard() {
+  if (S.weekly) return scanBox("Weekly check", "weeklyprog", `Rescanning ${S.weekly.name || "…"} (${S.weekly.i} of ${S.weekly.n})…`, "Each business and client, one after another.");
+  let r; try { r = JSON.parse(localStorage.getItem("sgm.weeklyResult") || "null"); } catch {}
+  if (!r?.rows?.length) return "";
+  return `<div class="weekly"><div class="sheethead"><b>Weekly check <small>${when(r.t)}</small></b><button id="weeklyhide" class="linkish">Hide</button></div>
+    ${r.rows.map((x) => { const d = x.before == null ? null : x.after - x.before; return `<button class="wrow" data-open="${esc(x.origin)}"><span>${esc(x.name)}</span><span><b class="${status(x.after)}">${x.after}</b>${d ? ` <i class="delta ${d > 0 ? "up" : "down"}">${d > 0 ? "+" : ""}${d}</i>` : d === 0 ? ` <small>no change</small>` : ""}</span></button>`; }).join("")}</div>`;
+}
+
+// ------------------------------------------------------------------ the home-screen widget
+function widgetSite() { const biz = owned(), want = localStorage.getItem("sgm.widgetSite"); return biz.find((b) => b.origin === want) || biz.find((b) => b.role === "mine") || biz[0] || null; }
+/** What the widget shows: the chosen business (else your first), its newest scores, the change and its best town. */
+function updateWidget() {
+  if (!canWidget()) return;
+  const s = widgetSite();
+  if (!s) return setWidget({});
+  const h = trend(s.origin), p = h.at(-1), q = h.at(-2), area = S.data.get("area:" + s.origin);
+  const best = (area?.towns || []).filter((t) => t.read && t.rank).sort((a, b) => a.rank - b.rank)[0];
+  setWidget({ name: s.name, overall: p?.overall ?? null, change: p && q && p.overall !== q.overall ? `${p.overall > q.overall ? "+" : ""}${p.overall - q.overall}` : "",
+    parts: p ? `SEO ${p.seo ?? "–"} · AEO ${p.aeo ?? "–"} · GEO ${p.geo ?? "–"}` : "Not scanned yet", line: best ? `Maps: #${best.rank} in ${best.label.split(",")[0]}` : area ? areaSummary(area).headline : "",
+    when: p ? `Scanned ${when(p.t)}` : "" });
+}
+
+// ------------------------------------------------------------------ shared into the app
+const MAPS = /^https?:\/\/(maps\.app\.goo\.gl|goo\.gl\/maps|(www\.)?google\.[a-z.]+\/maps|maps\.google\.[a-z.]+)/i;
+const SOCIAL = /(^|\.)(facebook|instagram|yelp|linktr|nextdoor|tiktok)\.[a-z.]+$/i;
+/** A link from Chrome is rated; a place from Google Maps is read, then its website rated (or, with none, it's a prospect). */
+async function handleShared(text) {
+  const url = String(text).match(/https?:\/\/[^\s<>"']+/i)?.[0];
+  notice(""); S.tab = "sites"; S.pairing = false; S.paired = null;
+  if (!url) { render(); return notice("That share has no web link in it. Share a page from Chrome, or a place from Google Maps."); }
+  if (MAPS.test(url)) return sharedPlace(url, String(text).replace(url, "").trim());
+  let o; try { o = originOf(url); } catch { return notice("That link isn't a website address."); }
+  if (S.sites.has(o)) return openSite(o);
+  const had = S.recent?.find((r) => r.origin === o);
+  S.open = o; S.lookup = had ? { origin: o, scan: had.scan } : null; scrollTo(0, 0);
+  if (had) return render();
+  if (S.scanning) { render(); return notice("A scan is already running. Wait for it to finish, then share the link again."); }
+  scanSite(o);
+}
+async function sharedPlace(url, label) {
+  render();
+  if (!canSearch()) return notice("Opening a Google Maps place needs the Android app.");
+  const name = label.split("\n")[0].trim();
+  toast(`Opening ${name || "the place"} on Google Maps…`);
+  const r = await withBrowser("Reading a Google Maps place", (job) => stoppable(searchMaps(url, readGoogle), job)).catch((e) => (fail(e), undefined));
+  if (r === undefined) return;
+  const b = r?.business;
+  if (!b) return notice("Couldn't read that place on Google Maps. Open it in Maps and share it again.");
+  let site = null; try { site = b.website ? originOf(b.website) : null; } catch {}
+  if (site && !SOCIAL.test(hostOf(site))) { if (S.sites.has(site)) return openSite(site); S.open = site; S.lookup = null; scrollTo(0, 0); return scanSite(site); }
+  // No website of its own: a prospect.
+  const town = (b.address || "").split(",").slice(-2).join(",").replace(/\d{5}(-\d{4})?/, "").trim();
+  const p = { name: b.name || name, category: b.category || null, rating: b.rating ?? null, reviews: b.reviews ?? null, address: b.address || null, phone: b.phone || null, noSite: true,
+    socialOnly: site ? hostOf(site).split(".")[0].replace(/^./, (c) => c.toUpperCase()) : null };
+  const sheet = $("sheet"), box = sheet.querySelector(".sheetbox");
+  sheet.onclick = (e) => { if (e.target === sheet) closeSheet(); };
+  box.innerHTML = `<div class="sheethead"><h2 id="sheettitle" class="q">${esc(p.name)} has no website</h2><button id="spclose" class="linkish">Close</button></div>
+    <p class="lede">Its Google Maps page ${p.socialOnly ? `links to a ${esc(p.socialOnly)} page, not a website of its own` : "doesn't link to a website"}. That makes it a prospect.${p.reviews != null ? ` ${p.reviews} Google reviews${p.rating != null ? `, ${p.rating}★` : ""}.` : ""}</p>
+    <div class="btns stack"><button id="sppitch" class="primary">Copy a message to send them</button><button id="spmore">Find more like it</button></div>`;
+  $("spclose").onclick = () => closeSheet();
+  $("sppitch").onclick = () => copy(pitchText(p, { trade: (p.category || "businesses").toLowerCase(), town: town || "your area" }), "Message copied");
+  $("spmore").onclick = () => { closeSheet(); S.tab = "prospect"; S.open = null; S.prospectPre = { trade: (p.category || "").toLowerCase(), town }; render(); };
+  openSheet({});
+}
+
+// ------------------------------------------------------------------ prospecting
+function renderProspect() {
+  const last = S.data.get("prospects:last"), run = S.prospecting, pre = S.prospectPre || {};
+  $("view").innerHTML = `<form id="pform" class="ratehero prospecthero"><label for="ptrade">Find businesses to help</label>
+      <small>Pick a trade and a town. You get the businesses Google Maps shows there, weakest websites first, and a message to send each one.</small>
+      <input id="ptrade" class="search big" placeholder="Trade, like roofer" autocomplete="off" value="${esc(pre.trade ?? last?.trade ?? "")}" aria-label="Trade">
+      <div class="row"><input id="ptown" class="search big" placeholder="Town, like York, PA" autocomplete="off" value="${esc(pre.town ?? last?.town ?? "")}" aria-label="Town"><button class="primary needsweb"${canSearch() ? "" : " disabled"}>Find</button></div></form>
+    ${canSearch() ? "" : `<p class="unknowns">Prospecting needs the Android app: it searches Google Maps on the phone.</p>`}
+    ${run ? scanBox("Finding prospects…", "pprog", run.text, "Reads Google Maps, opens the ones with no website to make sure, then rates the websites. A few minutes; you can leave the app.") : ""}
+    ${last && !run ? prospectList(last) : !run ? `<div class="emptybox"><b>No prospects yet</b><p>Try a trade you know well in a town near you. You can also share a place from Google Maps into this app to check just that one.</p></div>` : ""}`;
+  $("pform").onsubmit = (e) => { e.preventDefault(); prospect($("ptrade").value.trim(), $("ptown").value.trim()); };
+  const list = last?.list || [];
+  document.querySelectorAll("[data-pitch]").forEach((b) => (b.onclick = () => copy(pitchText(list[+b.dataset.pitch], last), "Message copied")));
+  document.querySelectorAll("[data-ptrack]").forEach((b) => (b.onclick = () => quickAdd({ role: "client", url: list[+b.dataset.ptrack].origin })));
+}
+function prospectList(r) {
+  const none = r.list.filter((p) => p.noSite === true).length, weak = r.list.filter((p) => p.scores?.overall != null && p.scores.overall < 65).length;
+  const tel = (n) => String(n || "").replace(/[^\d+]/g, "");
+  return `<h2 class="sec">${r.list.length} ${esc(r.trade)} in ${esc(r.town)} <small>${when(r.t)}</small></h2>
+    <p class="lede">${none} with no website, ${weak} with a weak one (under 65).</p>
+    <div class="list plist">${r.list.map((p, i) => `<div class="prow">
+      <div class="phead"><div><b>${esc(p.name)}</b><small>${esc([p.category, p.rating != null ? `${p.rating}★` : "", p.reviews != null ? `${p.reviews} reviews` : "", p.origin ? hostOf(p.origin) : ""].filter(Boolean).join(" · "))}</small></div>
+        ${p.scores ? ring(p.scores.overall) : `<span class="ptag ${p.noSite ? "s-fail" : "s-none"}">${p.noSite ? "No site" : "Not rated"}</span>`}</div>
+      ${p.why?.length ? `<div class="pwhy">${p.why.map((w) => `<span>${esc(w)}</span>`).join("")}</div>` : ""}
+      <div class="btns"><button data-pitch="${i}" class="primary">Copy message</button>${p.origin ? `<button data-ptrack="${i}">Add as client</button>` : ""}${tel(p.phone) ? `<a class="btn" href="tel:${esc(tel(p.phone))}">Call</a>` : ""}<a class="btn" href="https://www.google.com/maps/search/?api=1&amp;query=${encodeURIComponent(`${p.name} ${p.address || r.town}`)}" target="_blank" rel="noopener">Maps</a></div></div>`).join("")}</div>
+    <p class="unknowns">Only what Google Maps showed and the website checks found. “No website” means its Google page was opened and shows none.</p>`;
+}
+async function prospect(trade, town) {
+  if (!trade || !town) return notice("Type a trade (like roofer) and a town (like York, PA).");
+  if (S.job) return notice(`${esc(S.job.label)} is still running. Wait for it to finish, or press Stop.`);
+  S.prospectPre = { trade, town };
+  S.prospecting = { text: "Starting…" }; render();
+  const progress = (t) => { if (!t || !S.prospecting) return; S.prospecting.text = t; const el = $("pprog"); if (el) el.textContent = t; };
+  await keepRunning(`Finding ${trade} in ${town}`, "Keeps going in the background. This goes away when it's done.");
+  try {
+    const r = await withBrowser(`Prospecting ${trade} in ${town}`, (job) => stoppable(findProspects({ trade, town, alive: job.alive, onProgress: progress,
+      searchMaps: job.guard((q, { list }) => searchMaps(q, readGoogle, progress, null, { list })),
+      rate: job.guard((o) => rateSite(o + "/", { psi: false, maxPages: 10 })) }), job));
+    if (r) {
+      S.data.set("prospects:last", r); await putData(["prospects:last"]);
+      toast(r.list.length ? `Found ${r.list.length} ${trade} in ${town}` : `Google Maps showed no ${trade} in ${town}`);
+    }
+  } catch (e) { fail(e); }
+  finally { S.prospecting = null; stopKeepRunning(); lastScreen = null; render(); }
+}
 
 const SITE_TABS = { overview: "Overview", audit: "Business audit", keywords: "Keywords", competitors: "Competitors", settings: "Edit" };
 /** A row of section buttons; the chosen one is filled. */
@@ -410,7 +753,7 @@ function renderSite(o) {
   const of = s.competitorOf && S.sites.get(s.competitorOf);
   const body = { overview: siteOverview, audit: siteAudit, keywords: siteKeywords, competitors: siteCompetitors, settings: siteSettings }[tab](s, o);
   $("view").innerHTML = `<nav class="crumb"><button class="back" id="back">‹ Sites</button></nav>
-    <div class="hero"><div><b>${esc(s.name)}</b><small>${ROLES[s.role]}${of ? ` ${s.role === "general" ? "linked to" : "of"} <button class="linkish" data-open="${esc(of.origin)}">${esc(of.name)}</button>` : ""} · <a href="${esc(o)}" target="_blank" rel="noopener">${esc(hostOf(o))}</a></small></div>${tab === "settings" ? "" : `<button id="editsite" class="linkish">Edit</button>`}</div>
+    <div class="hero"><div><b>${esc(s.name)}</b><small>${ROLES[s.role]}${of ? ` ${s.role === "general" ? "linked to" : "of"} <button class="linkish" data-open="${esc(of.origin)}">${esc(of.name)}</button>` : ""} · <a href="${safeHref(o)}" target="_blank" rel="noopener">${esc(hostOf(o))}</a></small></div>${tab === "settings" ? "" : `<button id="editsite" class="linkish">Edit</button>`}</div>
     ${tab === "audit" ? "" : scoreBoxes(p, S.fresh === o ? h[h.length - 2] : null, S.fresh === o)}
     ${segs("data-stab", tabs, tab)}
     <div class="segbody">${body}</div>`;
@@ -426,12 +769,13 @@ function siteOverview(s, o) {
   const failed = scan ? scan.results.filter((r) => r.ratio != null && r.ratio < 0.999 && r.cat !== "info").sort((a, b) => (b.gain || 0) - (a.gain || 0)) : [];
   const anyData = scan || S.data.get("baudit:" + o) || area;
   // In order: what to do, where it ranks, what to fix, the summary, then the history.
-  return `${running ? scanBox("Rating the whole site…", "scanprog", `${hostOf(o)}: ${S.scanning.text}`) : ""}
+  return `${running ? scanStage(S.scanning) : ""}
     <div class="actions">
       ${anyData ? `<button id="bizprompt" class="primary wide">Copy complete business prompt</button>` : ""}
       ${running ? "" : `<button id="scannow"${scan ? "" : ` class="primary wide"`}>${scan ? "Scan the site again" : "Scan the site"}</button>`}
-      ${canSearch() ? `<button id="sitearea">${area ? "Scan the area again" : "Scan the area"}</button>` : ""}
+      ${canSearch() ? `<button id="sitearea" class="needsweb">${area ? "Scan the area again" : "Scan the area"}</button>` : ""}
       <button id="planarea">Plan where to rank</button>
+      ${h.length ? `<button id="report">Send report picture</button>` : ""}
       ${anyData ? `<button id="plainprompt" class="wide">Copy plain-English prompt</button>` : ""}
     </div>
     ${anyData ? `<p class="unknowns">The complete prompt is one plan for your AI coding assistant: website fixes, business audit and Google Maps ranks. The plain-English one walks a non-coder through the same fixes step by step in Wix, Squarespace, WordPress or a hand-made site; send it to the owner as is.</p>` : ""}
@@ -455,7 +799,7 @@ function siteKeywords(s, o) {
   const weak = report ? report.rows.filter((r) => group(r.pos) !== "top") : [];
   return `${kws.length ? `<table class="mini"><tr><th>Search</th><th>Position</th><th></th></tr>${kws.map((q) => { const r = latestPos(o, q); return `<tr><td>${esc(q)}${r ? `<small class="when">${when(r.t)}</small>` : ""}</td><td class="${r ? posStatus(r.pos) : ""}"><b class="posn">${r ? (r.pos ? "#" + r.pos : "not top " + (r.of || 10)) : "not checked"}</b></td><td><button class="tdel inline" data-rmkw="${esc(q)}" aria-label="Remove ${esc(q)}">×</button></td></tr>`; }).join("")}</table>
       ${S.checking?.origin === o ? scanBox("Checking Google…", "checkprog", S.checking.text)
-        : canSearch() ? `<div class="btns stack"><button id="checkkw" class="primary">Check positions on Google</button></div><p class="unknowns">Opens Google on this phone and searches each keyword. If Google asks for a robot check, solve it there and the check carries on.</p>`
+        : canSearch() ? `<div class="btns stack"><button id="checkkw" class="primary needsweb">Check positions on Google</button></div><p class="unknowns">Opens Google on this phone and searches each keyword. If Google asks for a robot check, solve it there and the check carries on.</p>`
         : `<p class="unknowns">Checking positions needs the Android app.</p>`}` : `<p class="lede">Add the searches this site should show up for. Then check where it ranks on Google.</p>`}
     <form id="addkw" class="field"><label for="kwin">Add keywords (comma separated)</label><div class="row"><input id="kwin" class="search" placeholder="roof repair york pa"><button>Add</button></div></form>
     ${report?.rows?.length ? `<h2 class="sec">Keyword report <small>${when(report.t)}</small></h2>
@@ -468,7 +812,8 @@ function siteKeywords(s, o) {
 function siteCompetitors(s, o) {
   const rivals = competitorsOf(o), linked = linkedTo(o);
   return `${rivals.length ? compareTable(s, rivals) : `<p class="lede">No competitors linked yet. Add the businesses you compete with to see who's ahead.</p>`}
-    <div class="btns">${canSearch() ? `<button id="findcomp" class="primary">Find competitors automatically</button>` : ""}<button id="addcomp"${canSearch() ? "" : ` class="primary"`}>Add a competitor</button>${rivals.length ? `<button id="gocompare">Rankings and map</button>` : ""}</div>
+    <div class="btns">${canSearch() ? `<button id="findcomp" class="primary needsweb">Find competitors automatically</button>` : ""}<button id="addcomp"${canSearch() ? "" : ` class="primary"`}>Add a competitor</button>${rivals.length ? `<button id="gocompare">Rankings and map</button>` : ""}</div>
+    ${pickable(o).length ? `<div class="btns stack"><button id="areapick">Pick competitors from the area scan (${pickable(o).length})</button></div>` : ""}
     ${linked.length ? `<h2 class="sec">Linked sites <small>${linked.length}</small></h2><div class="tlist">${linked.map(card).join("")}</div>` : ""}`;
 }
 
@@ -494,6 +839,8 @@ function bindSite(s, o) {
   on("planarea", () => planArea(s, o));
   on("sitearea", () => findCompetitors(o));
   on("findcomp", () => findCompetitors(o));
+  on("areapick", () => areaPicker(o, S.data.get("area:" + o)));
+  on("report", () => reportSheet({ name: s.name, origin: o, scan, points: trend(o) }));
   if ($("sitemap")) siteMap(s, o, scan);
   if ($("baform")) {
     $("baform").onsubmit = (e) => { e.preventDefault(); auditSite(o); };
@@ -501,29 +848,31 @@ function bindSite(s, o) {
     editor = bindBizEditor($("baform"), "ba", bizInfo(o), {
       onDetect: async (cur) => { const found = await detectBusiness(o); const merged = mergeBiz(cur, found, { prefer: ["category", "services"] }); await saveBizInfo(o, merged);
         return { merged, note: found.category ? `Filled in from your website: ${found.category}. Check it, and add anything missing.` : "Filled in from your website, but it doesn't say what the business does. Type it, or look it up on Google." }; },
-      onGoogle: async (cur) => { if (!cur.name) throw new Error("Add the business name first."); const g = await lookupOnGoogle({ ...cur, origin: o }, async (qs) => [{ q: qs[0], serp: await searchMaps(qs[0], readGoogle) }]);
-        if (g.none) throw new Error(g.none); const merged = mergeBiz(cur, g, { prefer: ["category"] }); await saveBizInfo(o, merged); return { merged, note: `Found on Google: ${[g.category, g.locations[0]].filter(Boolean).join(", ")}` }; },
+      onGoogle: async (cur) => { if (!cur.name) throw new Error("Add the business name first."); const g = await withBrowser("Looking the business up on Google", () => lookupOnGoogle({ ...cur, origin: o }, async (qs) => [{ q: qs[0], serp: await searchMaps(qs[0], readGoogle) }]));
+        if (!g) throw new Error("Wait for the job that's running to finish."); if (g.none) throw new Error(g.none); const merged = mergeBiz(cur, g, { prefer: ["category"] }); await saveBizInfo(o, merged); return { merged, note: `Found on Google: ${[g.category, g.locations[0]].filter(Boolean).join(", ")}` }; },
     });
     autoDetect(o);
     on("barun", () => auditSite(o));
     on("bacopy", () => copy(auditPrompt(S.data.get("baudit:" + o)), "Fix prompt copied"));
     const out = document.querySelector(".ba-out");
-    if (out) bindAudit(out, S.data.get("baudit:" + o), { onTrack: (x, name) => trackRival(o, x, name), onOpenSite: (x) => (S.sites.has(x) ? openSite(x) : window.open(x, "_blank", "noopener")) });
+    if (out) bindAudit(out, S.data.get("baudit:" + o), { onTrack: (x, name) => trackRival(o, x, name).catch(fail), onOpenSite: (x) => (S.sites.has(x) ? openSite(x) : /^https?:/i.test(x) && window.open(x, "_blank", "noopener")) });
   }
   on("copyfix", () => copy(fixAllPrompt(scan), "Fix prompt copied"));
   on("copykw", () => copy(keywordPrompt(o, report), "Keyword fix prompt copied"));
   on("addcomp", () => quickAdd({ role: "competitor", of: o }));
   on("gocompare", () => { S.compare = o; S.open = null; S.tab = "compare"; render(); });
   on("checkkw", () => checkKeywords(o));
-  document.querySelectorAll("[data-rmkw]").forEach((b) => (b.onclick = () => putSite({ ...s, keywords: s.keywords.filter((k) => k !== b.dataset.rmkw) }).catch(fail)));
-  document.querySelectorAll("[data-addkw]").forEach((b) => (b.onclick = () => putSite({ ...s, keywords: [...new Set([...s.keywords, b.dataset.addkw.toLowerCase()])] }).then(() => toast("Keyword added")).catch(fail)));
+  // Each tap reads the site as it is now, so two quick taps both count.
+  const now = () => S.sites.get(o) || s;
+  document.querySelectorAll("[data-rmkw]").forEach((b) => (b.onclick = () => putSite({ ...now(), keywords: now().keywords.filter((k) => k !== b.dataset.rmkw) }).catch(fail)));
+  document.querySelectorAll("[data-addkw]").forEach((b) => (b.onclick = () => putSite({ ...now(), keywords: [...new Set([...now().keywords, b.dataset.addkw.toLowerCase()])] }).then(() => toast("Keyword added")).catch(fail)));
   if ($("addkw")) $("addkw").onsubmit = (e) => {
     e.preventDefault();
     const add = $("kwin").value.split(",").map((k) => k.trim().toLowerCase()).filter(Boolean);
-    if (add.length) putSite({ ...s, keywords: [...new Set([...s.keywords, ...add])] }).then(() => toast("Keywords added")).catch(fail);
+    if (add.length) putSite({ ...now(), keywords: [...new Set([...now().keywords, ...add])] }).then(() => toast("Keywords added")).catch(fail);
   };
   if ($("role")) $("role").onchange = () => ($("ofwrap").hidden = !canLink($("role").value));
-  on("saverole", () => { const role = $("role").value; putSite({ ...s, name: $("sname").value.trim() || s.name, role, competitorOf: canLink(role) ? $("of").value || null : null }).then(() => toast("Saved")).catch(fail); });
+  on("saverole", () => { const role = $("role").value; putSite({ ...now(), name: $("sname").value.trim() || s.name, role, competitorOf: canLink(role) ? $("of").value || null : null }).then(() => toast("Saved")).catch(fail); });
   if ($("locform")) $("locform").onsubmit = async (e) => {
     e.preventDefault();
     const text = $("locin").value.trim();
@@ -561,7 +910,7 @@ const readBiz = (o, p) => ({ ...bizInfo(o), name: $(p + "name").value.trim(), lo
 function siteAudit(s, o) {
   const r = S.data.get("baudit:" + o), b = bizInfo(o), running = S.auditing?.origin === o;
   const form = `<form id="baform">${bizEditor(b, "ba", { canLookup: canSearch() })}</form>
-    ${canSearch() ? `<div class="btns stack"><button id="barun" class="primary">${r ? "Run the audit again" : "Run complete business audit"}</button></div>` : `<p class="unknowns">The business audit needs the Android app (it searches Google on the phone).</p>`}`;
+    ${canSearch() ? `<div class="btns stack"><button id="barun" class="primary needsweb">${r ? "Run the audit again" : "Run complete business audit"}</button></div>` : `<p class="unknowns">The business audit needs the Android app (it searches Google on the phone).</p>`}`;
   if (running || S.scanning?.origin === o && S.setup === o) return auditProgress(o);
   if (!r) return `${S.detecting === o ? `<p class="unknowns">Reading your website to fill this in…</p>` : ""}<p class="lede">Checks the whole business, not just the website: its Google profile, listings on Yelp, Bing, Apple Maps, BBB and more, the same phone and hours everywhere, reviews, and competitors. Each problem comes with steps to fix it.</p>${form}`;
   return `<div class="ba-out">${auditHtml(r, { tracked: new Set(S.sites.keys()) })}</div>
@@ -580,7 +929,7 @@ async function autoDetect(o) {
     const s = S.sites.get(o);
     if (s && found.name && (s.name === hostOf(o) || !s.name)) await putSite({ ...s, name: found.name });
   } catch {}
-  S.detecting = null; if (S.open === o && S.stab === "audit") { lastScreen = null; render(); }
+  S.detecting = null; if (S.open === o && S.stab === "audit") softRender();
 }
 let editor = null;
 // The steps of a full setup, in order, and the progress text that marks each one.
@@ -590,7 +939,7 @@ function auditProgress(o) {
   const a = S.auditing?.origin === o ? S.auditing : { text: S.scanning?.text || "Starting…", step: 0, t0: S.setupT0 || Date.now() };
   const now = a.step ?? 0, secs = Math.round((Date.now() - (a.t0 || Date.now())) / 1000);
   return `<div class="auditrun" id="bastatus">
-    <div class="ar-head"><span class="sweep" aria-hidden="true"></span><div><b>${S.setup === o ? "Setting up your business" : "Auditing your business"}</b><small>${secs ? `${Math.floor(secs / 60)}:${String(secs % 60).padStart(2, "0")} so far · ` : ""}usually 2–4 minutes</small></div></div>
+    <div class="ar-head"><span class="sweep" aria-hidden="true"></span><div><b>${S.setup === o ? "Setting up your business" : "Auditing your business"}</b><small><span id="baclock" data-t0="${a.t0 || Date.now()}">${secs ? `${Math.floor(secs / 60)}:${String(secs % 60).padStart(2, "0")} so far · ` : ""}</span>usually 2–4 minutes</small></div><button class="stopjob linkish">Stop</button></div>
     <ol class="ar-steps">${AUDIT_STEPS.map(([, label], i) => `<li class="${i < now ? "done" : i === now ? "now" : ""}"><i></i><span>${label}</span></li>`).join("")}</ol>
     <p class="ar-now" id="baprog">${esc(a.text)}</p>
     ${a.reveal ? `<p class="ar-alert">${esc(a.reveal)}</p>` : ""}
@@ -612,18 +961,21 @@ async function auditSite(o, { auto = false } = {}) {
     if (box && S.open === o) box.outerHTML = auditProgress(o);
   };
   const reveal = (why) => { S.auditing.reveal = why; progress(S.auditing.text); if (why) haptic("warn"); };
+  if (S.job) return notice(`${esc(S.job.label)} is still running. Wait for it to finish, or press Stop.`);
   S.auditing = { origin: o, text: "Starting…", step: 1, t0: S.setupT0 || Date.now() };
   render();
   await keepRunning(`Auditing ${biz.name}`, "Keeps going in the background. This goes away when it's done.");
   try {
-    const r = await runBusinessAudit({ biz, scan: scanOf(o), websiteScore: lastPoint(o)?.overall ?? null,
-      search: async (qs) => { const got = await searchGoogle(qs, readGoogle, progress, reveal); return qs.map((q) => got.find((x) => x.q === q) || { q, serp: null }); },
-      searchProfile: (q) => searchMaps(q, readGoogle, progress, reveal),
-      rate: (x) => rateSite(x + "/", { psi: false }), onProgress: progress,
-      ownBusinesses: owned().filter((x) => x.origin !== o).map((x) => ({ origin: x.origin, name: S.data.get("binfo:" + x.origin)?.name || x.name })) });
-    S.data.set("baudit:" + o, r);
-    await putData(["baudit:" + o]);
-    toast(`Business Score ${r.score ?? "–"}`);
+    await withBrowser(`The business audit of ${biz.name}`, async (job) => {
+      const r = await stoppable(runBusinessAudit({ biz, scan: scanOf(o), websiteScore: lastPoint(o)?.overall ?? null,
+        search: job.guard(async (qs) => { const got = await searchGoogle(qs, readGoogle, progress, reveal); return qs.map((q) => got.find((x) => x.q === q) || { q, serp: null }); }),
+        searchProfile: job.guard((q) => searchMaps(q, readGoogle, progress, reveal)),
+        rate: job.guard((x) => rateSite(x + "/", { psi: false })), onProgress: progress,
+        ownBusinesses: owned().filter((x) => x.origin !== o).map((x) => ({ origin: x.origin, name: S.data.get("binfo:" + x.origin)?.name || x.name })) }), job);
+      S.data.set("baudit:" + o, r);
+      await putData(["baudit:" + o]);
+      toast(`Business Score ${r.score ?? "–"}`);
+    });
   } catch (e) { fail(e); }
   finally { stopKeepRunning(); S.auditing = null; S.setup = null; lastScreen = null; render(); }
 }
@@ -631,16 +983,18 @@ async function auditSite(o, { auto = false } = {}) {
 /** A new business: rate its website, fill in its details, then run the full business audit, all by itself. */
 async function autoSetup(o) {
   if (globalThis.sgmTestNoAutoSetup || S.auditing || S.scanning) return;
-  S.setup = o; S.setupT0 = Date.now(); S.open = o; S.tab = "sites"; S.stab = "audit"; lastScreen = null; render();
+  S.setup = o; S.setupT0 = Date.now(); S.setupStopped = false; S.open = o; S.tab = "sites"; S.stab = "audit"; lastScreen = null; render();
   await keepRunning(`Setting up ${hostOf(o)}`, "Rating the website, then the business audit. Keeps going in the background.");
   try {
     if (!scanOf(o)) await scanSite(o);
+    if (S.setupStopped) return;
     S.detected?.delete(o);
     await autoDetect(o);
     if (canSearch()) await auditSite(o, { auto: true });
   } finally { S.setup = null; S.setupT0 = null; stopKeepRunning(); render(); }
 }
 async function trackRival(of, origin, name) {
+  if (!/^https?:\/\//i.test(origin)) return;
   await putSite({ origin, name: name || hostOf(origin), addedAt: new Date().toISOString(), keywords: [], role: "competitor", competitorOf: of });
   toast(`Tracking ${name || hostOf(origin)} as a competitor`);
 }
@@ -665,42 +1019,62 @@ function areaTowns(a) {
  * up, take the businesses in the same line of work that rank there, and rate the top ones' websites.
  */
 function findCompetitors(o) {
+  if (S.job) return notice(`${esc(S.job.label)} is still running. Wait for it to finish, or press Stop.`);
   const s = S.sites.get(o), b = bizInfo(o);
-  const sheet = $("sheet"), box = sheet.querySelector(".sheetbox");
+  const sheet = $("sheet"), box = sheet.querySelector(".sheetbox"), me = {};
   const close = () => closeSheet();
+  // This sheet is still the one showing (not closed, not replaced by another).
+  const mine = () => S.sheetOwner === me && !sheet.hidden;
   sheet.onclick = (e) => { if (e.target === sheet) close(); };
   const ask = () => {
     const prev = S.data.get("area:" + o);
     box.innerHTML = `<div class="sheethead"><h2 id="sheettitle" class="q">Scan ${esc(s.name)}'s area?</h2><button id="fclose" class="linkish">Not now</button></div>
       <p class="lede">Searches Google Maps in about 10 towns around you, including across county and state lines, the way customers there search. Shows where you rank in each, and rates the competitors that show up.</p>
       <form id="fform">${bizFields(b, "f")}<div class="field"><label for="fkw">Search for</label><input id="fkw" class="search" placeholder="roofing contractor" value="${esc(prev?.keyword || b.category || "")}"></div>
-      <div class="btns stack"><button id="fgo" class="primary">Scan the area</button></div></form>`;
+      <div class="btns stack"><button id="fgo" class="primary needsweb">Scan the area</button></div></form>`;
     $("fclose").onclick = close;
     $("fform").onsubmit = async (e) => {
       e.preventDefault();
       const biz = readBiz(o, "f"), keyword = $("fkw").value.trim() || biz.category;
       await saveBizInfo(o, biz);
-      box.innerHTML = `<div class="sheethead"><h2 id="sheettitle" class="q">Scanning the area…</h2></div>${scanBox("Searching Google Maps town by town", "fprog", "Starting…", "About 10 searches, then rates the top competitors' websites. Takes a few minutes; you can leave the app.")}`;
+      box.innerHTML = `<div class="sheethead"><h2 id="sheettitle" class="q">Scanning the area…</h2><button class="stopjob linkish">Stop</button></div>${scanBox("Searching Google Maps town by town", "fprog", "Starting…", "About 10 searches, then rates the top competitors' websites. Takes a few minutes; you can close this or leave the app: the results are saved with the site.", false)}`;
       const progress = (t) => { const el = $("fprog"); if (el) el.textContent = t; };
+      S.areaRunning = o;
       await keepRunning(`Scanning ${biz.name}'s area`, "Keeps going in the background. This goes away when it's done.");
       try {
-        const full = { ...bizInfo(o), ...biz };
-        const res = await scanArea({ biz: full, keyword, onProgress: progress,
-          searchMaps: (q) => searchMaps(q, readGoogle, progress, null, { list: true }),
-          rate: (x) => rateSite(x + "/", { psi: false }), maxRated: 10 });
-        // The ratings' full scans stay on the phone until a competitor is tracked; the saved scan keeps the scores.
-        S.areaScans = new Map(res.competitors.filter((c) => c.rated).map((c) => [c.origin, c.rated]));
-        res.competitors.forEach((c) => delete c.rated);
-        S.data.set("area:" + o, res);
-        await putData(["area:" + o]);
-        show(res);
+        await withBrowser(`The area scan of ${biz.name}`, async (job) => {
+          const full = { ...bizInfo(o), ...biz };
+          const res = await stoppable(scanArea({ biz: full, keyword, onProgress: progress,
+            searchMaps: job.guard((q) => searchMaps(q, readGoogle, progress, null, { list: true })),
+            rate: job.guard((x) => rateSite(x + "/", { psi: false })), maxRated: 10 }), job);
+          // The ratings' full scans stay on the phone until a competitor is tracked; the saved scan keeps the scores.
+          S.areaScans = new Map(res.competitors.filter((c) => c.rated).map((c) => [c.origin, c.rated]));
+          res.competitors.forEach((c) => delete c.rated);
+          S.data.set("area:" + o, res);
+          await putData(["area:" + o]);
+          updateWidget();
+          // Closed meanwhile: the results wait in the site's Competitors section.
+          if (mine()) areaPicker(o, res, me); else toast(`Area scan done: ${areaSummary(res).headline}. Pick competitors in ${s.name}'s Competitors.`);
+        });
       } catch (err) {
-        box.innerHTML = `<div class="sheethead"><h2 id="sheettitle" class="q">Couldn't scan the area</h2><button id="fclose" class="linkish">Close</button></div><p class="lede">${esc(err.message || err)}</p>`;
-        $("fclose").onclick = close;
-      } finally { stopKeepRunning(); lastScreen = null; render(); }
+        if (err.stopped) { if (mine()) close(); toast("Stopped"); }
+        else if (mine()) { box.innerHTML = `<div class="sheethead"><h2 id="sheettitle" class="q">Couldn't scan the area</h2><button id="fclose" class="linkish">Close</button></div><p class="lede">${esc(err.message || err)}</p>`; $("fclose").onclick = close; }
+        else fail(err);
+      } finally { S.areaRunning = null; stopKeepRunning(); lastScreen = null; render(); }
     };
   };
-  const show = (res) => {
+  ask();
+  openSheet(me);
+}
+/** The area scan's competitors not tracked yet. */
+const pickable = (o) => (S.data.get("area:" + o)?.competitors || []).filter((c) => c.origin && !S.sites.has(c.origin));
+/** The area scan's results in a sheet: where you rank, town by town, and its competitors to tick and track. */
+function areaPicker(o, res, owner = {}) {
+  if (!res) return;
+  const s = S.sites.get(o), sheet = $("sheet"), box = sheet.querySelector(".sheetbox");
+  const close = () => closeSheet();
+  sheet.onclick = (e) => { if (e.target === sheet) close(); };
+  {
     const list = res.competitors.filter((c) => !c.origin || !S.sites.has(c.origin));
     box.innerHTML = `<div class="sheethead"><h2 id="sheettitle" class="q">${list.length ? `${list.length} competitor${list.length === 1 ? "" : "s"} around you` : "No competitors found"}</h2><button id="fclose" class="linkish">Close</button></div>
       ${areaTowns(res)}
@@ -715,7 +1089,7 @@ function findCompetitors(o) {
     $("fclose").onclick = close;
     if ($("fprompt")) $("fprompt").onclick = () => copy(areaPrompt({ biz: { ...bizInfo(o), name: s.name, origin: o }, area: res, scan: scanOf(o) }), "Ranking plan prompt copied");
     if ($("fmap")) $("fmap").onclick = () => { close(); S.tab = "compare"; S.compare = o; S.ctab = "map"; S.open = null; render(); };
-    if ($("fadd")) $("fadd").onclick = async () => {
+    if ($("fadd")) $("fadd").onclick = once($("fadd"), async () => {
       const picks = [...box.querySelectorAll("[data-pick]:checked")];
       for (const p of picks) {
         const origin = p.dataset.pick, c = res.competitors.find((x) => x.origin === origin);
@@ -727,21 +1101,22 @@ function findCompetitors(o) {
       }
       close(); toast(`Tracking ${picks.length} competitor${picks.length === 1 ? "" : "s"}`);
       S.stab = "competitors"; lastScreen = null; render();
-    };
-  };
-  ask();
-  openSheet();
+    });
+  }
+  if (S.sheetOwner !== owner || sheet.hidden) openSheet(owner);
 }
 
 /** Check a site's keywords on Google from the phone, record positions for every tracked site, and update its report. */
 async function checkKeywords(o) {
   if (S.checking) return;
   const s = S.sites.get(o), progress = (text) => { S.checking.text = text; const el = $("checkprog"); if (el) el.textContent = text; };
+  if (S.job) return notice(`${esc(S.job.label)} is still running. Wait for it to finish, or press Stop.`);
   S.checking = { origin: o, text: "Opening Google…" };
-  await keepRunning("Checking Google positions", "Keeps going in the background. This goes away when it's done.");
   render();
+  await keepRunning("Checking Google positions", "Keeps going in the background. This goes away when it's done.");
   try {
-    const found = await searchGoogle(s.keywords, readGoogle, progress);
+    const found = await withBrowser("The Google position check", (job) => stoppable(searchGoogle(s.keywords, readGoogle, progress), job));
+    if (!found) return;
     const keys = new Set(), results = [];
     for (const { q, serp } of found) {
       if (!serp?.organic?.length) { results.push({ q, error: true }); continue; }
@@ -797,7 +1172,7 @@ function renderCompare() {
     <div class="btns stack"><button id="addcomp">Add a competitor</button></div>`;
   document.querySelectorAll("[data-biz]").forEach((b) => (b.onclick = () => { S.compare = b.dataset.biz; render(); }));
   document.querySelectorAll("[data-ctab]").forEach((b) => (b.onclick = () => { S.ctab = b.dataset.ctab; render(); }));
-  document.querySelectorAll("[data-trackauto]").forEach((b) => (b.onclick = () => trackRival(o, b.dataset.trackauto, b.dataset.name).then(render)));
+  document.querySelectorAll("[data-trackauto]").forEach((b) => (b.onclick = () => trackRival(o, b.dataset.trackauto, b.dataset.name).then(render).catch(fail)));
   if ($("cmpaudit")) $("cmpaudit").onclick = () => { S.open = o; S.tab = "sites"; S.stab = "audit"; render(); auditSite(o); };
   $("addcomp").onclick = () => quickAdd({ role: "competitor", of: o });
   bindOpen();
@@ -817,9 +1192,9 @@ function cmpRankings(s, all) {
     return `<div class="leader ${status(me?.[k])}"><span>${label}</span><b>${best ? esc(best.x.name) : "–"}</b><small>${!best ? "no scores yet" : best.x.origin === s.origin ? "you lead" : gap > 0 ? `${gap} ahead of you` : "tied with you"}</small></div>`;
   }).join("");
   const noRivals = all.length < 2 && !S.data.get("baudit:" + s.origin);
-  return `${noRivals ? `<div class="emptybox"><b>Find ${esc(s.name)}'s competitors</b><p>The business audit searches Google for what you do in your area and adds the businesses that show up here, rated the same way.</p>${canSearch() ? `<div class="btns"><button id="cmpaudit" class="primary">Run the business audit</button></div>` : ""}</div>` : ""}
-    ${me ? `<div class="standing"><div>${ring(me.overall, "md")}</div><div><b>${rank ? `#${rank} of ${scored.length}` : "Not ranked"}</b><small>${all.length < 2 ? "Add competitors to rank against." : `Overall, among the scanned sites.${all.length > scored.length ? ` ${all.length - scored.length} not scanned yet: open ${all.length - scored.length === 1 ? "it" : "them"} and press Scan now.` : ""}`}</small></div></div>`
-      : `<div class="emptybox"><b>${esc(s.name)} isn't scanned yet</b><p>Open it and press Scan now to see where it stands.</p></div>`}
+  return `${noRivals ? `<div class="emptybox"><b>Find ${esc(s.name)}'s competitors</b><p>The business audit searches Google for what you do in your area and adds the businesses that show up here, rated the same way.</p>${canSearch() ? `<div class="btns"><button id="cmpaudit" class="primary needsweb">Run the business audit</button></div>` : ""}</div>` : ""}
+    ${me ? `<div class="standing"><div>${ring(me.overall, "md")}</div><div><b>${rank ? `#${rank} of ${scored.length}` : "Not ranked"}</b><small>${all.length < 2 ? "Add competitors to rank against." : `Overall, among the scanned sites.${all.length > scored.length ? ` ${all.length - scored.length} not scanned yet: open ${all.length - scored.length === 1 ? "it" : "them"} and press Scan the site.` : ""}`}</small></div></div>`
+      : `<div class="emptybox"><b>${esc(s.name)} isn't scanned yet</b><p>Open it and press Scan the site to see where it stands.</p></div>`}
     ${scored.length > 1 ? `<h2 class="sec">Who leads</h2><div class="leaders">${leaders}</div>` : ""}
     <h2 class="sec">Leaderboard <small>${all.length}</small></h2>
     <div class="board">${rows.map(({ x, p }, i) => `<button class="brow ${x.origin === s.origin ? "me" : ""}" ${x.auto ? `data-trackauto="${esc(x.origin)}" data-name="${esc(x.name)}"` : `data-open="${esc(x.origin)}"`}><span class="rk">${p ? i + 1 : "–"}</span><span class="nm"><b>${esc(x.name)}</b><small>${x.origin === s.origin ? "You" : x.auto ? "Found by the business audit · tap to track" : "Competitor"}${p ? ` · ${when(p.t)}` : " · not scanned"}</small></span>${ring(p?.overall)}<span class="chips">${chip(p?.seo, "SEO")}${chip(p?.aeo, "AEO")}${chip(p?.geo, "GEO")}</span></button>`).join("")}</div>
@@ -837,11 +1212,11 @@ function cmpMap(s, all) {
     ${missing.length ? `<h2 class="sec">Not on the map yet <small>${missing.length}</small></h2>
       <p class="lede">Type an address or town for any of them${canSearch() ? ", or let the app find them on Google Maps" : ""}.</p>
       <div class="ba-list">${missing.map((x) => `<form class="ba-row locrow" data-loc="${esc(x.origin)}"><span class="nm"><b>${esc(x.name)}</b><small>${esc(hostOf(x.origin))}</small></span><span class="row"><input class="search" placeholder="Address or town" aria-label="Location of ${esc(x.name)}"><button>Set</button></span></form>`).join("")}</div>
-      <div class="btns stack"><button id="locate">${canSearch() ? "Find them on Google Maps" : "Look up the addresses their sites give"}</button></div>` : ""}
+      <div class="btns stack"><button id="locate" class="needsweb">${canSearch() ? "Find them on Google Maps" : "Look up the addresses their sites give"}</button></div>` : ""}
     ${area ? `<h2 class="sec">Where you show up <small>${when(area.t)}</small></h2>${areaTowns(area)}
-      <div class="btns stack"><button id="areaprompt" class="primary">Copy ranking plan prompt</button>${canSearch() ? `<button id="areascan">Scan the area again</button>` : ""}</div>
+      <div class="btns stack"><button id="areaprompt" class="primary">Copy ranking plan prompt</button>${canSearch() ? `<button id="areascan" class="needsweb">Scan the area again</button>` : ""}</div>
       <p class="unknowns">One prompt for your AI coding assistant: grow the towns where you rank low without touching what makes you rank in the others.</p>`
-      : `<div class="emptybox"><b>See where you show up</b><p>Searches Google Maps in the towns around ${esc(s.name)}, across county and state lines, and colours the map by where you rank in each. Competitors that show up are rated and pinned.</p>${canSearch() ? `<div class="btns"><button id="areascan" class="primary">Scan the area</button></div>` : `<p class="unknowns">Needs the Android app (it searches Google Maps on the phone).</p>`}</div>`}`;
+      : `<div class="emptybox"><b>See where you show up</b><p>Searches Google Maps in the towns around ${esc(s.name)}, across county and state lines, and colours the map by where you rank in each. Competitors that show up are rated and pinned.</p>${canSearch() ? `<div class="btns"><button id="areascan" class="primary needsweb">Scan the area</button></div>` : `<p class="unknowns">Needs the Android app (it searches Google Maps on the phone).</p>`}</div>`}`;
 }
 /** Save a place for a site (geo:<origin>) and sync it. */
 async function saveGeo(origin, g) { S.data.set("geo:" + origin, { ...g, t: new Date().toISOString() }); await putData(["geo:" + origin]); }
@@ -868,11 +1243,17 @@ async function bindMap(s, all) {
   const town = locationsOf(bizInfo(s.origin))[0] || "";
   const locate = async (quiet = false) => {
     const btn = $("locate"); if (!btn) return;
+    if (!quiet && canSearch()) return withBrowser("Finding competitors on Google Maps", (job) => place(false, job)).catch(fail);
+    return place(quiet, null);
+  };
+  const place = async (quiet, job) => {
+    const btn = $("locate"); if (!btn) return;
     btn.disabled = true; btn.textContent = "Looking them up…";
     let found = 0;
     for (const x of all.filter((y) => !S.data.get("geo:" + y.origin) && !AUTO.get(y.origin)?.place)) {
       let g = await placeFromEntity(scanOf(x.origin)?.entity).catch(() => null);
       if (g) g.src = "site";
+      if (job && !job.alive()) break;
       if (!g && canSearch() && !quiet) {
         if ($("locate")) $("locate").textContent = `Searching Google Maps for ${x.name}…`;
         const r = await searchMaps(`${x.name} ${town}`.trim(), readGoogle).catch(() => null);
@@ -898,10 +1279,10 @@ function planArea(s, o) {
   const b = bizInfo(o), saved = S.data.get("target:" + o);
   box.innerHTML = `<div class="sheethead"><h2 id="sheettitle" class="q">Where do you want to rank?</h2><button id="tclose" class="linkish">Close</button></div>${targetHtml("t", { town: saved?.label || locationsOf(b)[0] || "", km: saved?.km || 25 })}`;
   $("tclose").onclick = close;
-  openSheet();
+  openSheet({});
   // The circle is kept on the phone while it changes, and synced once its prompt is copied.
   bindTarget(box, "t", { start: saved || null, biz: { ...b, name: s.name, origin: o }, scan: scanOf(o), audit: S.data.get("baudit:" + o) || null, area: S.data.get("area:" + o) || null,
-    onSave: (t) => { S.data.set("target:" + o, t); saveCache(); },
+    onSave: (t) => { S.data.set("target:" + o, t); saveCache().catch(() => {}); },
     copy: (text) => { copy(text, "Prompt copied"); putData(["target:" + o]); } });
 }
 
@@ -912,6 +1293,7 @@ function planArea(s, o) {
 async function rateAll(s, all) {
   if (S.ratingAll) return;
   const list = unratedOf(s, all);
+  S.ratingAll = "Starting…"; render();
   await keepRunning(`Rating ${list.length} competitor websites`, "Keeps going in the background. This goes away when it's done.");
   const keys = new Set();
   try {
@@ -927,7 +1309,8 @@ async function rateAll(s, all) {
     }
     if (keys.size) await putData([...keys]);
     toast("Competitors rated");
-  } finally { S.ratingAll = null; stopKeepRunning(); lastScreen = null; render(); }
+  } catch (e) { fail(e); }
+  finally { S.ratingAll = null; stopKeepRunning(); lastScreen = null; render(); }
 }
 
 /** AI answers: who ChatGPT recommends for this business's searches. */
@@ -938,7 +1321,7 @@ function cmpAI(s, all) {
   const share = all.map((x) => ({ x, n: rows.filter((r) => r.mentioned.some((m) => m.origin === x.origin)).length })).sort((a, b) => b.n - a.n);
   return `<p class="lede">Ask ChatGPT this business's searches, the way a customer would, and see who it recommends. ${qs.length ? "" : "Add keywords to the business first: they're the questions asked."}</p>
     ${S.asking?.origin === s.origin ? scanBox("Asking ChatGPT…", "askprog", S.asking.text, "Opens ChatGPT on this phone. If it asks you to sign in or verify, do that there.")
-      : qs.length ? canSearch() ? `<div class="btns stack"><button id="askai" class="primary">Ask ChatGPT ${qs.length} question${qs.length === 1 ? "" : "s"}</button></div>` : `<p class="unknowns">Asking ChatGPT needs the Android app.</p>` : ""}
+      : qs.length ? canSearch() ? `<div class="btns stack"><button id="askai" class="primary needsweb">Ask ChatGPT ${qs.length} question${qs.length === 1 ? "" : "s"}</button></div>` : `<p class="unknowns">Asking ChatGPT needs the Android app.</p>` : ""}
     ${rows.length ? `<h2 class="sec">Recommended most <small>${when(rep.t)}</small></h2>
       <div class="board">${share.map(({ x, n }) => `<div class="brow ${x.origin === s.origin ? "me" : ""}"><span class="nm"><b>${esc(x.name)}</b><small>${x.origin === s.origin ? "You" : "Competitor"}</small></span><span class="share ${n === 0 ? "s-fail" : n >= rows.length / 2 ? "s-pass" : "s-part"}"><b>${n}</b> of ${rows.length}</span></div>`).join("")}</div>
       <h2 class="sec">Each question</h2>
@@ -952,11 +1335,13 @@ function bindAI(s, all) {
 async function askAI(s, all) {
   if (S.asking) return;
   const progress = (text) => { if (!text) return; S.asking.text = text; const el = $("askprog"); if (el) el.textContent = text; };
+  if (S.job) return notice(`${esc(S.job.label)} is still running. Wait for it to finish, or press Stop.`);
   S.asking = { origin: s.origin, text: "Opening ChatGPT…" };
-  await keepRunning("Asking ChatGPT", "Keeps going in the background. This goes away when it's done.");
   render();
+  await keepRunning("Asking ChatGPT", "Keeps going in the background. This goes away when it's done.");
   try {
-    const got = await askChatGPT(aiQuestions(s), readChat, progress);
+    const got = await withBrowser("Asking ChatGPT", (job) => stoppable(askChatGPT(aiQuestions(s), readChat, progress), job));
+    if (!got) return;
     const old = new Map((S.data.get(aiKey(s.origin))?.rows || []).map((r) => [r.q, r]));
     let done = 0;
     for (const { q, answer } of got) {
@@ -1007,9 +1392,12 @@ async function renderAccount() {
   if (S.pairing) return renderPairSteps();
   if (S.paired) return renderPaired();
   const s = await cloud.current();
+  // Another tab was picked while this loaded: leave that one on screen.
+  if (S.tab !== "account" || S.pairing || S.paired) return;
   const pairCard = `<div class="paircard"><b>Use it on your computer too</b><small>Pair with the Chrome extension in 3 short steps: it shows a QR code, you scan it here.</small><button id="pairpc" class="primary">Connect your computer</button></div>`;
   const about = `<h2 class="sec">How it works</h2>
     <p class="lede">Rate any website, keep sites, compare competitors and check Google positions, all on this phone. Everything is saved here first. A computer is optional: pair with the Chrome extension to share your sites with it.</p>
+    ${phoneExtras()}
     <p class="unknowns">App build ${esc(String(BUILD))}. <button class="linkish" id="checkupd">Check for updates</button></p>
     <p class="unknowns">SEO God Mode · Built by <a href="https://theagencyzero.com" target="_blank" rel="noopener">theagencyzero.com</a></p>`;
   if (!s) {
@@ -1017,16 +1405,17 @@ async function renderAccount() {
       <p class="lede">Everything is saved on this phone and you don't need anything else. Turn on sync only to back it up, or to share it with a computer or another phone.</p>
       <div class="btns stack"><button id="syncnew">Turn on sync</button><button id="sacct">Sign in or create account</button></div>
       ${pairCard}${about}`;
-    $("syncnew").onclick = () => switchKeeping(() => cloud.use(newCode()), "Sync is on").catch(fail);
+    $("syncnew").onclick = once($("syncnew"), () => switchKeeping(() => cloud.use(newCode()), "Sync is on").catch(fail));
     $("sacct").onclick = () => renderAccountForm();
     $("checkupd").onclick = () => checkUpdate(true);
+    bindExtras();
     $("pairpc").onclick = () => { S.pairing = true; render(); };
     return;
   }
   $("view").innerHTML = `<h2 class="sec first">Account</h2>
     <div class="upd">${s?.user ? `<p>Signed in as <b>${esc(s.user)}</b>. Sign in with it on another phone or computer to see the same sites.</p>` : ""}<p>Your sync code${S.lastSync ? ` (last synced ${ago(S.lastSync)})` : ""}:</p><p class="synccode">${esc(s?.code || "")}</p>
     <p class="unknowns">Your sites, keywords, scores, positions, keyword reports and newest scans are kept in SEO God Mode's online database under this code, and cached on this phone so the app opens offline. Anyone with the code can see and change them, so keep it private.</p>
-    <div class="btns"><button id="copycode">Copy code</button>${s?.user ? "" : `<button id="acctsave">Save to an account</button>`}<button id="signout">${s?.user ? "Sign out" : "Turn off sync"}</button></div></div>
+    <div class="btns"><button id="copycode">Copy code</button>${s?.user ? "" : `<button id="acctsave">Save to an account</button>`}<button id="signout">${s?.user ? "Sign out" : "Turn off sync"}</button><button id="newcode">Change code</button></div><div id="signoutbox"></div></div>
     ${pairCard}
     <details class="fold"><summary>Show this phone's QR code</summary><div class="pad"><div class="pair">${qrSvg(s?.code || "", "QR code of this phone's sync code")}<p>Scan it with the app on another phone to see the same sites there.</p></div></div></details>
     ${about}`;
@@ -1034,26 +1423,98 @@ async function renderAccount() {
   $("checkupd").onclick = () => checkUpdate(true);
   $("pairpc").onclick = () => { S.pairing = true; render(); };
   if (!s?.user) $("acctsave").onclick = () => renderAccountForm();
-  // Signing out of an account clears its sites from this phone. Turning off sync without one keeps them here.
+  bindExtras();
+  // A new sync code: for when someone saw the old one. Every other device needs the new code (or the account) again.
+  $("newcode").onclick = () => {
+    const box = $("signoutbox");
+    box.innerHTML = `<div class="confirm"><p><b>Change the sync code?</b> Your sites move to a new code and the old one stops working, so anyone who saw it loses access. Your computer and other phones need the new code${s?.user ? " (or just sign in again)" : ""}.</p>
+      ${s?.user ? `<div class="field"><label for="rcpw">Your account password</label><input id="rcpw" class="search" type="password" autocomplete="current-password"></div>` : ""}
+      <div class="btns"><button id="rcyes" class="danger solid">Change code</button><button id="rcno">Cancel</button></div></div>`;
+    $("rcno").onclick = () => (box.innerHTML = "");
+    $("rcyes").onclick = once($("rcyes"), async () => {
+      try {
+        if (pendingCount()) await pull({ quiet: true });
+        const code = await cloud.rotateCode(s?.user ? $("rcpw").value : undefined);
+        toast("New sync code. Pair your computer again with it");
+        render();
+        return code;
+      } catch (e) {
+        notice(e.needsPassword ? "Type your account password to change the code." : e.needsUpdate ? "Changing the code needs an update to the sync server first. Your current code keeps working." : esc(e.message || e));
+      }
+    });
+  };
+  // Signing out of an account clears its sites from this phone. Turning off sync without one keeps them here. Either
+  // way: asked first, waiting changes are sent first, and never while a job is running.
   $("signout").onclick = async () => {
-    await cloud.signOut();
-    if (s?.user) await clearCache();
-    else { S.cursor = { sites: EPOCH, data: EPOCH }; S.pending = { sites: {}, keys: [] }; S.error = null; S.lastSync = 0; await saveCache(); }
-    S.tab = "account"; start();
+    const box = $("signoutbox");
+    if (S.job || S.scanning || S.auditing || keptRunning()) return notice("Something is still running. Wait for it to finish, then sign out.");
+    if (pendingCount()) { box.innerHTML = `<p class="unknowns">Sending ${pendingCount()} waiting change${pendingCount() === 1 ? "" : "s"} first…</p>`; await pull({ quiet: true }); }
+    const left = pendingCount();
+    box.innerHTML = `<div class="confirm"><p><b>${s?.user ? "Sign out?" : "Turn off sync?"}</b> ${s?.user ? "This phone's copy of the account's sites is removed. They stay in the account: sign in again to get them back." : "Your sites stay on this phone; they stop syncing."}${left ? ` <b>${left} change${left === 1 ? "" : "s"} couldn't be sent yet and will be lost.</b>` : ""}</p>
+      <div class="btns"><button id="soyes" class="danger solid">${s?.user ? "Sign out" : "Turn off sync"}${left ? " anyway" : ""}</button><button id="sono">Cancel</button></div></div>`;
+    $("sono").onclick = () => (box.innerHTML = "");
+    $("soyes").onclick = once($("soyes"), async () => {
+      await cloud.signOut();
+      if (s?.user) await clearCache();
+      else { S.cursor = { sites: EPOCH, data: EPOCH }; S.pending = { sites: {}, keys: [] }; S.error = null; S.lastSync = 0; await saveCache(); }
+      S.tab = "account"; start();
+    });
   };
 }
 
+/** Account extras on the phone: the weekly check and the home-screen widget. */
+function phoneExtras() {
+  const biz = owned(), pick = widgetSite();
+  return `<h2 class="sec">Weekly check</h2>
+    <label class="switchrow"><input type="checkbox" id="weekly" ${weeklyOn() ? "checked" : ""}><span><b>Rescan my businesses and clients every week</b><small>${isNative ? "A notification every Monday morning. Tap it (or just open the app) and it rescans each one, then tells you what went up or down." : "When the app opens and a week has passed, it rescans each one and tells you what changed."}</small></span></label>
+    <div class="btns"><button id="weeklynow"${owned().length ? "" : " disabled"}>Run the weekly check now</button></div>
+    ${canWidget() ? `<h2 class="sec">Home-screen widget</h2>
+      <p class="lede">Long-press your home screen, tap Widgets, find SEO God Mode and drag “SEO score” out. It shows ${biz.length ? "this business" : "your main business once you add one"}:</p>
+      ${biz.length ? `<div class="field"><select id="widgetsite" class="search" aria-label="Business the widget shows">${biz.map((b) => `<option value="${esc(b.origin)}" ${b.origin === pick?.origin ? "selected" : ""}>${esc(b.name)}</option>`).join("")}</select></div>` : ""}` : ""}`;
+}
+function bindExtras() {
+  if ($("weekly")) $("weekly").onchange = async () => {
+    const on = $("weekly").checked;
+    localStorage.setItem("sgm.weekly", on ? "on" : "off");
+    const ok = await weeklyReminder(on);
+    toast(on ? (ok || !isNative ? "Weekly check is on" : "Weekly check is on. Allow notifications to get the reminder") : "Weekly check is off");
+  };
+  if ($("weeklynow")) $("weeklynow").onclick = () => weeklyCheck({ asked: true });
+  if ($("widgetsite")) $("widgetsite").onchange = () => { localStorage.setItem("sgm.widgetSite", $("widgetsite").value); updateWidget(); toast("The widget shows it now"); };
+}
+
 // ------------------------------------------------------------------ quick add (bottom sheet)
-let sheetT;
-function openSheet() { clearTimeout(sheetT); const s = $("sheet"); s.classList.remove("closing"); s.hidden = false; }
-function closeSheet() { const s = $("sheet"); s.classList.add("closing"); clearTimeout(sheetT); sheetT = setTimeout(() => { s.hidden = true; s.classList.remove("closing"); }, reduced ? 0 : 190); }
+let sheetT, sheetFrom = null;
+/** Open the sheet for owner (any object): whoever filled it last owns it, so a finished job never writes over another. */
+function openSheet(owner = {}) {
+  clearTimeout(sheetT); const s = $("sheet");
+  if (s.hidden) sheetFrom = document.activeElement;
+  S.sheetOwner = owner; s.classList.remove("closing"); s.hidden = false;
+  requestAnimationFrame(() => { if (!s.contains(document.activeElement)) s.querySelector(".sheetbox button, .sheetbox input, .sheetbox select")?.focus({ preventScroll: true }); });
+}
+function closeSheet() {
+  const s = $("sheet"); S.sheetOwner = null;
+  s.classList.add("closing"); clearTimeout(sheetT);
+  sheetT = setTimeout(() => { s.hidden = true; s.classList.remove("closing"); }, reduced ? 0 : 190);
+  if (sheetFrom?.isConnected) sheetFrom.focus({ preventScroll: true });
+  sheetFrom = null;
+}
+// Keyboard: Escape closes the sheet, and Tab stays inside it while it's open.
+document.addEventListener("keydown", (e) => {
+  const s = $("sheet"); if (s.hidden) return;
+  if (e.key === "Escape") return closeSheet();
+  if (e.key !== "Tab") return;
+  const f = [...s.querySelectorAll("button, input, select, textarea, a[href], summary")].filter((x) => !x.disabled && x.offsetParent);
+  if (!f.length) return;
+  const [a, z] = [f[0], f[f.length - 1]];
+  if (e.shiftKey && document.activeElement === a) { e.preventDefault(); z.focus(); }
+  else if (!e.shiftKey && document.activeElement === z) { e.preventDefault(); a.focus(); }
+});
 
 function quickAdd(pre = {}) {
   const w = { role: pre.role || null, of: pre.of ?? null, url: pre.url || "", fixed: !!pre.role };
   const sheet = $("sheet"), box = sheet.querySelector(".sheetbox");
-  const close = () => { closeSheet(); document.removeEventListener("keydown", esc_); };
-  const esc_ = (e) => e.key === "Escape" && close();
-  document.addEventListener("keydown", esc_);
+  const close = () => closeSheet();
   sheet.onclick = (e) => { if (e.target === sheet) close(); };
   const tile = (attr, val, title, desc, on) => `<button class="tile ${on ? "on" : ""}" ${attr}="${esc(val)}" aria-pressed="${on}"><b>${title}</b><small>${desc}</small></button>`;
   const draw = () => {
@@ -1068,7 +1529,8 @@ function quickAdd(pre = {}) {
         <div class="btns stack"><button class="primary" id="qsave" ${w.role === "competitor" && biz.length && w.of == null ? "disabled" : ""}>Add</button>${w.fixed ? "" : `<button type="button" id="qback">Back</button>`}</div></form>`}`;
     $("qclose").onclick = close;
     box.querySelectorAll("[data-qa]").forEach((b) => (b.onclick = () => { w.role = b.dataset.qa; draw(); }));
-    box.querySelectorAll("[data-of]").forEach((b) => (b.onclick = (e) => { e.preventDefault(); w.url = $("qurl").value; w.of = b.dataset.of; draw(); }));
+    // Picking whose site it is keeps what's typed: the address, the searches and any details changed.
+    box.querySelectorAll("[data-of]").forEach((b) => (b.onclick = (e) => { e.preventDefault(); w.url = $("qurl").value; w.kw = $("qkw")?.value ?? w.kw; if (qeditor) w.found = qeditor.get(); w.of = b.dataset.of; draw(); }));
     if ($("qback")) $("qback").onclick = () => { w.role = null; draw(); };
     const form = $("qform");
     // Your business or a client: read the website as soon as its address is in, and fill in what it finds.
@@ -1114,26 +1576,27 @@ function quickAdd(pre = {}) {
       try {
         await putSite(site); close();
         if (details) await saveBizInfo(o, details);
-        if (S.lookup?.origin === o) { await keepScan(o, S.lookup.scan); S.lookup = null; toast(`Tracking ${hostOf(o)}`); }
-        else toast(`Added ${hostOf(o)}. Press Scan now to rate it`);
+        const auto = w.role === "mine" || w.role === "client";
+        if (S.lookup?.origin === o && S.lookup.scan) { await keepScan(o, S.lookup.scan); S.lookup = null; toast(`Tracking ${hostOf(o)}`); }
+        else toast(auto ? `Added ${hostOf(o)}. Rating it now` : `Added ${hostOf(o)}. Press Scan the site to rate it`);
+        S.recent = (S.recent || []).filter((r) => r.origin !== o); setK("recent", S.recent).catch(() => {});
         openSite(o);
-        if (w.role === "mine" || w.role === "client") autoSetup(o);
+        if (auto) autoSetup(o);
       }
       catch (err) { $("qsave").disabled = false; fail(err); }
     };
   };
   draw();
-  openSheet();
-  box.querySelector("button, input")?.focus();
+  openSheet(w);
 }
 
-const fail = (e) => notice(esc(e.message || e));
+const fail = (e) => (e?.stopped ? toast("Stopped") : notice(esc(e?.message || e)));
 
 // ------------------------------------------------------------------ app
 // A new screen slides in, its parts arrive one after another, and rings count up. A background sync that redraws the
 // same screen animates nothing, so the page never flickers.
 const reduced = matchMedia("(prefers-reduced-motion: reduce)").matches;
-const TABS = ["sites", "compare", "account"];
+const TABS = ["sites", "compare", "prospect", "account"];
 let lastScreen = null, lastDepth = 0;
 function countUp(el) {
   if (document.hidden) return; // drawn while the app is in the background: keep the final number
@@ -1141,8 +1604,9 @@ function countUp(el) {
   const step = (t) => { if (!el.isConnected) return; const k = Math.min(1, (t - t0) / dur); el.textContent = Math.round(to * (1 - Math.pow(1 - k, 3))); if (k < 1) requestAnimationFrame(step); };
   el.textContent = 0; requestAnimationFrame(step);
 }
+const screenKey = () => S.tab + "|" + (S.open || (S.pairing ? "pair" : S.paired ? "paired" : "")) + "|" + (S.open ? S.stab : S.tab === "compare" ? `${S.compare}|${S.ctab}|${S.metric}` : "");
 function animateScreen() {
-  const v = $("view"), depth = TABS.indexOf(S.tab) * 2 + (S.open || S.pairing || S.paired ? 1 : 0), screen = S.tab + "|" + (S.open || (S.pairing ? "pair" : S.paired ? "paired" : "")) + "|" + (S.open ? S.stab : S.tab === "compare" ? `${S.compare}|${S.ctab}|${S.metric}` : "");
+  const v = $("view"), depth = TABS.indexOf(S.tab) * 2 + (S.open || S.pairing || S.paired ? 1 : 0), screen = screenKey();
   if (screen === lastScreen) return v.classList.remove("enter", "back");
   const back = lastScreen !== null && depth < lastDepth, first = lastScreen === null;
   lastScreen = screen; lastDepth = depth;
@@ -1158,14 +1622,36 @@ function animateScreen() {
 }
 function render() {
   if ($("mode").hidden) return;
+  S.redrawLater = false;
   document.querySelectorAll("#mode button").forEach((b) => b.setAttribute("aria-pressed", String(b.dataset.tab === S.tab)));
   $("pill").style.setProperty("--tab", TABS.indexOf(S.tab));
+  // Redrawing the same screen keeps what you typed, the sections you opened and where you were scrolled.
+  const v = $("view"), keep = screenKey() === lastScreen ? { typed: [...v.querySelectorAll("[data-typed][id]")].map((i) => [i.id, i.value]),
+    open: [...v.querySelectorAll("details[open] > summary")].map((x) => x.firstChild?.textContent.trim()), y: scrollY } : null;
+  const after = () => { if (keep) restore(keep); animateScreen(); paintBusy(); };
   if (S.tab === "compare") renderCompare();
-  else if (S.tab === "account") return void renderAccount().then(animateScreen);
+  else if (S.tab === "prospect") renderProspect();
+  else if (S.tab === "account") return void renderAccount().then(after, fail);
   else if (S.open) renderSite(S.open);
   else renderSites();
-  animateScreen();
+  after();
 }
+function restore(k) {
+  const v = $("view");
+  for (const [id, val] of k.typed) { const el = v.querySelector("#" + CSS.escape(id)); if (el && el.value !== val) { el.value = val; el.dataset.typed = "1"; } }
+  v.querySelectorAll("details > summary").forEach((x) => { if (k.open.includes(x.firstChild?.textContent.trim())) x.parentElement.open = true; });
+  if (Math.abs(scrollY - k.y) > 2) scrollTo(0, k.y);
+}
+/** A redraw nobody asked for (sync, a lookup finishing): waits while you're typing in a field, until you leave it. */
+function softRender() {
+  const a = document.activeElement;
+  if (a?.matches?.("input, textarea, select") && a.closest("#view, .sheetbox")) { S.redrawLater = true; return; }
+  render();
+}
+document.addEventListener("input", (e) => e.target.matches?.("#view input, #view textarea") && (e.target.dataset.typed = "1"));
+// A form that was sent starts fresh on the next redraw.
+document.addEventListener("submit", (e) => e.target.querySelectorAll?.("[data-typed]").forEach((i) => delete i.dataset.typed), true);
+document.addEventListener("focusout", () => setTimeout(() => { if (S.redrawLater && !document.activeElement?.matches?.("input, textarea, select")) render(); }, 50));
 
 // The opening: the launch screen's mark (same size, same place) gives a beat, turns and flies into the header logo
 // while the black lifts off the app. Starts only once the app is drawn, so it's always seen.
@@ -1203,7 +1689,11 @@ async function start() {
   // over, so a redraw never lands mid-animation.
   if ($("intro")) await new Promise((go) => requestAnimationFrame(() => requestAnimationFrame(() => { const p = intro(ready); p ? p.then(() => setTimeout(go, 900)) : ready.then(go, go); })));
   else await ready;
+  // The app drew: tell the updater this build works (a build that breaks before here is rolled back by itself).
+  if (!S.ready) { S.ready = true; liveReady(); }
+  updateWidget();
   await pull({ quiet: false });
+  weeklyCheck();
   // While the app is open: every 20 seconds, and whenever it comes back to the front.
   poll = setInterval(() => document.visibilityState === "visible" && pull(), 20000);
 }
@@ -1215,10 +1705,16 @@ document.addEventListener("pointerdown", (e) => e.target.closest?.("button, .btn
 // ------------------------------------------------------------------ updates: a pop-up when a newer app is published
 let BUILD = "?", lastCheck = 0;
 fetch("./build.json").then((r) => r.json()).then((j) => (BUILD = j.build || "dev")).catch(() => {});
+// Updates only ever come from this app's own GitHub release.
+const RELEASE = /^https:\/\/github\.com\/F0rger123\/CLAUDE-SEO-GOD-MODE\/releases\/download\//;
 async function checkUpdate(asked = false) {
   if (!asked && Date.now() - lastCheck < 3 * 3600e3) return;
+  // Not in the middle of something: a job running, or a sheet open. It asks again next time the app comes back.
+  if (!asked && (keptRunning() || S.job || S.scanning || !$("sheet").hidden)) return;
   lastCheck = Date.now();
   const u = await newerBuild();
+  if (u && !RELEASE.test(u.apk)) return;
+  if (u?.web && !RELEASE.test(u.web)) u.web = null;
   if (!u) return asked && toast("You have the newest version");
   // Same native parts: download the new screens and install them inside the app, no reinstall.
   let id = null;
@@ -1233,9 +1729,9 @@ async function checkUpdate(asked = false) {
       <p class="lede">Build ${esc(String(u.build))} is downloaded and installs right here, no download or reinstall.${u.notes ? ` ${esc(u.notes)}` : ""}</p>
       <div class="btns stack"><button id="updnow" class="primary">Restart now</button><button id="updlater">Next time I open the app</button></div>`;
     sheet.onclick = null;
-    openSheet();
-    $("updnow").onclick = () => liveApply(id, true);
-    $("updlater").onclick = () => { liveApply(id, false); closeSheet(); toast("It installs next time you open the app"); };
+    openSheet({});
+    $("updnow").onclick = () => { if (keptRunning()) return notice("A job is still running. Restart once it's done."); liveApply(id, true).catch(fail); };
+    $("updlater").onclick = () => { liveApply(id, false).catch(fail); closeSheet(); toast("It installs next time you open the app"); };
     return;
   }
   if (!asked && localStorage.getItem("sgm.skipBuild") === String(u.build)) return;
@@ -1245,7 +1741,7 @@ async function checkUpdate(asked = false) {
     <p class="unknowns">This one needs a download: open it and tap Install. Your sites stay on the phone. Most updates install right inside the app.</p>
     <div class="btns stack"><button id="updnow" class="primary">Update now</button><button id="updlater">Later</button></div>`;
   sheet.onclick = null;
-  openSheet();
+  openSheet({});
   $("updnow").onclick = () => { closeSheet(); location.href = u.apk; };
   $("updlater").onclick = () => { localStorage.setItem("sgm.skipBuild", String(u.build)); closeSheet(); };
 }
@@ -1261,6 +1757,12 @@ onBack(() => {
   if (S.tab !== "sites") { S.tab = "sites"; render(); scrollTo(0, 0); return true; }
   return false;
 });
-liveReady();
-start();
+window.addEventListener("unhandledrejection", (e) => { if (!e.reason?.stopped) { console.error(e.reason); fail(e.reason); } });
+// The Stop button on any running job.
+document.addEventListener("click", (e) => { if (e.target.closest?.(".stopjob")) stopJob(); });
+// The audit's clock ticks every second, not only when a step changes.
+setInterval(() => { const c = $("baclock"); if (c) { const secs = Math.round((Date.now() - +c.dataset.t0) / 1000); c.textContent = `${Math.floor(secs / 60)}:${String(secs % 60).padStart(2, "0")} so far · `; } const t = $("stagetime"); if (t && S.scanning) t.textContent = `${Math.round((Date.now() - S.scanning.t0) / 1000)}s`; }, 1000);
+onShared((text) => { if (S.ready) handleShared(text); else S.sharedLater = text; });
+onNotificationTap((extra) => { if (extra?.weekly) weeklyCheck({ fromReminder: true }); });
+start().then(() => { if (S.sharedLater) { handleShared(S.sharedLater); S.sharedLater = null; } });
 checkUpdate();
