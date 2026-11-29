@@ -378,6 +378,8 @@ async function renderAudit() {
   s.innerHTML = `${siteSelectNote(me)}
     ${last ? `<div id="baout">${auditHtml(last, { tracked: new Set((await T.trackedSites()).map((x) => x.origin)) })}</div><div class="btns stack"><button id="bacopy" class="primary">Copy fix prompt</button></div>
       <details class="fold"><summary>Run the audit again</summary><div class="pad">${form}</div></details>` : form}`;
+  // Another screen was drawn while this one was loading: it's no longer on screen, so there's nothing to bind.
+  if (!s.isConnected) return;
   if (last) {
     bindAudit($("baout"), last, { onTrack: async (o, name) => { await T.trackSite(o, name, "competitor", me.origin); ui.toast(`Tracking ${name} as a competitor`); } });
     $("bacopy").onclick = () => ui.copy(auditPrompt(last), "Fix prompt copied");
