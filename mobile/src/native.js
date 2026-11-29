@@ -161,7 +161,7 @@ const DESKTOP_UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36
 /** Google each keyword. Returns [{ q, serp }]. */
 export async function searchGoogle(qs, read, onProgress, onReveal) {
   if (globalThis.sgmTestBrowse) return (await globalThis.sgmTestBrowse("google", qs)).map(({ q, value }) => ({ q, serp: value }));
-  const jobs = qs.map((q, i) => ({ q, url: "https://www.google.com/search?q=" + encodeURIComponent(q), label: `Searching Google for “${q}” (${i + 1} of ${qs.length})…` }));
+  const jobs = qs.map((q, i) => ({ q, url: "https://www.google.com/search?" + new URLSearchParams({ q, hl: "en", gl: "us", pws: "0" }), label: `Searching Google for “${q}” (${i + 1} of ${qs.length})…` }));
   // Google's phone pages hide each result's address behind an encrypted redirect; its desktop page links them
   // directly, the same page the Chrome extension reads.
   const got = await browse(jobs, read, { title: "Google: solve the check, then this hides again", onProgress, onReveal, headers: { "User-Agent": DESKTOP_UA }, blockedText: "Google is asking for a robot check. Solve it in the window and the check carries on.",
@@ -179,7 +179,8 @@ export async function searchMaps(q, read, onProgress, onReveal, { list = false }
     if (r.blocked || r.business || i === 25) return r;
     if (r.places?.length) { if (!${list} || r.places.length >= 20 || r.places.length === n) return r; n = r.places.length; const f = document.querySelector('[role="feed"]'); if (f) f.scrollTop = f.scrollHeight; await new Promise((s) => setTimeout(s, 1300)); continue; }
     await new Promise((s) => setTimeout(s, 500)); } }`;
-  const url = /^https?:/.test(q) ? q : "https://www.google.com/maps/search/" + encodeURIComponent(q);
+  // English, United States, not personalised: the same results for everyone (like the extension's searches).
+  const url = /^https?:/.test(q) ? q : "https://www.google.com/maps/search/" + encodeURIComponent(q) + "?hl=en&gl=us";
   const got = await browse([{ q, url, label: /^https?:/.test(q) ? "Opening your Google profile…" : `Finding “${q}” on Google Maps…` }], waitRead,
     { title: "Google Maps: solve the check, then this hides again", onProgress, onReveal, headers: { "User-Agent": DESKTOP_UA }, blockedText: "Google is asking for a robot check. Solve it in the window and the check carries on.",
       accept: (v) => (v.blocked ? "blocked" : v.kind === "maps" ? "done" : "wait") });

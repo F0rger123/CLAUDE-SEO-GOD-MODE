@@ -367,7 +367,9 @@ async function scanSite(origin, { quiet = false } = {}) {
   render();
   await keepRunning(`Rating ${hostOf(origin)}`, "Keeps going in the background. This goes away when it's done.");
   try {
-    const r = await stoppable(rateSite(origin + "/", { psi: isNative, onProgress: (text) => { if (S.scanning !== me) return; me.text = text; scanStep(me, text); show(); const box = $("bastatus"); if (box && S.setup === origin) box.outerHTML = auditProgress(origin); } }), me);
+    // Stop ends the crawl itself, not just the wait for it.
+    me.abort = new AbortController();
+    const r = await stoppable(rateSite(origin + "/", { psi: isNative, signal: me.abort.signal, onProgress: (text) => { if (S.scanning !== me) return; me.text = text; scanStep(me, text); show(); const box = $("bastatus"); if (box && S.setup === origin) box.outerHTML = auditProgress(origin); } }), me);
     const scan = scanFrom(r, origin);
     if (S.sites.has(origin)) await keepScan(origin, scan);
     else { S.lookup = { origin, scan }; remember(origin, scan); }
@@ -541,7 +543,7 @@ function stopJob() {
   const j = S.job;
   if (j) { j.stopped = true; j.stop?.(); }
   cancelBrowse();
-  S.scanning?.stop?.();
+  S.scanning?.abort?.abort(); S.scanning?.stop?.();
   if (S.weekly) S.weekly.stopped = true;
   if (S.setup) S.setupStopped = true;
   toast("Stopping…");
@@ -970,7 +972,7 @@ async function auditSite(o, { auto = false } = {}) {
       const r = await stoppable(runBusinessAudit({ biz, scan: scanOf(o), websiteScore: lastPoint(o)?.overall ?? null,
         search: job.guard(async (qs) => { const got = await searchGoogle(qs, readGoogle, progress, reveal); return qs.map((q) => got.find((x) => x.q === q) || { q, serp: null }); }),
         searchProfile: job.guard((q) => searchMaps(q, readGoogle, progress, reveal)),
-        rate: job.guard((x) => rateSite(x + "/", { psi: false })), onProgress: progress,
+        rate: job.guard((x, opt) => rateSite(x + "/", { psi: false, signal: opt?.signal })), onProgress: progress,
         ownBusinesses: owned().filter((x) => x.origin !== o).map((x) => ({ origin: x.origin, name: S.data.get("binfo:" + x.origin)?.name || x.name })) }), job);
       S.data.set("baudit:" + o, r);
       await putData(["baudit:" + o]);

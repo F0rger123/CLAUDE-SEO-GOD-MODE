@@ -409,7 +409,7 @@ async function renderAudit() {
           return qs.map((q) => results.find((x) => x.q === q) || { q, serp: null }); },
         ownBusinesses: (await T.trackedSites()).filter((x) => T.isOwned(x) && x.origin !== me.origin).map((x) => ({ origin: x.origin, name: x.name })),
         searchProfile: async (q) => (await K.googleSearch([q], { onProgress: (t) => busy(true, t) })).results[0]?.serp || null,
-        rate: (o) => rateSite(o + "/"),
+        rate: (o, opt) => rateSite(o + "/", { signal: opt?.signal }),
         onProgress: (t) => busy(true, t) });
       await chrome.storage.local.set({ [key]: r });
       ui.toast(`Business Score ${r.score ?? "–"}`);

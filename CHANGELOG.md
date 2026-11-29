@@ -1,5 +1,17 @@
 # Changelog
 
+## Unreleased (2026-11-29): phone app audit fixes, prospecting, weekly check, widget, report pictures
+
+- **Prospect tab (phone):** pick a trade and a town; the app lists the businesses Google Maps shows there, weakest first: no website (confirmed by opening each one's Google page), a weak website score, few reviews or a low rating. Each comes with a short message to send them, built only from what was found, plus Call, Maps and Add as client.
+- **Share into the app:** share a link from Chrome and it's rated; share a place from Google Maps and its website is rated, or, with no website, it's offered as a prospect with a message to send.
+- **Weekly check:** a reminder every Monday morning (or the app opening a week later) rescans your businesses and clients, then a notification and a card on Sites say what went up or down.
+- **Home-screen widget:** your main business's Overall score in its rating colour, the change, SEO/AEO/GEO and its best Google Maps town. Pick which business in Account.
+- **Report picture:** "Send report picture" makes a client-ready image: Before (scores and top fixes) or Before & after (first scan next to the newest, each score's change, problems fixed), sent through the phone's share menu.
+- **Rating a site looks new:** a page being read by a moving beam, a tile for each page read, steps ticking off and a filling bar.
+- **Audit fixes, phone:** one Google or ChatGPT job at a time with Stop on every job; sync never drops a change made mid-send; redraws keep typing, open sections and scroll; quick taps and double taps are safe; sign out asks first and sends waiting changes; area scan results survive closing the sheet; updates wait until jobs end; data is saved one record per key and removed with a site; recent ratings are kept; 44px tap targets; closable notices; focus stays in sheets; reduced motion stops everything.
+- **Security:** a Content-Security-Policy, links only to web pages, updates only from this repo's release, no requests to the phone's local network, no eval, rollback-safe live updates, no cloud backup of the sync code, a "Change code" button, and a sync server with row and size limits, longer lockouts, encrypted stored codes and code rotation (needs `supabase/migrations/20261129000000_sync_hardening.sql` applied). CI actions are pinned to commits and publishing runs in its own job.
+- **Accuracy:** unknown is reported as unknown, not a fail (Google profile in Maps lists, phone and address checks, robots.txt that doesn't answer, unseen profile fields); the firewall test only counts real AI crawlers; positions count one per result and skip sitelinks, carousels, forums and sponsored places; `data-nosnippet` and `max-image-preview:none` no longer cost points; speed is time to first byte (median of 3); and more (see the commit).
+
 ## Unreleased (2026-11-27): mentions across the web, plain-English prompt, more motion
 
 - **Mentions (cross-site):** every business audit now searches Google for the business's name (and its phone number) on every other website: Yelp, Facebook, the BBB, local news, suppliers, partners, chambers, blogs. A new Mentions tab lists each by kind, flags a different phone number, and opens news and other pages to see whether they link back. "Names you but doesn't link" becomes the easiest link to ask for, and fewer than 3 news or other mentions adds "Get mentioned on more local websites" to the plan. Not part of the Business Score. The skill's business audit workflow and `business_score` take the same `mentions` findings.

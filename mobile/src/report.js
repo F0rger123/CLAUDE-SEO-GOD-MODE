@@ -50,7 +50,6 @@ function pill(g, x, y, text, color, F) {
 
 function frame(g, F, title, name, host) {
   g.fillStyle = C.bg; g.fillRect(0, 0, W, H);
-  // A soft glow behind the scores, in the colour of the newest Overall.
   mark(g, 96, 104, 64);
   g.fillStyle = C.ink; g.textAlign = "left"; g.textBaseline = "alphabetic";
   g.font = `700 30px ${F}`; g.fillText("SEO God Mode", 150, 115);
@@ -82,12 +81,12 @@ export async function reportImage({ kind, name, host, first, last, fixes = [], a
     for (const [x, label, p] of cols) {
       g.fillStyle = C.muted; g.font = `700 30px ${F}`; g.textAlign = "center"; g.textBaseline = "alphabetic";
       g.fillText(`${label} · ${day(p.t)}`, x, y);
-      ring(g, x, y + 190, 140, p.overall, 104, F);
+      ring(g, x, y + 170, 125, p.overall, 96, F);
     }
     const d = last.overall - first.overall;
     g.fillStyle = C.ink; g.font = `800 56px ${F}`; g.textAlign = "center"; g.textBaseline = "middle";
-    g.fillText("→", W / 2, y + 190);
-    y += 400;
+    g.fillText("→", W / 2, y + 170);
+    y += 360;
     pill(g, W / 2, y, `${d > 0 ? "+" : ""}${d} points Overall`, d > 0 ? C.pass : d < 0 ? C.fail : C.muted, F);
     y += 90;
     for (const [k, label] of [["seo", "SEO: Google search"], ["aeo", "AEO: answer boxes"], ["geo", "GEO: AI search"]]) {
@@ -99,7 +98,7 @@ export async function reportImage({ kind, name, host, first, last, fixes = [], a
       g.fillStyle = C.ink; g.fillText("→", W - 270, y);
       g.fillStyle = tone(b); g.fillText(`${b ?? "–"}`, W - 190, y);
       if (dd) { g.fillStyle = dd > 0 ? C.pass : C.fail; g.font = `800 30px ${F}`; g.fillText(`${dd > 0 ? "+" : ""}${dd}`, W - 108, y); }
-      y += 120;
+      y += 108;
     }
     if (first.failing != null && last.failing != null) {
       g.fillStyle = C.muted; g.font = `500 32px ${F}`; g.textAlign = "left"; g.textBaseline = "alphabetic";
@@ -124,6 +123,7 @@ export async function reportImage({ kind, name, host, first, last, fixes = [], a
       g.fillStyle = C.ink; g.font = `800 40px ${F}`; g.textAlign = "left"; g.textBaseline = "alphabetic"; g.fillText("Top fixes", 72, y);
       y += 30;
       for (const f of fixes.slice(0, 4)) {
+        if (y + 96 > H - 140) break; // never runs into the footer
         g.fillStyle = C.faint; g.beginPath(); g.roundRect(72, y, W - 144, 96, 22); g.fill();
         g.fillStyle = C.ink; g.font = `600 30px ${F}`; g.textAlign = "left"; g.textBaseline = "middle";
         wrap(g, f.name, 108, y + 48, W - 360, 34, 1);
