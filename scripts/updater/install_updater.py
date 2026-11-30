@@ -32,7 +32,8 @@ import zipfile
 from pathlib import Path
 
 HOST = "com.agencyzero.seogodmode_updater"
-RAW = "https://raw.githubusercontent.com/F0rger123/CLAUDE-SEO-GOD-MODE/main/scripts/updater/install_updater.py"
+# Pinned to a commit so a later push can't change what installs. To update: put the newest commit's id here.
+RAW = "https://raw.githubusercontent.com/F0rger123/CLAUDE-SEO-GOD-MODE/8aea00e05f35066559fe7beeb6908fc616ac2430/scripts/updater/install_updater.py"
 ZIP = "https://github.com/F0rger123/CLAUDE-SEO-GOD-MODE/releases/latest/download/seo-god-mode-extension.zip"
 API = "https://api.github.com/repos/F0rger123/CLAUDE-SEO-GOD-MODE/releases?per_page=15"
 ALLOWED_HOSTS = ("github.com", "objects.githubusercontent.com", "release-assets.githubusercontent.com")
