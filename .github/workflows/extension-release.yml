@@ -21,7 +21,7 @@ jobs:
           node-version: "22"
       - name: Test the extension first
         run: |
-          npm i --no-save playwright@1.65.1
+          npm i --no-save playwright@1
           npx playwright install --with-deps chromium
           node extension/tests/e2e.mjs
       - name: Build zip
