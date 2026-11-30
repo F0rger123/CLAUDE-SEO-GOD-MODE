@@ -173,11 +173,16 @@ export async function searchGoogle(qs, read, onProgress, onReveal) {
 export async function searchMaps(q, read, onProgress, onReveal, { list = false } = {}) {
   if (globalThis.sgmTestBrowse) return (await globalThis.sgmTestBrowse("maps", [q]))[0]?.value || null;
   // Maps fills the place in after the page loads: read again for up to 10 seconds until it's there. With list, a
-  // list of results is scrolled until it holds 20 (Maps loads more as it scrolls), or stops growing.
+  // list of results is scrolled until it holds 40 (Maps loads more as it scrolls), or stops growing.
   // Built as text (it runs inside the Maps window), so the app itself never needs eval.
-  const waitRead = `async function () { let n = -1; for (let i = 0; i < 26; i++) { const r = (${read})();
-    if (r.blocked || r.business || i === 25) return r;
-    if (r.places?.length) { if (!${list} || r.places.length >= 20 || r.places.length === n) return r; n = r.places.length; const f = document.querySelector('[role="feed"]'); if (f) f.scrollTop = f.scrollHeight; await new Promise((s) => setTimeout(s, 1300)); continue; }
+  // Maps can be slow to add the next results, so the list counts as finished only after two scrolls add nothing, or
+  // at its "end of the list" line.
+  const waitRead = `async function () { let n = -1, still = 0; for (let i = 0; i < 34; i++) { const r = (${read})();
+    if (r.blocked || r.business || i === 33) return r;
+    if (r.places?.length) { const f = document.querySelector('[role="feed"]');
+      if (!${list} || r.places.length >= 40 || /end of the list/i.test(f?.textContent || "")) return r;
+      still = r.places.length === n ? still + 1 : 0; if (still >= 2) return r; n = r.places.length;
+      if (f) f.scrollTop = f.scrollHeight; await new Promise((s) => setTimeout(s, 1300)); continue; }
     await new Promise((s) => setTimeout(s, 500)); } }`;
   // English, United States, not personalised: the same results for everyone (like the extension's searches).
   const url = /^https?:/.test(q) ? q : "https://www.google.com/maps/search/" + encodeURIComponent(q) + "?hl=en&gl=us";

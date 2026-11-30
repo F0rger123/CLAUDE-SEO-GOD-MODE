@@ -74,7 +74,7 @@ export function readGoogle() {
     if (feed) {
       // Sponsored entries are ads, not where Google ranks the business: left out, and positions count without them.
       const entries = [...feed.querySelectorAll('a[href*="/maps/place/"][aria-label]')].filter((a) => !/\bSponsored\b/.test(txt(a.parentElement).slice(0, 200)));
-      out.places = entries.slice(0, 20).map((a) => {
+      out.places = entries.slice(0, 40).map((a) => {
         const card = a.parentElement;
         // Rows read "Plumber · 2125 Montana Ave" / "Open 24 hours · (513) 631-0595".
         const parts = [...card.querySelectorAll(".W4Efsd > *")].map(txt).flatMap((s) => s.split("·")).map((s) => s.trim()).filter(Boolean);

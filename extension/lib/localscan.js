@@ -3,7 +3,11 @@
  *  - Towns: its own town, the areas it serves, and the towns and cities around it (OpenStreetMap), across county and
  *    state lines, spread out so the map covers the area.
  *  - In each town, Google Maps is searched for "<what it does> <town>", the way a customer there would. Its position
- *    in that list (1–20) is recorded, with who ranks above it.
+ *    in that list (1–40) is recorded, with who ranks above it. Where it isn't in that list, the other ways customers
+ *    search are tried too (its Google category, its main services, "near <town>"), and the best position counts, with
+ *    the search that found it. One search missing it doesn't mean the town doesn't see it.
+ *  - Past the edge: when it shows up in the outer towns, the scan keeps going outward (up to about 130 km, across
+ *    state lines) until a ring of towns no longer shows it.
  *  - Competitors: every business in those lists in the same line of work (by its Google category), ranked by how often
  *    and how high it shows up. The top ones' websites are rated (Overall, SEO, AEO, GEO).
  * Maps results depend on the town searched, not on where the phone is, because the town is in the search.
@@ -67,6 +71,19 @@ export function spread(places, n, picked = []) {
   return out;
 }
 
+/**
+ * The searches customers in a town make for this business: "<keyword> <town>", its Google category and main services
+ * (each different from the keyword), then "<keyword> near <town>". Up to max, keyword first.
+ */
+export function searchesFor(keyword, biz, label, max = 3) {
+  const seen = new Set([keyword.toLowerCase()]), out = [];
+  for (const x of [biz.category, ...(biz.services || [])]) {
+    const v = String(x || "").trim();
+    if (v && v.length <= 40 && !seen.has(v.toLowerCase())) { seen.add(v.toLowerCase()); out.push(`${v} ${label}`); }
+  }
+  return [`${keyword} ${label}`, ...out.slice(0, Math.max(0, max - 2)), `${keyword} near ${label}`].slice(0, max);
+}
+
 /** Is a Maps entry this business? Its name, or its website. */
 const isMe = (p, biz) => (p.website && biz.origin && sameDomain(p.website, biz.origin)) || namesBusiness(p.name, biz.name) || namesBusiness(biz.name, p.name);
 
@@ -80,7 +97,7 @@ export function sameTrade(category, words) {
  * Run the area scan. searchMaps(q) returns readGoogle() of a Google Maps search (a list in .places, or one place in
  * .business). rate(origin) rates a website ({ scores }). Returns { t, keyword, home, towns, competitors, dropped }.
  */
-export async function scanArea({ biz, keyword, searchMaps, rate = null, maxTowns = 10, radiusKm = 50, maxRated = 6, onProgress = () => {} }) {
+export async function scanArea({ biz, keyword, searchMaps, rate = null, maxTowns = 10, radiusKm = 50, maxRated = 6, tries = 3, maxRings = 2, ringTowns = 6, onProgress = () => {} }) {
   keyword = (keyword || biz.category || "").trim();
   if (!keyword) throw new Error("Add what the business does (for example: roofing contractor) first.");
   const base = (biz.locations || [])[0] || biz.city || "";
@@ -99,41 +116,73 @@ export async function scanArea({ biz, keyword, searchMaps, rate = null, maxTowns
   }
   const around = await townsAround(home, radiusKm).catch(() => []);
   const picked = spread(around, maxTowns, [{ name: base.split(",")[0].trim(), lat: home.lat, lng: home.lng, km: 0, pop: 1e7, home: true }, ...served]);
-  // Each town's county and state, so a result across a line stands out.
   const towns = [];
-  for (const t of picked) {
-    const at = await placeOf(t.lat, t.lng).catch(() => null);
-    const st = at?.state || t.state || state;
-    towns.push({ ...t, km: Math.round(t.km), county: at?.county || null, state: st, label: `${t.name}${st ? `, ${st}` : ""}`, otherState: !!(state && st && st !== state) });
+  // Each town's county and state, so a result across a line stands out.
+  const addTowns = async (list, ring) => {
+    for (const t of list) {
+      const at = await placeOf(t.lat, t.lng).catch(() => null);
+      const st = at?.state || t.state || state;
+      towns.push({ ...t, km: Math.round(t.km), county: at?.county || null, state: st, label: `${t.name}${st ? `, ${st}` : ""}`, otherState: !!(state && st && st !== state), ...(ring ? { ring } : {}) });
+    }
+  };
+  await addTowns(picked, 0);
+
+  // Search one town on Google Maps: the main search first; where it isn't near the top, the other searches. Best position wins.
+  const seen = new Map();
+  const searchTown = async (t, n) => {
+    const qs = searchesFor(keyword, biz, t.label, tries);
+    let best = null;
+    t.tried = [];
+    for (const [j, q] of qs.entries()) {
+      onProgress(`Searching Google Maps for “${q}” (town ${n} of ${towns.length}${j ? `, search ${j + 1}` : ""})…`);
+      const r = await searchMaps(q).catch(() => null);
+      const places = r?.places?.length ? r.places : r?.business ? [{ ...r.business, position: 1 }] : [];
+      // Read only when places (or the one place) were really read: a list that couldn't be parsed is unknown, not 0.
+      const read = !!(r && !r.blocked && (r.places?.length || r.business));
+      if (read) t.tried.push(q);
+      const mine = places.find((p) => isMe(p, biz));
+      if (j === 0 || (read && (!best.read || (mine && (!best.mine || mine.position < best.mine.position))))) best = { q, read, places, mine };
+      // Competitors come from the main search only, so every town counts the same way.
+      if (j === 0) for (const p of places) {
+        if (isMe(p, biz)) continue;
+        // The same business twice (with and without its website, or a second listing) counts once.
+        const key = (p.website && hostOf(p.website)) || p.name.toLowerCase();
+        const twin = seen.get(key) || [...seen.values()].find((x) => namesBusiness(x.name, p.name) || namesBusiness(p.name, x.name));
+        if (twin && !p.website) { twin.hits.push({ town: t.label, pos: p.position }); continue; }
+        if (twin && !twin.website) { seen.delete([...seen.entries()].find(([, v]) => v === twin)[0]); Object.assign(twin, { website: p.website, origin: originOf(p.website) }); twin.hits.push({ town: t.label, pos: p.position }); seen.set(key, twin); continue; }
+        const c = seen.get(key) || { name: p.name, website: p.website || null, origin: p.website ? originOf(p.website) : null, category: p.category || null, rating: p.rating ?? null,
+          reviews: p.reviews ?? null, lat: p.lat ?? null, lng: p.lng ?? null, address: p.address || null, hits: [] };
+        c.hits.push({ town: t.label, pos: p.position });
+        seen.set(key, c);
+      }
+      if (best.mine && best.mine.position <= 3) break; // top 3 already: no other search can do much better
+      if (j === 0 && !read) break;                      // Maps couldn't be read (a robot check): don't hammer it
+    }
+    t.q = best.q; t.read = best.read; t.count = best.read ? best.places.length : null;
+    t.rank = best.mine ? best.mine.position : null;
+    t.ahead = best.places.filter((p) => !isMe(p, biz) && (!best.mine || p.position < best.mine.position)).map((p) => p.name);
+  };
+  for (const [i, t] of towns.entries()) await searchTown(t, i + 1);
+
+  // Past the edge: while it shows up in the outer towns, search a ring of towns further out, toward where it showed up.
+  let reach = radiusKm;
+  for (let ring = 1; ring <= maxRings; ring++) {
+    const edge = towns.filter((t) => t.rank && t.km >= reach * 0.6);
+    if (!edge.length) break;
+    const next = Math.round(reach * 1.6);
+    const outer = (await townsAround(home, next).catch(() => [])).filter((t) => t.km > reach * 0.9);
+    const toward = outer.filter((t) => edge.some((e) => distanceKm(e, t) <= 40));
+    const ringPicked = spread(toward.length >= 3 ? toward : outer, towns.length + ringTowns, towns).slice(towns.length);
+    if (!ringPicked.length) break;
+    onProgress(`You show up at the edge: searching ${ringPicked.length} towns further out…`);
+    const from = towns.length;
+    await addTowns(ringPicked, ring);
+    for (let i = from; i < towns.length; i++) await searchTown(towns[i], i + 1);
+    reach = next;
+    if (!towns.slice(from).some((t) => t.rank)) break;
   }
   const homeCounty = towns[0]?.county;
   towns.forEach((t) => (t.otherCounty = !!(homeCounty && t.county && t.county !== homeCounty)));
-
-  // Search each town on Google Maps.
-  const seen = new Map();
-  for (const [i, t] of towns.entries()) {
-    const q = `${keyword} ${t.label}`;
-    onProgress(`Searching Google Maps for “${q}” (${i + 1} of ${towns.length})…`);
-    const r = await searchMaps(q).catch(() => null);
-    const places = r?.places?.length ? r.places : r?.business ? [{ ...r.business, position: 1 }] : [];
-    // Read only when places (or the one place) were really read: a list that couldn't be parsed is unknown, not 0.
-    t.q = q; t.read = !!(r && !r.blocked && (r.places?.length || r.business)); t.count = t.read ? places.length : null;
-    const mine = places.find((p) => isMe(p, biz));
-    t.rank = mine ? mine.position : null;
-    t.ahead = places.filter((p) => !isMe(p, biz) && (!mine || p.position < mine.position)).map((p) => p.name);
-    for (const p of places) {
-      if (isMe(p, biz)) continue;
-      // The same business twice (with and without its website, or a second listing) counts once.
-      const key = (p.website && hostOf(p.website)) || p.name.toLowerCase();
-      const twin = seen.get(key) || [...seen.values()].find((x) => namesBusiness(x.name, p.name) || namesBusiness(p.name, x.name));
-      if (twin && !p.website) { twin.hits.push({ town: t.label, pos: p.position }); continue; }
-      if (twin && !twin.website) { seen.delete([...seen.entries()].find(([, v]) => v === twin)[0]); Object.assign(twin, { website: p.website, origin: originOf(p.website) }); twin.hits.push({ town: t.label, pos: p.position }); seen.set(key, twin); continue; }
-      const c = seen.get(key) || { name: p.name, website: p.website || null, origin: p.website ? originOf(p.website) : null, category: p.category || null, rating: p.rating ?? null,
-        reviews: p.reviews ?? null, lat: p.lat ?? null, lng: p.lng ?? null, address: p.address || null, hits: [] };
-      c.hits.push({ town: t.label, pos: p.position });
-      seen.set(key, c);
-    }
-  }
 
   // Same line of work: its Google category shares a word with what this business does or sells.
   const words = new Set([keyword, biz.category, ...(biz.services || [])].flatMap((x) => terms(x || "")).filter((w) => !GENERIC.has(w)).map(stem));
@@ -165,7 +214,7 @@ export async function scanArea({ biz, keyword, searchMaps, rate = null, maxTowns
       if (r?.scores) { c.scores = { overall: r.scores.overall, seo: r.scores.seo, aeo: r.scores.aeo, geo: r.scores.geo }; c.rated = r; }
     }
   }
-  return { t: new Date().toISOString(), keyword, home: { lat: home.lat, lng: home.lng, label: base }, towns, competitors: all.slice(0, 20), dropped };
+  return { t: new Date().toISOString(), keyword, home: { lat: home.lat, lng: home.lng, label: base }, reachKm: reach, towns, competitors: all.slice(0, 20), dropped };
 }
 
 /** Plain-English lines about where a business shows up, for the list under the map. */
@@ -173,7 +222,9 @@ export function areaSummary(a) {
   const read = a.towns.filter((t) => t.read), shown = read.filter((t) => t.rank);
   const top3 = shown.filter((t) => t.rank <= 3);
   const far = shown.filter((t) => t.otherState || t.otherCounty);
+  const beyond = shown.filter((t) => t.ring);
   return {
+    beyond: beyond.length ? `Found you further out too: ${beyond.map((t) => `${t.label} #${t.rank}`).join(", ")}` : "",
     headline: read.length ? `You show up in ${shown.length} of ${read.length} towns${top3.length ? `, top 3 in ${top3.length}` : ""}` : "Google Maps couldn't be read",
     far: far.map((t) => `${t.label}${t.otherState ? " (another state)" : t.county ? ` (${t.county})` : ""}: #${t.rank}`),
   };

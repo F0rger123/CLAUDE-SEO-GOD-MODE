@@ -1001,16 +1001,20 @@ async function trackRival(of, origin, name) {
   toast(`Tracking ${name || hostOf(origin)} as a competitor`);
 }
 
-/** A town's rank on Google Maps, as a badge: #1–3 green, #4–10 amber, lower or not in the top 20 red. */
-const rankBadge = (t) => !t.read ? `<span class="rankb s-none">not read</span>` : t.rank ? `<span class="rankb ${t.rank <= 3 ? "s-pass" : t.rank <= 10 ? "s-part" : "s-fail"}">#${t.rank}</span>` : `<span class="rankb s-fail">not in top ${t.count || 20}</span>`;
+/** A town's rank on Google Maps, as a badge: #1–3 green, #4–10 amber, lower or not in the list red. */
+const rankBadge = (t) => !t.read ? `<span class="rankb s-none">not read</span>` : t.rank ? `<span class="rankb ${t.rank <= 3 ? "s-pass" : t.rank <= 10 ? "s-part" : "s-fail"}">#${t.rank}</span>` : `<span class="rankb s-fail">not in top ${t.count || 40}</span>`;
 const townTag = (t) => t.home ? "your town" : t.otherState ? `${t.state}, another state` : t.otherCounty && t.county ? t.county : t.km ? `${t.km} km` : "";
+/** Which search found it, when it wasn't the main one; or how many searches were tried when none did. */
+const townFound = (t, kw) => t.rank && t.q && t.q !== `${kw} ${t.label}` ? ` · found with “${t.q}”`
+  : !t.rank && t.tried?.length > 1 ? ` · ${t.tried.length} searches tried` : "";
 /** Where a business shows up, town by town: its own county first, then the towns across a county or state line. */
 function areaTowns(a) {
   const sum = areaSummary(a);
-  const row = (t) => `<div class="ba-row town"><span class="nm"><b>${esc(t.label)}</b><small>${esc(townTag(t))}${t.above?.length ? ` · ${t.rank ? "above you" : "top"}: ${t.above.map(esc).join(", ")}` : ""}</small></span>${rankBadge(t)}</div>`;
+  const row = (t) => `<div class="ba-row town"><span class="nm"><b>${esc(t.label)}</b><small>${esc(townTag(t))}${t.ring ? " · further out" : ""}${esc(townFound(t, a.keyword))}${t.above?.length ? ` · ${t.rank ? "above you" : "top"}: ${t.above.map(esc).join(", ")}` : ""}</small></span>${rankBadge(t)}</div>`;
   const sort = (xs) => [...xs].sort((x, y) => (x.rank || 99) - (y.rank || 99) || x.km - y.km);
   const near = a.towns.filter((t) => t.home || (!t.otherCounty && !t.otherState)), far = a.towns.filter((t) => !near.includes(t));
-  return `<p class="lede"><b>${esc(sum.headline)}</b> for “${esc(a.keyword)}” on Google Maps. Each town is a search made from there, the way customers in that town search.</p>
+  return `<p class="lede"><b>${esc(sum.headline)}</b> for “${esc(a.keyword)}” on Google Maps. Each town is a search made from there, the way customers in that town search. Where the main search misses you, your category, services and “near” searches are tried too, and the best spot counts.</p>
+    ${sum.beyond ? `<p class="verdict">${esc(sum.beyond)}.</p>` : ""}
     <h2 class="sec">Your area <small>${esc(near[0]?.county || "your county")}</small></h2><div class="ba-list">${sort(near).map(row).join("")}</div>
     ${far.length ? `<h2 class="sec">Other counties and states <small>${far.filter((t) => t.rank).length} of ${far.length} show you</small></h2>
       <p class="unknowns">Customers searching from these towns${far.some((t) => t.rank) ? " can find you too" : " don't see you yet"}.</p><div class="ba-list">${sort(far).map(row).join("")}</div>` : ""}`;
@@ -1031,7 +1035,7 @@ function findCompetitors(o) {
   const ask = () => {
     const prev = S.data.get("area:" + o);
     box.innerHTML = `<div class="sheethead"><h2 id="sheettitle" class="q">Scan ${esc(s.name)}'s area?</h2><button id="fclose" class="linkish">Not now</button></div>
-      <p class="lede">Searches Google Maps in about 10 towns around you, including across county and state lines, the way customers there search. Shows where you rank in each, and rates the competitors that show up.</p>
+      <p class="lede">Searches Google Maps in about 10 towns around you, including across county and state lines, the way customers there search. Where you show up at the edge, it keeps going further out. Shows where you rank in each, and rates the competitors that show up.</p>
       <form id="fform">${bizFields(b, "f")}<div class="field"><label for="fkw">Search for</label><input id="fkw" class="search" placeholder="roofing contractor" value="${esc(prev?.keyword || b.category || "")}"></div>
       <div class="btns stack"><button id="fgo" class="primary needsweb">Scan the area</button></div></form>`;
     $("fclose").onclick = close;
@@ -1039,7 +1043,7 @@ function findCompetitors(o) {
       e.preventDefault();
       const biz = readBiz(o, "f"), keyword = $("fkw").value.trim() || biz.category;
       await saveBizInfo(o, biz);
-      box.innerHTML = `<div class="sheethead"><h2 id="sheettitle" class="q">Scanning the area…</h2><button class="stopjob linkish">Stop</button></div>${scanBox("Searching Google Maps town by town", "fprog", "Starting…", "About 10 searches, then rates the top competitors' websites. Takes a few minutes; you can close this or leave the app: the results are saved with the site.", false)}`;
+      box.innerHTML = `<div class="sheethead"><h2 id="sheettitle" class="q">Scanning the area…</h2><button class="stopjob linkish">Stop</button></div>${scanBox("Searching Google Maps town by town", "fprog", "Starting…", "About 10 towns (more if you show up at the edge), up to 3 searches each, then rates the top competitors' websites. Takes a few minutes; you can close this or leave the app: the results are saved with the site.", false)}`;
       const progress = (t) => { const el = $("fprog"); if (el) el.textContent = t; };
       S.areaRunning = o;
       await keepRunning(`Scanning ${biz.name}'s area`, "Keeps going in the background. This goes away when it's done.");

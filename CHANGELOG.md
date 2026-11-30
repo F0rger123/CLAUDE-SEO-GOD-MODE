@@ -1,5 +1,12 @@
 # Changelog
 
+## 2.3.1 (2026-11-30): area scan finds every town you rank in
+
+- A town the main Maps search misses is searched again the other ways customers search (the business's Google category, its main service, "<keyword> near <town>"). The best spot counts, and the town shows which search found it.
+- When the business shows up in the outer towns, the scan keeps going outward in rings (up to about 130 km, across state lines) until a ring no longer shows it. Those towns are marked "further out".
+- Maps lists are read to 40 results, and a list counts as finished only after two scrolls add nothing or at its end line, so a slow list no longer cuts a rank off.
+- New test: `extension/tests/areascan.test.mjs`, run in CI with the accuracy tests.
+
 ## Unreleased (2026-11-29): phone app audit fixes, prospecting, weekly check, widget, report pictures
 
 - **Prospect tab (phone):** pick a trade and a town; the app lists the businesses Google Maps shows there, weakest first: no website (confirmed by opening each one's Google page), a weak website score, few reviews or a low rating. Each comes with a short message to send them, built only from what was found, plus Call, Maps and Add as client.

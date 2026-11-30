@@ -44,6 +44,10 @@ jobs:
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
           node-version: "22"
+      - name: Library tests (accuracy, area scan)
+        run: |
+          node extension/tests/accuracy.test.mjs
+          node extension/tests/areascan.test.mjs
       - name: Install Playwright Chromium
         run: |
           npm i --no-save playwright@1
