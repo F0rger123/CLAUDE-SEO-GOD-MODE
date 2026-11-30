@@ -153,6 +153,14 @@ public class MainActivity extends BridgeActivity {
         if (text != null && !text.trim().isEmpty()) shared = text.trim();
     }
 
+    // Keep the app's page and the search window running while the app is in the background: a scan goes on with the
+    // screen off (the foreground service keeps the app alive; this keeps its pages' timers going).
+    @Override
+    public void onPause() {
+        super.onPause();
+        if (bridge != null && bridge.getWebView() != null) { bridge.getWebView().onResume(); bridge.getWebView().resumeTimers(); }
+    }
+
     @Override
     protected void onNewIntent(Intent intent) {
         super.onNewIntent(intent);
@@ -200,9 +208,17 @@ const pkgDir = join(res, "java", "com", "theagencyzero", "seogodmode");
 // The app's own plugin: what was shared into it, and what the widget shows.
 writeFileSync(join(pkgDir, "SgmNativePlugin.java"), `package com.theagencyzero.seogodmode;
 
+import android.app.Notification;
+import android.app.NotificationChannel;
+import android.app.NotificationManager;
+import android.app.PendingIntent;
 import android.appwidget.AppWidgetManager;
 import android.content.ComponentName;
 import android.content.Context;
+import android.content.Intent;
+import android.os.Build;
+import android.os.Handler;
+import android.os.Looper;
 import com.getcapacitor.JSObject;
 import com.getcapacitor.Plugin;
 import com.getcapacitor.PluginCall;
@@ -211,6 +227,47 @@ import com.getcapacitor.annotation.CapacitorPlugin;
 
 @CapacitorPlugin(name = "SgmNative")
 public class SgmNativePlugin extends Plugin {
+    private static final String JOBS = "sgm_jobs";
+    private final Handler main = new Handler(Looper.getMainLooper());
+
+    /** Wait, timed by Android: the page's own timers are throttled to about one a minute with the screen off. */
+    @PluginMethod
+    public void nap(PluginCall call) {
+        long ms = Math.max(0, call.getInt("ms", 0));
+        main.postDelayed(call::resolve, ms);
+    }
+
+    /** Redraw the running job's notification: what it's doing, a progress bar and the time left. */
+    @PluginMethod
+    public void progress(PluginCall call) {
+        Context c = getContext();
+        NotificationManager nm = (NotificationManager) c.getSystemService(Context.NOTIFICATION_SERVICE);
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && nm.getNotificationChannel(JOBS) == null) {
+            NotificationChannel ch = new NotificationChannel(JOBS, "Running scans", NotificationManager.IMPORTANCE_LOW);
+            ch.setDescription("Progress of a scan while it runs");
+            ch.setShowBadge(false);
+            nm.createNotificationChannel(ch);
+        }
+        int pct = call.getInt("pct", -1);
+        String left = call.getString("left", "");
+        Intent open = new Intent(c, MainActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_SINGLE_TOP);
+        PendingIntent tap = PendingIntent.getActivity(c, 7101, open, PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
+        int icon = c.getResources().getIdentifier("ic_stat_sgm", "drawable", c.getPackageName());
+        Notification.Builder b = Build.VERSION.SDK_INT >= Build.VERSION_CODES.O ? new Notification.Builder(c, JOBS) : new Notification.Builder(c);
+        b.setContentTitle(call.getString("title", "Working"))
+            .setContentText(call.getString("text", ""))
+            .setStyle(new Notification.BigTextStyle().bigText(call.getString("text", "")))
+            .setSmallIcon(icon != 0 ? icon : c.getApplicationInfo().icon)
+            .setContentIntent(tap)
+            .setOngoing(true)
+            .setOnlyAlertOnce(true)
+            .setCategory(Notification.CATEGORY_PROGRESS)
+            .setProgress(100, Math.max(0, Math.min(100, pct)), pct < 0);
+        if (left != null && !left.isEmpty()) b.setSubText(left);
+        if (pct >= 0) b.setShowWhen(false);
+        try { nm.notify(call.getInt("id", 4711), b.build()); } catch (SecurityException e) { /* notifications are off */ }
+        call.resolve();
+    }
 
     @PluginMethod
     public void takeShared(PluginCall call) {

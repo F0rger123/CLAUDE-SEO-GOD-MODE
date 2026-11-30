@@ -19,6 +19,7 @@
  *    business's score; a report picture (before, or before and after) goes to a client in one tap (report.js).
  * Everything is saved on the phone first and synced only if sync is on.
  */
+import { setSleep } from "./lib/map.js";
 import { cleanCode, EPOCH, makeCloud, newCode, siteFromRow, siteRow } from "./lib/cloud.js";
 import { qrSvg } from "./lib/qr.js";
 import { lineChart } from "./lib/track.js";
@@ -31,7 +32,7 @@ import { addReading } from "./lib/track.js";
 import { OFF_PAGE } from "./lib/breakdown.js";
 import { rateSite } from "./lib/siterate.js";
 import { SB_URL } from "./lib/cloud.js";
-import { askChatGPT, cancelBrowse, canKeepRunning, canLiveUpdate, canScan, canSearch, canWidget, haptic, installNativeFetch, isNative, keepRunning, keptRunning, liveApply, onBack, liveDownload, liveReady, newerBuild, notify, onNotificationTap, onShared, scanQR, searchGoogle, searchMaps, setWidget, shareImage, stopAll, stopKeepRunning, weeklyReminder } from "./native.js";
+import { askChatGPT, cancelBrowse, canKeepRunning, canLiveUpdate, canScan, canSearch, canWidget, haptic, installNativeFetch, isNative, jobNotice, keepRunning, nap, keptRunning, liveApply, onBack, liveDownload, liveReady, newerBuild, notify, onNotificationTap, onShared, scanQR, searchGoogle, searchMaps, setWidget, shareImage, stopAll, stopKeepRunning, weeklyReminder } from "./native.js";
 import { findProspects, pitchText } from "./prospect.js";
 import { reportImage } from "./report.js";
 import { readChat } from "./readers.js";
@@ -85,6 +86,8 @@ const allData = async () => { const d = await dbp; return new Promise((res, rej)
   c.onerror = () => rej(c.error);
 }); };
 
+// Map lookups wait between calls with the app's native timer, so they keep pace with the screen off.
+setSleep(nap);
 const S = { sites: new Map(), data: new DataMap(), cursor: { sites: EPOCH, data: EPOCH }, tab: "sites", open: null, lastSync: 0, error: null, busy: false,
   // Changes saved here but not sent yet: site rows by origin, and data keys.
   pending: { sites: {}, keys: [] }, scanning: null, lookup: null };
@@ -477,6 +480,19 @@ function scoreBoxes(p, prev = null, fresh = false) {
   const d = p?.overall != null && prev?.overall != null ? p.overall - prev.overall : null;
   return `<div class="scorebox${fresh ? " fresh" : ""}"><div class="big">${ring(p?.overall, "lg")}<span>Overall${d ? ` <i class="delta ${d > 0 ? "up" : "down"}">${d > 0 ? "+" : ""}${d}</i>` : ""}</span></div><div class="three">${[["SEO", p?.seo], ["AEO", p?.aeo], ["GEO", p?.geo]].map(([k, n]) => `<div>${ring(n)}<span>${k}</span></div>`).join("")}</div></div>`;
 }
+/** The time left on a job, from how long its steps took so far: "About 6 min left". Empty until two steps are done. */
+function timeLeft(t0, done, total) {
+  if (!total || done < 2 || done >= total) return "";
+  const min = Math.round(((Date.now() - t0) / done) * (total - done) / 60000);
+  return min < 1 ? "Less than a minute left" : min >= 90 ? `About ${Math.round(min / 60)} h left` : `About ${min} min left`;
+}
+/** A progress bar with the time left under it (ids id + "bar" and id + "left"); filled in place by paintBar. */
+const jobBar = (id) => `<div class="jobbar" aria-hidden="true"><i id="${id}bar"></i></div><small class="jobleft" id="${id}left">Working out the time left…</small>`;
+function paintBar(id, pct, left) {
+  const bar = $(id + "bar"), l = $(id + "left");
+  if (bar) bar.style.width = (pct >= 0 ? pct : 3) + "%";
+  if (l) l.textContent = left || "Working out the time left…";
+}
 const scanBox = (title, id, text, sub = "", stop = true) => `<div class="scanbox"><span class="sweep" aria-hidden="true"></span><div><b>${title}</b><p id="${id}">${esc(text)}</p>${sub ? `<small>${sub}</small>` : ""}</div>${stop ? `<button class="stopjob linkish">Stop</button>` : ""}<i class="scanbar" aria-hidden="true"></i></div>`;
 
 // ------------------------------------------------------------------ rating a website: the scan stage
@@ -511,6 +527,8 @@ function scanStage(me) {
   </section>`;
 }
 function paintScan(me) {
+  const pct = stagePct(me);
+  jobNotice({ text: me.text, pct, left: timeLeft(me.t0, pct, 100) });
   if (!$("stage")) return;
   $("scanprog").textContent = me.text;
   $("stpages").textContent = me.pages;
@@ -727,7 +745,7 @@ async function prospect(trade, town) {
   if (S.job) return notice(`${esc(S.job.label)} is still running. Wait for it to finish, or press Stop.`);
   S.prospectPre = { trade, town };
   S.prospecting = { text: "Starting…" }; render();
-  const progress = (t) => { if (!t || !S.prospecting) return; S.prospecting.text = t; const el = $("pprog"); if (el) el.textContent = t; };
+  const progress = (t) => { if (!t || !S.prospecting) return; S.prospecting.text = t; jobNotice({ text: t }); const el = $("pprog"); if (el) el.textContent = t; };
   await keepRunning(`Finding ${trade} in ${town}`, "Keeps going in the background. This goes away when it's done.");
   try {
     const r = await withBrowser(`Prospecting ${trade} in ${town}`, (job) => stoppable(findProspects({ trade, town, alive: job.alive, onProgress: progress,
@@ -959,6 +977,7 @@ async function auditSite(o, { auto = false } = {}) {
     a.text = text;
     const i = AUDIT_STEPS.findIndex(([, , re], k) => k >= (a.step ?? 0) && re.test(text));
     if (i > a.step) a.step = i;
+    jobNotice({ text, pct: (100 * a.step) / AUDIT_STEPS.length, left: timeLeft(a.t0, a.step, AUDIT_STEPS.length) });
     const box = $("bastatus");
     if (box && S.open === o) box.outerHTML = auditProgress(o);
   };
@@ -1043,8 +1062,16 @@ function findCompetitors(o) {
       e.preventDefault();
       const biz = readBiz(o, "f"), keyword = $("fkw").value.trim() || biz.category;
       await saveBizInfo(o, biz);
-      box.innerHTML = `<div class="sheethead"><h2 id="sheettitle" class="q">Scanning the area…</h2><button class="stopjob linkish">Stop</button></div>${scanBox("Searching Google Maps town by town", "fprog", "Starting…", "About 10 towns (more if you show up at the edge), up to 3 searches each, then rates the top competitors' websites. Takes a few minutes; you can close this or leave the app: the results are saved with the site.", false)}`;
-      const progress = (t) => { const el = $("fprog"); if (el) el.textContent = t; };
+      box.innerHTML = `<div class="sheethead"><h2 id="sheettitle" class="q">Scanning the area…</h2><button class="stopjob linkish">Stop</button></div>${scanBox("Searching Google Maps town by town", "fprog", "Starting…", "About 10 towns (more if you show up at the edge), up to 3 searches each, then rates the top competitors' websites. Keeps going with the screen off or the app closed: the notification shows how far along it is, and the results are saved with the site.", false)}${jobBar("fprog")}`;
+      const t0 = Date.now();
+      let lastP = null;
+      const progress = (t, p = lastP) => {
+        lastP = p;
+        const pct = p?.total ? Math.min(99, (100 * p.done) / p.total) : -1, left = p ? timeLeft(t0, p.done, p.total) : "";
+        const el = $("fprog"); if (el) el.textContent = t;
+        paintBar("fprog", pct, left);
+        jobNotice({ text: t, pct, left });
+      };
       S.areaRunning = o;
       await keepRunning(`Scanning ${biz.name}'s area`, "Keeps going in the background. This goes away when it's done.");
       try {
@@ -1115,7 +1142,7 @@ function areaPicker(o, res, owner = {}) {
 /** Check a site's keywords on Google from the phone, record positions for every tracked site, and update its report. */
 async function checkKeywords(o) {
   if (S.checking) return;
-  const s = S.sites.get(o), progress = (text) => { S.checking.text = text; const el = $("checkprog"); if (el) el.textContent = text; };
+  const s = S.sites.get(o), progress = (text) => { S.checking.text = text; jobNotice({ text }); const el = $("checkprog"); if (el) el.textContent = text; };
   if (S.job) return notice(`${esc(S.job.label)} is still running. Wait for it to finish, or press Stop.`);
   S.checking = { origin: o, text: "Opening Google…" };
   render();
@@ -1340,7 +1367,7 @@ function bindAI(s, all) {
 }
 async function askAI(s, all) {
   if (S.asking) return;
-  const progress = (text) => { if (!text) return; S.asking.text = text; const el = $("askprog"); if (el) el.textContent = text; };
+  const progress = (text) => { if (!text) return; S.asking.text = text; jobNotice({ text }); const el = $("askprog"); if (el) el.textContent = text; };
   if (S.job) return notice(`${esc(S.job.label)} is still running. Wait for it to finish, or press Stop.`);
   S.asking = { origin: s.origin, text: "Opening ChatGPT…" };
   render();

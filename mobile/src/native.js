@@ -98,6 +98,18 @@ export async function scanQR() {
 export const canSearch = () => !!globalThis.sgmTestBrowse || has("InAppBrowser");
 
 /**
+ * Wait ms. On the phone the wait is timed by Android, not the page: with the screen off or the app in the background,
+ * Android throttles the page's own timers to about one a minute, which stalled long jobs. Falls back to setTimeout
+ * (in a browser, or an older app without the native timer).
+ */
+export function nap(ms) {
+  const web = () => new Promise((r) => setTimeout(r, ms));
+  return has("SgmNative") && !globalThis.sgmTestBrowse ? cap.nativePromise("SgmNative", "nap", { ms: Math.max(0, Math.round(ms)) }).catch(web) : web();
+}
+/** Run fn after ms (with nap); returns a function that cancels it. */
+function after(ms, fn) { let live = true; nap(ms).then(() => live && fn()); return () => { live = false; }; }
+
+/**
  * Open each job's page in a browser window shown on screen, one at a time a few seconds apart, and read it with
  * `read` (run inside the page; may be async). accept(value) says "done", "wait" (keep the page, read again on the next
  * load) or "blocked" (a robot check or sign-in: you deal with it in the window). It never tries to get past one.
@@ -112,8 +124,9 @@ async function browse(jobs, read, { title, accept, blockedText, headers, revealA
   // Stop (the app's Stop button): close the window and end the job with what it has so far.
   cancelNow = () => { closed = true; wake?.(null); browser.close().catch(() => {}); };
   const code = `Promise.resolve((${typeof read === "string" ? read : String(read)})()).then((v) => window.mobileApp.postMessage({ detail: { value: v } }))`;
+  const run = () => browser.executeScript({ code }).catch(() => {});
   const handles = await Promise.all([
-    browser.addListener("browserPageLoaded", () => setTimeout(() => browser.executeScript({ code }).catch(() => {}), 700)),
+    browser.addListener("browserPageLoaded", () => after(700, run)),
     browser.addListener("messageFromWebview", (e) => wake?.(e.detail?.value)),
     browser.addListener("closeEvent", () => { closed = true; wake?.(null); }),
   ]);
@@ -123,14 +136,17 @@ async function browse(jobs, read, { title, accept, blockedText, headers, revealA
   const reveal = (why) => { if (shown || closed) return; shown = true; browser.show().catch(() => {}); onReveal(why); };
   const conceal = () => { if (!shown) return; shown = false; browser.hide().catch(() => {}); onReveal(null); };
   const one = (url, first) => new Promise((resolve) => {
-    const done = (v) => { clearTimeout(timer); clearTimeout(slow); wake = null; conceal(); resolve(v); };
-    const timer = setTimeout(() => done(null), timeout);
-    const slow = revealAfter ? setTimeout(() => reveal(blockedText), revealAfter) : null;
+    let over = false;
+    const done = (v) => { if (over) return; over = true; timer(); slow(); wake = null; conceal(); resolve(v); };
+    const timer = after(timeout, () => done(null));
+    const slow = revealAfter ? after(revealAfter, () => reveal(blockedText)) : () => {};
     wake = (v) => {
       if (closed || !v) return done(null);
       const a = accept(v);
       if (a === "blocked") { onProgress(blockedText); reveal(blockedText); }
       else if (a === "done") done(v);
+      // again: read the same page once more shortly (Maps adding results as the list scrolls).
+      else if (a === "again") after(1300, run);
     };
     (first ? browser.openWebView({ url, title, isPresentAfterPageLoad: false, hidden: true, invisibilityMode: "FAKE_VISIBLE", toolbarType: "compact",
       toolbarColor: "#000000", toolbarTextColor: "#FFFFFF", ...(headers ? { headers } : {}) }) : browser.setUrl({ url })).catch(() => done(null));
@@ -138,7 +154,7 @@ async function browse(jobs, read, { title, accept, blockedText, headers, revealA
   const out = [];
   try {
     for (const [i, job] of jobs.entries()) {
-      if (i) await new Promise((r) => setTimeout(r, 2500 + Math.random() * 1500));
+      if (i) await nap(2500 + Math.random() * 1500);
       if (closed) break;
       onProgress(job.label);
       const value = await one(job.url, i === 0);
@@ -172,23 +188,28 @@ export async function searchGoogle(qs, read, onProgress, onReveal) {
 /** A business on Google Maps (the full profile: hours, photos, claim status). read: readGoogle. Returns its page read. */
 export async function searchMaps(q, read, onProgress, onReveal, { list = false } = {}) {
   if (globalThis.sgmTestBrowse) return (await globalThis.sgmTestBrowse("maps", [q]))[0]?.value || null;
-  // Maps fills the place in after the page loads: read again for up to 10 seconds until it's there. With list, a
-  // list of results is scrolled until it holds 40 (Maps loads more as it scrolls), or stops growing.
+  // Maps fills the place in after the page loads: the page is read again (every 1.3 seconds, timed by the app, so it
+  // keeps going with the screen off) until it's there. With list, each read also scrolls the list to load more, until it
+  // holds 40, reaches its "end of the list" line, or two scrolls add nothing.
   // Built as text (it runs inside the Maps window), so the app itself never needs eval.
-  // Maps can be slow to add the next results, so the list counts as finished only after two scrolls add nothing, or
-  // at its "end of the list" line.
-  const waitRead = `async function () { let n = -1, still = 0; for (let i = 0; i < 34; i++) { const r = (${read})();
-    if (r.blocked || r.business || i === 33) return r;
-    if (r.places?.length) { const f = document.querySelector('[role="feed"]');
-      if (!${list} || r.places.length >= 40 || /end of the list/i.test(f?.textContent || "")) return r;
-      still = r.places.length === n ? still + 1 : 0; if (still >= 2) return r; n = r.places.length;
-      if (f) f.scrollTop = f.scrollHeight; await new Promise((s) => setTimeout(s, 1300)); continue; }
-    await new Promise((s) => setTimeout(s, 500)); } }`;
+  const once = `function () { const r = (${read})(); const f = document.querySelector('[role="feed"]');
+    if (r && r.places?.length && f) { r.end = /end of the list/i.test(f.textContent || ""); f.scrollTop = f.scrollHeight; } return r; }`;
+  let reads = 0, n = -1, still = 0;
+  const settle = (v) => {
+    if (v.blocked) return "blocked";
+    if (v.kind !== "maps") return "wait";
+    reads++;
+    if (v.business || reads >= 34) return "done";
+    if (!v.places?.length) return "again";
+    if (!list || v.places.length >= 40 || v.end) return "done";
+    still = v.places.length === n ? still + 1 : 0; n = v.places.length;
+    return still >= 2 ? "done" : "again";
+  };
   // English, United States, not personalised: the same results for everyone (like the extension's searches).
   const url = /^https?:/.test(q) ? q : "https://www.google.com/maps/search/" + encodeURIComponent(q) + "?hl=en&gl=us";
-  const got = await browse([{ q, url, label: /^https?:/.test(q) ? "Opening your Google profile…" : `Finding “${q}” on Google Maps…` }], waitRead,
+  const got = await browse([{ q, url, label: /^https?:/.test(q) ? "Opening your Google profile…" : `Finding “${q}” on Google Maps…` }], once,
     { title: "Google Maps: solve the check, then this hides again", onProgress, onReveal, headers: { "User-Agent": DESKTOP_UA }, blockedText: "Google is asking for a robot check. Solve it in the window and the check carries on.",
-      accept: (v) => (v.blocked ? "blocked" : v.kind === "maps" ? "done" : "wait") });
+      accept: settle });
   return got[0]?.value || null;
 }
 
@@ -224,17 +245,29 @@ let jobs = 0;
  * app a few seconds after it leaves the screen. Asks for notification permission once (the job runs either way).
  * Pair every call with stopKeepRunning().
  */
+let jobTitle = "";
 export async function keepRunning(title, body) {
   if (!canKeepRunning || ++jobs > 1) return;
+  jobTitle = title;
   try {
     const p = await cap.nativePromise("ForegroundService", "checkPermissions");
     if (p?.display !== "granted") await cap.nativePromise("ForegroundService", "requestPermissions").catch(() => {});
     await cap.nativePromise("ForegroundService", "startForegroundService", { id: FG, title, body, smallIcon: "ic_stat_sgm", silent: true, serviceType: DATA_SYNC });
   } catch {}
 }
-// No updating the running notification: the plugin's update restarts the service without the call Android requires
-// within seconds, and Android then closes the app. The notification stays as started; another says when it's done.
+// Not the plugin's update (it restarts the service without the call Android requires within seconds, and Android then
+// closes the app): the app's own plugin redraws the same notification with a progress bar and the time left.
 export const stopKeepRunning = () => { jobs = Math.max(0, jobs - 1); if (!jobs) stopAll(); };
+let lastNotice = 0;
+/**
+ * Show a running job's progress in its notification: what it's doing, a bar (pct 0–100, or -1 while unknown) and the
+ * time left. At most once a second; only while a job keeps the app running.
+ */
+export function jobNotice({ title = jobTitle, text, pct = -1, left = "" }, force = false) {
+  if (!jobs || !has("SgmNative") || (!force && Date.now() - lastNotice < 1000)) return;
+  lastNotice = Date.now();
+  cap.nativePromise("SgmNative", "progress", { id: FG, title, text: text || "", pct: Math.round(pct), left }).catch(() => {});
+}
 /** Whether a job is keeping the app running. */
 export const keptRunning = () => jobs > 0;
 /** Stop the service whatever is counted (a service left over from before the app was reopened). */

@@ -96,19 +96,29 @@ export function sameTrade(category, words) {
 /**
  * Run the area scan. searchMaps(q) returns readGoogle() of a Google Maps search (a list in .places, or one place in
  * .business). rate(origin) rates a website ({ scores }). Returns { t, keyword, home, towns, competitors, dropped }.
+ * onProgress(text, { done, total }): steps done and an estimate of all steps (a Maps search is 1, a website rating 3),
+ * for a progress bar and the time left. The total grows when the scan goes further out.
  */
 export async function scanArea({ biz, keyword, searchMaps, rate = null, maxTowns = 10, radiusKm = 50, maxRated = 6, tries = 3, maxRings = 2, ringTowns = 6, onProgress = () => {} }) {
   keyword = (keyword || biz.category || "").trim();
   if (!keyword) throw new Error("Add what the business does (for example: roofing contractor) first.");
   const base = (biz.locations || [])[0] || biz.city || "";
   if (!base) throw new Error("Add the town the business is in first.");
-  onProgress(`Finding ${base} on the map…`);
+  // Steps: each Maps search, and each website rated (about three searches' time). A town not searched yet counts as
+  // the average searches a town has taken so far (2 before any).
+  let done = 0, searchesDone = 0, townsDone = 0, ratePlan = rate ? maxRated : 0, rateDone = 0;
+  const say = (text) => {
+    const left = towns.length - townsDone, per = townsDone ? searchesDone / townsDone : 2;
+    onProgress(text, { done, total: Math.max(done + 1, Math.round(searchesDone + left * per + (ratePlan - rateDone) * 3 + (inTown || 0))) });
+  };
+  let towns = [], inTown = 0;
+  onProgress(`Finding ${base} on the map…`, { done: 0, total: 0 });
   const home = await geocode(base);
   if (!home) throw new Error(`Couldn't find ${base} on the map. Write it as "Town, ST".`);
   const state = base.match(/,\s*([A-Z]{2})\b/)?.[1] || "";
 
   // The towns: home, the areas it serves, then the biggest towns around, spread out.
-  onProgress("Finding the towns around you…");
+  onProgress("Finding the towns around you…", { done: 0, total: 0 });
   const served = [];
   for (const a of (biz.areas || []).filter((x) => !/county|region|state|^[A-Z]{2}$/i.test(x)).slice(0, 3)) {
     const g = await geocode(/,\s*[A-Z]{2}\b/.test(a) || !state ? a : `${a}, ${state}`).catch(() => null);
@@ -116,7 +126,6 @@ export async function scanArea({ biz, keyword, searchMaps, rate = null, maxTowns
   }
   const around = await townsAround(home, radiusKm).catch(() => []);
   const picked = spread(around, maxTowns, [{ name: base.split(",")[0].trim(), lat: home.lat, lng: home.lng, km: 0, pop: 1e7, home: true }, ...served]);
-  const towns = [];
   // Each town's county and state, so a result across a line stands out.
   const addTowns = async (list, ring) => {
     for (const t of list) {
@@ -134,8 +143,9 @@ export async function scanArea({ biz, keyword, searchMaps, rate = null, maxTowns
     let best = null;
     t.tried = [];
     for (const [j, q] of qs.entries()) {
-      onProgress(`Searching Google Maps for “${q}” (town ${n} of ${towns.length}${j ? `, search ${j + 1}` : ""})…`);
+      say(`Searching Google Maps for “${q}” (town ${n} of ${towns.length}${j ? `, search ${j + 1}` : ""})…`);
       const r = await searchMaps(q).catch(() => null);
+      done++; searchesDone++; inTown = 0;
       const places = r?.places?.length ? r.places : r?.business ? [{ ...r.business, position: 1 }] : [];
       // Read only when places (or the one place) were really read: a list that couldn't be parsed is unknown, not 0.
       const read = !!(r && !r.blocked && (r.places?.length || r.business));
@@ -158,6 +168,7 @@ export async function scanArea({ biz, keyword, searchMaps, rate = null, maxTowns
       if (best.mine && best.mine.position <= 3) break; // top 3 already: no other search can do much better
       if (j === 0 && !read) break;                      // Maps couldn't be read (a robot check): don't hammer it
     }
+    townsDone++;
     t.q = best.q; t.read = best.read; t.count = best.read ? best.places.length : null;
     t.rank = best.mine ? best.mine.position : null;
     t.ahead = best.places.filter((p) => !isMe(p, biz) && (!best.mine || p.position < best.mine.position)).map((p) => p.name);
@@ -174,7 +185,7 @@ export async function scanArea({ biz, keyword, searchMaps, rate = null, maxTowns
     const toward = outer.filter((t) => edge.some((e) => distanceKm(e, t) <= 40));
     const ringPicked = spread(toward.length >= 3 ? toward : outer, towns.length + ringTowns, towns).slice(towns.length);
     if (!ringPicked.length) break;
-    onProgress(`You show up at the edge: searching ${ringPicked.length} towns further out…`);
+    say(`You show up at the edge: searching ${ringPicked.length} towns further out…`);
     const from = towns.length;
     await addTowns(ringPicked, ring);
     for (let i = from; i < towns.length; i++) await searchTown(towns[i], i + 1);
@@ -208,9 +219,11 @@ export async function scanArea({ biz, keyword, searchMaps, rate = null, maxTowns
   // Rate the top competitors' websites.
   if (rate) {
     const toRate = all.filter((c) => c.origin && !sameDomain(c.origin, biz.origin || "")).slice(0, maxRated);
+    ratePlan = toRate.length;
     for (const [i, c] of toRate.entries()) {
-      onProgress(`Rating ${c.name}'s website (${i + 1} of ${toRate.length})…`);
+      say(`Rating ${c.name}'s website (${i + 1} of ${toRate.length})…`);
       const r = await rate(c.origin).catch(() => null);
+      done += 3; rateDone++;
       if (r?.scores) { c.scores = { overall: r.scores.overall, seo: r.scores.seo, aeo: r.scores.aeo, geo: r.scores.geo }; c.rated = r; }
     }
   }

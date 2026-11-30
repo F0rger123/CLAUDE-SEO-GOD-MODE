@@ -9,10 +9,15 @@ const NOMINATIM = "https://nominatim.openstreetmap.org/search?format=jsonv2&limi
 let L = null, map = null, lastLookup = 0, drawing = 0;
 
 /** Coordinates for an address, or null. At most one lookup a second, as OpenStreetMap asks. */
+// How to wait between lookups. The phone app swaps in a native timer: with the screen off, Android throttles the
+// page's own timers to about one a minute, which made a 16-town scan take a quarter of an hour.
+let sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+export const setSleep = (fn) => { sleep = fn; };
+
 export async function geocode(address) {
   const wait = lastLookup + 1100 - Date.now();
   // Android pauses timers while the app is in the background, so there a short wait is counted out instead.
-  if (wait > 0) { if (typeof document !== "undefined" && document.hidden) { const end = Date.now() + wait; while (Date.now() < end); } else await new Promise((r) => setTimeout(r, wait)); }
+  if (wait > 0) await sleep(wait);
   lastLookup = Date.now();
   const res = await fetch(NOMINATIM + encodeURIComponent(address), { headers: { "Accept-Language": "en", "User-Agent": "SEOGodMode/1.0 (theagencyzero.com)" } });
   if (!res.ok) throw new Error(`Address lookup failed (${res.status})`);
@@ -23,7 +28,7 @@ export async function geocode(address) {
 /** The county and state at a point ({ county, state: "PA" }), or null. Same one-a-second limit as geocode. */
 export async function placeOf(lat, lng) {
   const wait = lastLookup + 1100 - Date.now();
-  if (wait > 0) await new Promise((r) => setTimeout(r, wait));
+  if (wait > 0) await sleep(wait);
   lastLookup = Date.now();
   const res = await fetch(`https://nominatim.openstreetmap.org/reverse?format=jsonv2&zoom=10&lat=${lat}&lon=${lng}`, { headers: { "Accept-Language": "en", "User-Agent": "SEOGodMode/1.0 (theagencyzero.com)" } });
   if (!res.ok) return null;

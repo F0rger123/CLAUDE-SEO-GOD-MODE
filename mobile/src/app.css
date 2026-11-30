@@ -329,3 +329,8 @@ button.copied { background: var(--pass); border-color: var(--pass); color: #fff;
   *, *::before, *::after { animation-duration: .001ms !important; animation-iteration-count: 1 !important; animation-delay: 0s !important; transition-duration: .001ms !important; }
   .st-beam { display: none; }
 }
+
+/* ---- A long job's bar and the time left (area scan) */
+.jobbar { height: 8px; margin: 10px 0 6px; border-radius: 99px; background: var(--wash); overflow: hidden; }
+.jobbar i { display: block; height: 100%; width: 3%; border-radius: inherit; background: var(--ink); transition: width .6s var(--ease); }
+.jobleft { display: block; font-size: 12.5px; color: var(--muted); font-variant-numeric: tabular-nums; }

@@ -1,5 +1,13 @@
 # Changelog
 
+## 2.4.0 (2026-11-30): long scans keep going with the screen off, with a progress bar and time left
+
+- Cause of the stall: with the screen off or the app in the background, Android throttles the page's timers to about one a minute. Every wait in a scan (between searches, while Google Maps loads more results, between map lookups) crawled.
+- Waits are now timed by Android itself (the app's own `nap` plugin method), and the Maps list is polled from the app instead of from a timer inside the Maps page. The app keeps its page's timers running while it's in the background.
+- The running notification now shows what the scan is doing, a progress bar and the time left (area scan, site rating, business audit). Positions, prospecting and ChatGPT checks show what they're doing.
+- The area scan sheet has a progress bar and the time left.
+- Needs the new app download (native change); the app offers it.
+
 ## 2.3.1 (2026-11-30): area scan finds every town you rank in
 
 - A town the main Maps search misses is searched again the other ways customers search (the business's Google category, its main service, "<keyword> near <town>"). The best spot counts, and the town shows which search found it.
