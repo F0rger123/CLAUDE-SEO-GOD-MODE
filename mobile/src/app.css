@@ -334,3 +334,16 @@ button.copied { background: var(--pass); border-color: var(--pass); color: #fff;
 .jobbar { height: 8px; margin: 10px 0 6px; border-radius: 99px; background: var(--wash); overflow: hidden; }
 .jobbar i { display: block; height: 100%; width: 3%; border-radius: inherit; background: var(--ink); transition: width .6s var(--ease); }
 .jobleft { display: block; font-size: 12.5px; color: var(--muted); font-variant-numeric: tabular-nums; }
+
+/* ---- A town's searches, full page (the proof behind a rank) */
+.sheet.full .sheetbox { max-height: 100vh; height: 100vh; border-radius: 0; }
+.ba-row.town[data-town] { cursor: pointer; }
+.proofq { margin: 14px 0; padding-top: 12px; border-top: 1px solid var(--rule, var(--wash)); }
+.proofq .row { display: flex; justify-content: space-between; gap: 10px; align-items: center; }
+.proof { margin: 8px 0 0; padding-left: 2.2em; }
+.proof li { padding: 4px 0; }
+.proof li b { font-weight: 600; }
+.proof li small { display: block; color: var(--muted); font-size: 12px; }
+.proof li.me { background: var(--wash); border-radius: 8px; padding: 6px 8px; margin-left: -8px; }
+.proof li.me b { font-weight: 800; }
+.proof li i { font-style: normal; font-size: 11px; font-weight: 800; padding: 1px 6px; border-radius: 99px; background: var(--ink); color: var(--paper); }

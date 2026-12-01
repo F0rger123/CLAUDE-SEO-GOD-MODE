@@ -64,6 +64,10 @@ await test("a tracked keyword finds the best spot; #1 stops the searches", () =>
   assert.match(home.q, /^govee light installer York/);
   assert.deepEqual(home.results.map((r) => r.rank), [2, 1]);
   assert.equal(queries.filter((q) => q.endsWith(home.label)).length, 2);
+  // Proof: each search keeps what Maps listed, with this business marked where it was.
+  assert.equal(home.results[0].list.find((p) => p.me).p, 2);
+  assert.equal(home.results[1].list[0].me, 1);
+  assert.equal(home.results[0].count, 5);
 });
 await test("shows up at the edge: searches further out, and stops where it no longer shows", () => {
   const out = res.towns.filter((t) => t.ring);

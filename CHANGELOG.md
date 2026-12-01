@@ -1,5 +1,12 @@
 # Changelog
 
+## 2.5.0 (2026-12-01): tap a town to see the proof behind its rank
+
+- Area scan keeps what Google Maps listed for every search in every town (up to 20 places, plus yours wherever it was).
+- Tap a town on the score map, or in the town list, to open it full page: each search made there, your spot in each, the places listed above you, and a link to run the same search in Google Maps.
+- The business is matched by any of its names (its other names too), not only the main one.
+- Older scans don't have the lists: run the area scan again to see them.
+
 ## 2.4.1 (2026-12-01): own page speed check, no PageSpeed key; area scan tries your own keywords
 
 - Page speed no longer uses Google PageSpeed Insights or an API key. The rating measures it from the homepage itself: HTML size, render-blocking scripts in <head>, stylesheets, and lazy-loaded images below the first few. It counts for 10 points like before (app, extension and `rate_site.py` give identical scores).

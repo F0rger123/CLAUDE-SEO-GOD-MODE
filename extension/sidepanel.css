@@ -611,3 +611,6 @@ details.fold[open] > summary::before { transform: rotate(180deg); }
 .target .range input { width: 100%; accent-color: var(--ink); }
 .target .towns { display: flex; flex-wrap: wrap; gap: 6px; margin: 6px 0 4px; }
 .target .towns span { padding: 3px 8px; border-radius: 99px; border: 1px solid var(--rule); font-size: 12px; }
+
+/* A town on the area map that opens its searches */
+.heatlbl.tap { pointer-events: auto; cursor: pointer; }

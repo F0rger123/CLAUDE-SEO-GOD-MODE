@@ -433,7 +433,7 @@ async function siteMap(s, o, scan) {
   const pins = [...(g ? [{ ...mine, lat: g.lat, lng: g.lng, me: true }] : []),
     ...placed.filter((r) => r.g).map(({ x, g: at }) => ({ origin: x.origin, name: x.name, lat: at.lat, lng: at.lng, scores: lastPoint(x.origin) }))];
   showScoreMap(document, "sitemap", { pins: withArea(pins, area, mine), area, metric: S.metric, view: S.mapView, missing: placed.filter((r) => !r.g).map((r) => r.x.name), approx: g?.approx,
-    onMetric: (k) => (S.metric = k), onView: (v) => (S.mapView = v), onOpen: (x) => S.sites.has(x) && openSite(x) });
+    onMetric: (k) => (S.metric = k), onView: (v) => (S.mapView = v), onOpen: (x) => S.sites.has(x) && openSite(x), onTown: area ? (t) => openTown(o, t.label) : null });
 }
 const GEO = new Map();
 const fixRow = (r) => `<div class="factor"><span class="dot ${r.ratio > 0.5 ? "s-part" : "s-fail"}"></span><div><b>${esc(r.name)}</b><small>${esc(r.detail || "")}${r.gain ? ` · <i class="gain">+${Math.round(r.gain)} pts</i>` : ""}</small></div></div>`;
@@ -1029,10 +1029,42 @@ const townFound = (t, kw) => {
   if (t.rank && best) return ` · #${t.rank} for “${best}”${main && main.q === `${kw} ${t.label}` ? ` (${main.rank ? "#" + main.rank : "not listed"} for “${kw}”)` : ""}`;
   return !t.rank && t.tried?.length > 1 ? ` · ${t.tried.length} searches tried` : "";
 };
+/**
+ * One town of an area scan on a full page: every search made there, where you were in each, and the businesses Maps
+ * listed above you, so a rank can be checked. Each search opens in Google Maps to compare with today's results.
+ */
+function openTown(o, label) {
+  const a = S.data.get("area:" + o), t = a?.towns.find((x) => x.label === label);
+  if (!t) return;
+  const sheet = $("sheet"), box = sheet.querySelector(".sheetbox"), me = {};
+  const close = () => { sheet.classList.remove("full"); closeSheet(); };
+  const maps = (q) => `https://www.google.com/maps/search/${encodeURIComponent(q)}`;
+  const kw = (q) => q.endsWith(" " + t.label) ? q.slice(0, -(t.label.length + 1)) : q;
+  const list = (r) => !r.list?.length ? "" : `<ol class="proof">${r.list.map((p) => `<li class="${p.me ? "me" : ""}" value="${p.p}"><b>${esc(p.n)}</b>${p.me ? " <i>you</i>" : ""}<small>${[p.r != null ? `${p.r}★${p.v != null ? ` (${p.v})` : ""}` : "", p.w || ""].filter(Boolean).map(esc).join(" · ")}</small></li>`).join("")}</ol>`;
+  const res = t.results || [];
+  const verdict = !t.read ? "Google Maps couldn't be read here, so this town is unknown, not a miss."
+    : t.rank === 1 ? `You're #1 here for “${kw(t.q)}”.`
+    : t.rank ? `Your best spot here is #${t.rank}, for “${kw(t.q)}”. ${t.ahead?.length ? `Listed above you: ${t.ahead.join(", ")}.` : ""}`
+    : `You weren't in the ${t.count || 40} places Maps listed for any of the ${t.tried?.length || 1} searches below.`;
+  box.innerHTML = `<div class="sheethead"><h2 id="sheettitle" class="q">${esc(t.label)}</h2><button id="tclose" class="linkish">Close</button></div>
+    <p class="lede">${esc(townTag(t))}${t.county && !t.home ? ` · ${esc(t.county)}` : ""} · searched ${when(a.t)}</p>
+    <p class="verdict">${esc(verdict)}</p>
+    ${res.length ? res.map((r, i) => `<section class="proofq"><div class="row"><b>${i === 0 ? "Main search" : `Search ${i + 1}`}: “${esc(kw(r.q))}”</b>${!r.read ? `<span class="rankb s-none">not read</span>` : r.rank ? `<span class="rankb ${r.rank <= 3 ? "s-pass" : r.rank <= 10 ? "s-part" : "s-fail"}">#${r.rank}</span>` : `<span class="rankb s-fail">not in top ${r.count}</span>`}</div>
+      <small class="unknowns">${!r.read ? esc(r.why || "Not read") : r.one ? "Maps went straight to one business for this search." : `Maps listed ${r.count} places (ads left out).`} <a href="${maps(r.q)}" target="_blank" rel="noopener">Check in Google Maps</a></small>
+      ${list(r)}</section>`).join("")
+    : `<p class="unknowns">This scan didn't keep the lists Maps showed. Run the area scan again to see the proof for each town. <a href="${maps(t.q || `${a.keyword} ${t.label}`)}" target="_blank" rel="noopener">Check in Google Maps</a></p>`}
+    <p class="unknowns">Results change with time and with where the search is made from. Positions count places only, not ads.</p>`;
+  openSheet(me);
+  sheet.classList.add("full");
+  sheet.onclick = (e) => { if (e.target === sheet) close(); };
+  $("tclose").onclick = close;
+}
+document.addEventListener("click", (e) => { const r = !e.target.closest?.("#sheet") && e.target.closest?.("[data-town]"); if (r && S.open) openTown(S.open, r.dataset.town); });
+document.addEventListener("keydown", (e) => { const r = e.key === "Enter" && !e.target.closest?.("#sheet") && e.target.closest?.("[data-town]"); if (r && S.open) openTown(S.open, r.dataset.town); });
 /** Where a business shows up, town by town: its own county first, then the towns across a county or state line. */
 function areaTowns(a) {
   const sum = areaSummary(a);
-  const row = (t) => `<div class="ba-row town"><span class="nm"><b>${esc(t.label)}</b><small>${esc(townTag(t))}${t.ring ? " · further out" : ""}${esc(townFound(t, a.keyword))}${t.above?.length ? ` · ${t.rank ? "above you" : "top"}: ${t.above.map(esc).join(", ")}` : ""}</small></span>${rankBadge(t)}</div>`;
+  const row = (t) => `<div class="ba-row town" role="button" tabindex="0" data-town="${esc(t.label)}"><span class="nm"><b>${esc(t.label)}</b><small>${esc(townTag(t))}${t.ring ? " · further out" : ""}${esc(townFound(t, a.keyword))}${t.above?.length ? ` · ${t.rank ? "above you" : "top"}: ${t.above.map(esc).join(", ")}` : ""}</small></span>${rankBadge(t)}</div>`;
   const sort = (xs) => [...xs].sort((x, y) => (x.rank || 99) - (y.rank || 99) || x.km - y.km);
   const near = a.towns.filter((t) => t.home || (!t.otherCounty && !t.otherState)), far = a.towns.filter((t) => !near.includes(t));
   return `<p class="lede"><b>${esc(sum.headline)}</b> for “${esc(a.keyword)}” on Google Maps. Each town is a search made from there, the way customers in that town search. Unless you’re #1 on the main search, your own keywords, category, services and “near” searches are tried too, and your best spot counts, with the search that found it.</p>
@@ -1525,7 +1557,7 @@ let sheetT, sheetFrom = null;
 function openSheet(owner = {}) {
   clearTimeout(sheetT); const s = $("sheet");
   if (s.hidden) sheetFrom = document.activeElement;
-  S.sheetOwner = owner; s.classList.remove("closing"); s.hidden = false;
+  S.sheetOwner = owner; s.classList.remove("closing", "full"); s.hidden = false;
   requestAnimationFrame(() => { if (!s.contains(document.activeElement)) s.querySelector(".sheetbox button, .sheetbox input, .sheetbox select")?.focus({ preventScroll: true }); });
 }
 function closeSheet() {

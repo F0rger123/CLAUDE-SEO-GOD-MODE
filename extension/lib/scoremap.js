@@ -50,7 +50,7 @@ export function withArea(pins, area, me) {
  * Draw the map into the block scoreMapHtml made. pins: [{ origin, name, lat, lng, scores, me, note }]. missing: names
  * not placed. onMetric(k) / onView(k): a button was pressed (to remember it). onOpen(origin): a pin's Open button.
  */
-export function showScoreMap(root, id, { pins, area = null, metric = "overall", view = "all", missing = [], approx = false, missingNote = true, onMetric, onView, onOpen }) {
+export function showScoreMap(root, id, { pins, area = null, metric = "overall", view = "all", missing = [], approx = false, missingNote = true, onMetric, onView, onOpen, onTown = null }) {
   const el = root.querySelector("#" + id);
   if (!el) return;
   const any = pins.length || area;
@@ -66,7 +66,7 @@ export function showScoreMap(root, id, { pins, area = null, metric = "overall", 
   ].filter(Boolean).join(" ");
   let k = METRICS[metric] ? metric : "overall", v = area && VIEWS[view] ? view : "all";
   const draw = () => drawMap(el, v === "rank" ? pins.filter((p) => p.me) : pins, k, (o) => o && onOpen?.(o),
-    { focusKm: area ? 0 : 60, heat: v === "rivals" ? null : area?.towns || null }).catch(() => {});
+    { focusKm: area ? 0 : 60, heat: v === "rivals" ? null : area?.towns || null, onTown }).catch(() => {});
   const ctl = root.querySelector(`[data-mapfor="${id}"]`);
   const press = (sel, b) => ctl.querySelectorAll(sel).forEach((x) => x.setAttribute("aria-pressed", String(x === b)));
   ctl?.querySelectorAll("[data-smetric]").forEach((b) => (b.onclick = () => { press("[data-smetric]", b); k = b.dataset.smetric; onMetric?.(k); draw(); }));

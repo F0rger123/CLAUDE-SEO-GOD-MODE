@@ -43,7 +43,7 @@ const colour = (n) => (n == null ? "s-none" : n >= 85 ? "s-pass" : n >= 65 ? "s-
  * Draw the map in `el`. pins: [{ origin, name, lat, lng, scores, me }]. metric: "overall" | "seo" | "aeo" | "geo".
  * size: 0–1, optional (pin grows with it, e.g. by review count). onOpen(origin): a pin's popup button was pressed.
  */
-export async function drawMap(el, pins, metric, onOpen, { focusKm = 0, heat = null } = {}) {
+export async function drawMap(el, pins, metric, onOpen, { focusKm = 0, heat = null, onTown = null } = {}) {
   // The screen can redraw while the map code loads: only the newest call draws, into the map box on screen now.
   const mine = ++drawing;
   L = L || (await import("./vendor/leaflet/leaflet-src.esm.js"));
@@ -64,9 +64,10 @@ export async function drawMap(el, pins, metric, onOpen, { focusKm = 0, heat = nu
       const c = col(t);
       // Two rings make a glow: wide and faint, then tighter and stronger.
       L.circle([t.lat, t.lng], { radius: 11000, stroke: false, fillColor: c, fillOpacity: 0.2, interactive: false, className: "heatc" }).addTo(map);
-      L.circle([t.lat, t.lng], { radius: 5500, stroke: false, fillColor: c, fillOpacity: 0.32, interactive: false, className: "heatc" }).addTo(map);
+      const inner = L.circle([t.lat, t.lng], { radius: 5500, stroke: false, fillColor: c, fillOpacity: 0.32, interactive: !!onTown, className: "heatc" }).addTo(map);
       const label = !t.read ? "?" : t.rank ? `#${t.rank}` : `${t.count || 20}+`;
-      L.marker([t.lat, t.lng], { icon: L.divIcon({ className: "", iconSize: [0, 0], html: `<span class="heatlbl" style="--hc:${c}"><b>${label}</b><i>${t.name.replace(/[<>&]/g, "")}</i></span>` }), interactive: false, keyboard: false }).addTo(map);
+      const lbl = L.marker([t.lat, t.lng], { icon: L.divIcon({ className: "", iconSize: [0, 0], html: `<span class="heatlbl${onTown ? " tap" : ""}" style="--hc:${c}"><b>${label}</b><i>${t.name.replace(/[<>&]/g, "")}</i></span>` }), interactive: !!onTown, keyboard: !!onTown, title: onTown ? `${t.name}: see the searches` : "" }).addTo(map);
+      if (onTown) { inner.on("click", () => onTown(t)); lbl.on("click", () => onTown(t)); }
       layer.push([t.lat, t.lng]);
     }
   }

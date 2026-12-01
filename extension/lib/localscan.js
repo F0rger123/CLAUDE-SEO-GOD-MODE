@@ -101,7 +101,8 @@ export function searchesFor(keyword, biz, label, max = 8, also = []) {
 }
 
 /** Is a Maps entry this business? Its name, or its website. */
-const isMe = (p, biz) => (p.website && biz.origin && sameDomain(p.website, biz.origin)) || namesBusiness(p.name, biz.name) || namesBusiness(biz.name, p.name);
+const isMe = (p, biz) => (p.website && biz.origin && sameDomain(p.website, biz.origin))
+  || [biz.name, ...(biz.altNames || [])].filter(Boolean).some((n) => namesBusiness(p.name, n) || namesBusiness(n, p.name));
 
 /** Do two Google categories (or a category and what the business sells) name the same line of work? */
 export function sameTrade(category, words) {
@@ -166,7 +167,12 @@ export async function scanArea({ biz, keyword, searchMaps, rate = null, maxTowns
       // Read only when places (or the one place) were really read: a list that couldn't be parsed is unknown, not 0.
       const read = !!(r && !r.blocked && (r.places?.length || r.business));
       const mine = places.find((p) => isMe(p, biz));
-      if (read) { t.tried.push(q); t.results.push({ q, rank: mine ? mine.position : null }); }
+      if (read) t.tried.push(q);
+      // Proof: what Maps listed for this search (up to 20 places, and yours wherever it was), so the town can be checked.
+      t.results.push({ q, read, rank: mine ? mine.position : null, count: read ? places.length : null, one: !!(r?.business && !r?.places?.length),
+        why: read ? "" : r?.blocked ? "Google asked for a robot check" : "Maps couldn't be read",
+        list: places.filter((p, k) => k < 20 || p === mine).map((p) => ({ n: p.name, p: p.position, ...(p.rating != null ? { r: p.rating } : {}), ...(p.reviews != null ? { v: p.reviews } : {}),
+          ...(p.website ? { w: hostOf(p.website) } : {}), ...(p === mine ? { me: 1 } : {}) })) });
       if (j === 0 || (read && (!best.read || (mine && (!best.mine || mine.position < best.mine.position))))) best = { q, read, places, mine };
       // Competitors come from the main search only, so every town counts the same way.
       if (j === 0) for (const p of places) {
