@@ -33,8 +33,7 @@ Published so every score is explainable and repeatable. Each check earns `ratio 
 | Structured data | Organization/LocalBusiness on homepage | 5 | JSON-LD types |
 | | Valid JSON-LD | 3 | parse errors |
 | | Page-level schema (Breadcrumb, Service, Article…) | 2 | any present |
-| Performance | PageSpeed Insights mobile performance | 10 | score ÷ 100, plus CrUX field LCP/INP/CLS shown when available |
-| | *or* estimated performance (PageSpeed unavailable) | 10 | INFERRED average of: render-blocking head scripts ≤ 2, stylesheets ≤ 4, homepage HTML ≤ 150 KB, images with width/height, modern image formats. Not Core Web Vitals. |
+| Performance | Page speed (homepage weight and blocking files) | 10 | average of 4 equal parts, measured from the homepage HTML (no outside service): HTML size (full at ≤ 100 KB, zero at ≥ 500 KB); render-blocking scripts in `<head>` (`src` and no async/defer/module; zero at 4+); stylesheets (full at ≤ 3, zero at 10+); share of images after the first 3 with `loading="lazy"`. Not Core Web Vitals. |
 
 ## AEO (answer engine readiness)
 
@@ -66,7 +65,7 @@ Published so every score is explainable and repeatable. Each check earns `ratio 
 
 ## Never scored (UNKNOWN from a public crawl)
 
-Rankings, clicks, impressions, queries, index status, backlinks, brand mentions, AI citations, Google Business Profile, and real Core Web Vitals when PageSpeed is unavailable.
+Rankings, clicks, impressions, queries, index status, backlinks, brand mentions, AI citations, Google Business Profile, and real-user Core Web Vitals (Search Console's Core Web Vitals report has those).
 
 ## Changelog
 

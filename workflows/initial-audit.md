@@ -14,11 +14,7 @@ If `summary.md` shows `js_shell_suspect` pages, render one with Playwright MCP o
 
 ## 2. Performance sample
 
-Pick one URL per template (home, a service page, a location page, a blog post, contact):
-
-```bash
-python scripts/integrations/pagespeed.py psi <url1> <url2> ... --out <client>/data/psi-<date>.json
-```
+The site rating's page speed check (`rate_site.py`) scores the homepage: HTML size, render-blocking scripts, stylesheets and lazy-loaded images. For real-user Core Web Vitals, use Search Console's Core Web Vitals report once connected.
 
 ## 3. Search engine data (if connected)
 

@@ -8,7 +8,7 @@ SEO God Mode ("the extension") checks web pages for SEO, AEO and AI-search readi
 
 When you press **Scan**, the extension reads the page you're viewing and requests files from that same website: `robots.txt`, the XML sitemap, `llms.txt`, one made-up URL (to check that missing pages return 404), and the site's `http://` and `www`/non-`www` addresses. A **whole-site** scan also loads up to 30 of the site's pages (following its links and sitemap, and respecting robots.txt), and requests the homepage once with each of five search-crawler user-agents to see whether a firewall blocks them. It only does this for sites you choose to scan, after you grant access to that site.
 
-One request goes to a third party: a whole-site scan asks **Google PageSpeed Insights** (`www.googleapis.com`) to test the site's homepage URL, the same as visiting pagespeed.web.dev. Only that public URL is sent. Local addresses (localhost and private networks) are never sent. No API key is needed; when Google's free PageSpeed service doesn't answer, page speed is left unscored.
+Page speed is measured from the site itself: the extension looks at the homepage it already loaded (how big it is, scripts and stylesheets that hold up the page, and whether lower images load only when needed). No outside speed service is contacted.
 
 **Compete view (only when you use it):** it reads the Google search results page or Google Maps page you have open (what's on screen), loads the web pages ranking there to compare them with yours, and sends the keyword you type to Google autocomplete (`suggestqueries.google.com`) for keyword ideas. It never runs Google searches by itself.
 

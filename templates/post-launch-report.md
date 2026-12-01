@@ -14,7 +14,7 @@
 | Analytics and conversion tracking firing | | GA4 realtime (manual) |
 | GSC property covers new domain/protocol; Change of Address filed (domain moves) | | manual |
 | Schema present and valid | | schema_check.py |
-| Core Web Vitals not worse than before | | pagespeed.py |
+| Core Web Vitals not worse than before | | rate_site.py page speed, GSC Core Web Vitals report |
 | Internal links point to new URLs (not redirects) | | link_check.py |
 
 ## Indexing progress

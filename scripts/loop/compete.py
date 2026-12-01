@@ -139,7 +139,7 @@ def cmd_add(a):
 
 def rate(url: str, out: Path, max_pages: int, delay: float) -> dict | None:
     out.mkdir(parents=True, exist_ok=True)
-    r = subprocess.run([sys.executable, str(S / "rate_site.py"), url, "--no-psi", "--max-pages", str(max_pages), "--delay", str(delay), "--out", str(out)],
+    r = subprocess.run([sys.executable, str(S / "rate_site.py"), url, "--max-pages", str(max_pages), "--delay", str(delay), "--out", str(out)],
                        capture_output=True, text=True, encoding="utf-8", errors="replace")
     if r.returncode != 0 or not (out / "rating.json").exists():
         print(f"  could not rate {url}: {(r.stderr or r.stdout).strip()[-200:]}", file=sys.stderr)

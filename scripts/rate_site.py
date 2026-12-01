@@ -9,7 +9,6 @@ backlinks, Search Console data) are listed as UNKNOWN, never guessed.
 Usage:
   rate_site.py https://example.com
   rate_site.py example.com --max-pages 50 --out ./rating-example
-  rate_site.py https://example.com --no-psi          (skip PageSpeed; an estimated performance proxy is used)
 
 Writes to <out>/: report.html (visual report), scorecard.md (chat-friendly), rating.json (machine-readable).
 
@@ -19,7 +18,6 @@ from __future__ import annotations
 
 import argparse
 import html as htmllib
-import importlib.util
 import json
 import os
 import re
@@ -149,20 +147,22 @@ def skipped_levels(levels):
 
 # ---------------------------------------------------------------------------------------------- performance
 
-def psi_score(site: str, enabled: bool):
-    if not enabled:
-        return None, "skipped (--no-psi)"
-    try:
-        spec = importlib.util.spec_from_file_location("pagespeed", S / "integrations/pagespeed.py")
-        mod = importlib.util.module_from_spec(spec)
-        spec.loader.exec_module(mod)
-        r = mod.psi(site, "mobile", os.environ.get("GOOGLE_API_KEY"))
-    except Exception as e:  # network / quota
-        return None, str(e)
-    if "error" in r:
-        msg = "quota exhausted (set GOOGLE_API_KEY)" if "429" in r["error"] else r["error"][:100]
-        return None, msg
-    return r, ""
+def page_speed(body: str) -> dict:
+    """Page speed, measured from the homepage itself (no outside service): how heavy its HTML is, how many scripts
+    block the first paint, how many stylesheets it loads, and whether images below the first few wait until they're
+    needed. Each part is 0-1; the check is their average. The app's pageSpeed() does exactly the same."""
+    body = body or ""
+    kb = len(body.encode("utf-8")) / 1024
+    m = re.search(r"</head>", body, re.I)
+    head = body[:m.start()] if m else body
+    blocking = sum(1 for t in re.findall(r"<script\b[^>]*>", head, re.I)
+                   if re.search(r"\bsrc\s*=", t, re.I) and not re.search(r"\b(async|defer)\b", t, re.I) and not re.search(r"type\s*=\s*[\"']?module", t, re.I))
+    styles = sum(1 for t in re.findall(r"<link\b[^>]*>", body, re.I) if re.search(r"rel\s*=\s*[\"']?stylesheet", t, re.I))
+    later = re.findall(r"<img\b[^>]*>", body, re.I)[3:]
+    lazy = sum(1 for t in later if re.search(r"loading\s*=\s*[\"']?lazy", t, re.I))
+    clamp = lambda x: max(0.0, min(1.0, x))
+    ratio = (clamp((500 - kb) / 400) + clamp(1 - blocking / 4) + clamp((10 - styles) / 7) + (lazy / len(later) if later else 1)) / 4
+    return {"ratio": ratio, "kb": round(kb), "blocking": blocking, "styles": styles, "lazy": lazy, "later": len(later)}
 
 
 # ---------------------------------------------------------------------------------------------- main
@@ -172,7 +172,7 @@ def main():
     ap.add_argument("site")
     ap.add_argument("--max-pages", type=int, default=30)
     ap.add_argument("--delay", type=float, default=0.3)
-    ap.add_argument("--no-psi", action="store_true")
+    ap.add_argument("--no-psi", action="store_true", help=argparse.SUPPRESS)  # no longer used: speed is measured here
     ap.add_argument("--out")
     a = ap.parse_args()
 
@@ -364,17 +364,11 @@ def main():
           "Add BreadcrumbList and page-type schema (Service, Product, Article) that matches visible content.", impact="Low")
 
     # ================================================================ Performance
-    psi, psi_note = psi_score(site, not a.no_psi)
-    perf = psi.get("scores", {}).get("performance") if psi else None
-    if perf is not None:
-        field = (psi.get("field") or {}).get("loadingExperience") or (psi.get("field") or {}).get("originLoadingExperience") or {}
-        fdesc = ", ".join(f"{k} {v.get('p75')} ({v.get('category', '').lower()})" for k, v in field.items() if k.split()[0] in ("LCP", "INP", "CLS")) or "no field data"
-        c.add("performance", "Mobile performance (PageSpeed Insights)", perf / 100, 10, f"PSI mobile {perf}/100; field: {fdesc}",
-              "Compress/resize images, defer non-critical JS, preload the hero image, cache static assets.", impact="High")
-    else:
-        # No PageSpeed reading: speed isn't scored or listed as a fix (a guess from the page's code isn't a measurement).
-        c.add("performance", "Mobile performance (PageSpeed Insights)", None, 10, f"not measured: PageSpeed {psi_note}",
-              "Check it free at https://pagespeed.web.dev", impact="High")
+    sp = page_speed(home["body"])
+    c.add("performance", "Page speed (homepage weight and blocking files)", sp["ratio"], 10,
+          f"homepage {sp['kb']} KB of HTML, {sp['blocking']} render-blocking script(s), {sp['styles']} stylesheet(s), "
+          + (f"{sp['lazy']} of {sp['later']} lower images lazy-loaded" if sp["later"] else "few images"),
+          'Trim the homepage HTML, add defer to scripts in <head>, combine stylesheets, add loading="lazy" to images below the fold.', impact="High")
 
     # ================================================================ AEO
     blockers = [f for f in ans["findings"] if f["area"] == "eligibility" and f["tag"] == "OBSERVED"]
@@ -501,8 +495,6 @@ def main():
                "Backlinks and brand mentions (needs a backlink data source)",
                "Whether AI assistants cite the site today (needs prompt checks or a tracker)",
                "Google Business Profile completeness (manual check)"]
-    if perf is None:
-        unknown.insert(0, f"Page speed (PageSpeed {psi_note}): check it free at pagespeed.web.dev")
     page_rows = [{"path": path_of(p["url"]), "title_len": len(p.get("title", "")), "desc_len": len(p.get("meta_description", "")),
                   "h1": len(p.get("h1", [])), "words": p.get("word_count", 0), "indexable": bool(p.get("indexable")),
                   "schema": ", ".join(p.get("jsonld_types", [])[:4]), "issues": sum(1 for x in c.checks if path_of(p["url"]) in x["pages"])}
@@ -511,7 +503,7 @@ def main():
               "hit_page_limit": crawl["summary"]["hit_page_limit"],
               "scores": {"overall": overall, "seo": seo, "aeo": aeo, "geo": geo, "potential_after_top5": potential,
                          **{f"seo_{k}": v for k, v in cats.items()}},
-              "checks": c.checks, "top_fixes": tips[:10], "fix_kits": kits, "pages": page_rows, "psi": psi, "unknown": unknown}
+              "checks": c.checks, "top_fixes": tips[:10], "fix_kits": kits, "pages": page_rows, "unknown": unknown}
     common.write_json(out / "rating.json", result)
 
     md = render_markdown(result, cats, tips)

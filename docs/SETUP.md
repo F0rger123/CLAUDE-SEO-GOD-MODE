@@ -71,7 +71,6 @@ Set only what you use. Details for each in [INTEGRATIONS.md](INTEGRATIONS.md). S
 |---|---|---|
 | `GSC_SERVICE_ACCOUNT_FILE` or `GSC_OAUTH_CLIENT_FILE` | `gsc.py` | Search Console data, sitemaps, URL Inspection |
 | `BING_WEBMASTER_API_KEY` | `bing.py` | Bing data and submissions |
-| `GOOGLE_API_KEY` | `pagespeed.py` | PageSpeed Insights (keyless quota is shared and often exhausted) and CrUX |
 
 IndexNow needs a per-site key file hosted on the client's site; it is generated per client, not set globally.
 

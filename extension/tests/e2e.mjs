@@ -122,9 +122,9 @@ await helper.goto(`chrome-extension://${extId}/sidepanel.html`);
 for (const [label, base] of [["good", goodBase], ["bad", badBase]]) {
   const out = fs.mkdtempSync(path.join(os.tmpdir(), "sgm-rate-"));
   // Async on purpose: the fixture servers run in this process and must keep answering while Python crawls them.
-  await promisify(execFile)(python, [path.join(repo, "scripts", "rate_site.py"), base + "/", "--no-psi", "--delay", "0", "--out", out]);
+  await promisify(execFile)(python, [path.join(repo, "scripts", "rate_site.py"), base + "/", "--delay", "0", "--out", out]);
   const py = JSON.parse(fs.readFileSync(path.join(out, "rating.json"), "utf8"));
-  const js = await helper.evaluate(async (u) => (await import("./lib/siterate.js")).rateSite(u, { psi: false }), base + "/");
+  const js = await helper.evaluate(async (u) => (await import("./lib/siterate.js")).rateSite(u), base + "/");
   const diffs = [];
   for (const k of ["overall", "seo", "aeo", "geo", "potential_after_top5"]) if (py.scores[k] !== js.scores[k]) diffs.push(`score ${k}: python ${py.scores[k]} vs extension ${js.scores[k]}`);
   assert.equal(js.checks.length, py.checks.length, `${label}: same number of checks`);
@@ -153,8 +153,8 @@ assert.match(bs.summary, /fix prompt/); assert.match(gs.summary, /This site (loo
 await bs.panel.waitForFunction(() => !/Placing it/.test(document.getElementById("smbox")?.textContent || "Placing it"), null, { timeout: 20000 });
 assert.match(await bs.panel.$eval("#smbox", (e) => e.textContent), /isn't on the map: it doesn't state its address/);
 assert.ok(await bs.panel.$("#bizprompt") && await bs.panel.$("#planarea"), "complete business prompt and area planner");
-// Speed without a PageSpeed reading is left out of the score and the fixes.
-assert.ok(!(await bs.panel.$$eval("#tab-issues .issue .name", (els) => els.map((e) => e.textContent))).some((n) => /Performance|PageSpeed/.test(n)), "no speed fix without a reading");
+// Speed is measured from the homepage itself: no outside service.
+assert.ok(!(await bs.panel.$$eval("#tab-issues .issue .name", (els) => els.map((e) => e.textContent))).some((n) => /PageSpeed/.test(n)), "no PageSpeed check");
 assert.equal(await bs.panel.$eval('#tabs [data-tab="prompt"]', (e) => e.textContent), "Fix prompt");
 await noClaude(bs.panel, "site view");
 await bs.panel.click('#tabs button[data-tab="issues"]');

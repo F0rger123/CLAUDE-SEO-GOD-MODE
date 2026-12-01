@@ -71,15 +71,31 @@ export function spread(places, n, picked = []) {
   return out;
 }
 
+const STATES = "al|ak|az|ar|ca|co|ct|de|dc|fl|ga|hi|id|il|in|ia|ks|ky|la|me|md|ma|mi|mn|ms|mo|mt|ne|nv|nh|nj|nm|ny|nc|nd|oh|ok|or|pa|ri|sc|sd|tn|tx|ut|vt|va|wa|wv|wi|wy|"
+  + "pennsylvania|maryland|new jersey|delaware|new york|virginia|west virginia|ohio";
 /**
- * The searches customers in a town make for this business: "<keyword> <town>", its Google category and main services
- * (each different from the keyword), then "<keyword> near <town>". Up to max, keyword first.
+ * A tracked keyword without its place, so it can be searched in any town: "govee light installer york pa" becomes
+ * "govee light installer". Drops "near me", "in <place>", zip codes, state names and the business's own town.
  */
-export function searchesFor(keyword, biz, label, max = 3) {
+export function coreKeyword(k, biz = {}) {
+  let s = ` ${String(k || "").toLowerCase().replace(/[^\p{L}\p{N}&' -]+/gu, " ")} `;
+  const towns = [biz.city, ...(biz.locations || []), ...(biz.areas || [])].map((x) => String(x || "").split(",")[0].trim().toLowerCase()).filter((x) => x.length > 2);
+  s = s.replace(/\s(near me|near|nearby|close to me|in my area)\s/g, " ").replace(/\s(in|around)\s.*$/, " ").replace(/\s\d{5}\s/g, " ");
+  for (const t of towns) s = s.split(` ${t} `).join(" ");
+  s = s.replace(new RegExp(`\\s(${STATES})(?=\\s)`, "g"), " ");
+  return s.replace(/\s+/g, " ").trim();
+}
+
+/**
+ * The searches customers in a town make for this business, best guesses first: "<keyword> <town>", the business's
+ * own tracked keywords (without their place), its Google category and main services, then "<keyword> near <town>".
+ * Each different, up to max.
+ */
+export function searchesFor(keyword, biz, label, max = 8, also = []) {
   const seen = new Set([keyword.toLowerCase()]), out = [];
-  for (const x of [biz.category, ...(biz.services || [])]) {
+  for (const x of [...also.map((k) => coreKeyword(k, biz)), biz.category, ...(biz.services || [])]) {
     const v = String(x || "").trim();
-    if (v && v.length <= 40 && !seen.has(v.toLowerCase())) { seen.add(v.toLowerCase()); out.push(`${v} ${label}`); }
+    if (v && v.length >= 3 && v.length <= 50 && !seen.has(v.toLowerCase())) { seen.add(v.toLowerCase()); out.push(`${v} ${label}`); }
   }
   return [`${keyword} ${label}`, ...out.slice(0, Math.max(0, max - 2)), `${keyword} near ${label}`].slice(0, max);
 }
@@ -99,7 +115,7 @@ export function sameTrade(category, words) {
  * onProgress(text, { done, total }): steps done and an estimate of all steps (a Maps search is 1, a website rating 3),
  * for a progress bar and the time left. The total grows when the scan goes further out.
  */
-export async function scanArea({ biz, keyword, searchMaps, rate = null, maxTowns = 10, radiusKm = 50, maxRated = 6, tries = 3, maxRings = 2, ringTowns = 6, onProgress = () => {} }) {
+export async function scanArea({ biz, keyword, searchMaps, rate = null, maxTowns = 10, radiusKm = 50, maxRated = 6, tries = 8, also = [], maxRings = 2, ringTowns = 6, onProgress = () => {} }) {
   keyword = (keyword || biz.category || "").trim();
   if (!keyword) throw new Error("Add what the business does (for example: roofing contractor) first.");
   const base = (biz.locations || [])[0] || biz.city || "";
@@ -139,9 +155,9 @@ export async function scanArea({ biz, keyword, searchMaps, rate = null, maxTowns
   // Search one town on Google Maps: the main search first; where it isn't near the top, the other searches. Best position wins.
   const seen = new Map();
   const searchTown = async (t, n) => {
-    const qs = searchesFor(keyword, biz, t.label, tries);
+    const qs = searchesFor(keyword, biz, t.label, tries, also);
     let best = null;
-    t.tried = [];
+    t.tried = []; t.results = [];
     for (const [j, q] of qs.entries()) {
       say(`Searching Google Maps for “${q}” (town ${n} of ${towns.length}${j ? `, search ${j + 1}` : ""})…`);
       const r = await searchMaps(q).catch(() => null);
@@ -149,8 +165,8 @@ export async function scanArea({ biz, keyword, searchMaps, rate = null, maxTowns
       const places = r?.places?.length ? r.places : r?.business ? [{ ...r.business, position: 1 }] : [];
       // Read only when places (or the one place) were really read: a list that couldn't be parsed is unknown, not 0.
       const read = !!(r && !r.blocked && (r.places?.length || r.business));
-      if (read) t.tried.push(q);
       const mine = places.find((p) => isMe(p, biz));
+      if (read) { t.tried.push(q); t.results.push({ q, rank: mine ? mine.position : null }); }
       if (j === 0 || (read && (!best.read || (mine && (!best.mine || mine.position < best.mine.position))))) best = { q, read, places, mine };
       // Competitors come from the main search only, so every town counts the same way.
       if (j === 0) for (const p of places) {
@@ -165,7 +181,7 @@ export async function scanArea({ biz, keyword, searchMaps, rate = null, maxTowns
         c.hits.push({ town: t.label, pos: p.position });
         seen.set(key, c);
       }
-      if (best.mine && best.mine.position <= 3) break; // top 3 already: no other search can do much better
+      if (best.mine && best.mine.position === 1) break; // #1 already: no other search can do better
       if (j === 0 && !read) break;                      // Maps couldn't be read (a robot check): don't hammer it
     }
     townsDone++;

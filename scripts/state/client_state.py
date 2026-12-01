@@ -39,7 +39,7 @@ PROFILE_FIELDS = {
     "content_availability": "", "ranking_goals": [], "primary_phone": "", "email": "",
     "brand_facts": {}, "social_profiles": [], "notes": "",
 }
-INTEGRATIONS = ["gsc", "bing", "gbp", "ga4", "pagespeed", "indexnow", "cms_access", "keyword_data"]
+INTEGRATIONS = ["gsc", "bing", "gbp", "ga4", "indexnow", "cms_access", "keyword_data"]
 CADENCE_DAYS = {"weekly": 7, "biweekly": 14, "monthly": 30, "quarterly": 91}
 DEFAULT_RECURRING = [
     ("Pull Search Console performance + compare to prior period", "monthly", "workflows/search-console.md"),
@@ -47,7 +47,7 @@ DEFAULT_RECURRING = [
     ("Sitemap + robots check", "monthly", "scripts/sitemap/sitemap_check.py"),
     ("Crawl, metadata, link, schema audit", "monthly", "scripts/audit.py"),
     ("Inspect priority URLs for index status", "monthly", "workflows/indexing.md"),
-    ("PageSpeed check on key templates", "quarterly", "scripts/integrations/pagespeed.py"),
+    ("Page speed check (rate the site)", "quarterly", "scripts/rate_site.py"),
     ("Monthly report", "monthly", "workflows/reporting.md"),
 ]
 

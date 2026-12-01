@@ -37,7 +37,7 @@ Recommended: make `~/seo-clients` its own private git repository for backup and 
 |---|---|
 | `phase` | onboarding, audit, roadmap, execution, maintenance |
 | `profile` | business facts from onboarding (name, services, locations, NAP, competitors, goals...) |
-| `integrations` | status per integration: gsc, bing, gbp, ga4, pagespeed, indexnow, cms_access, keyword_data |
+| `integrations` | status per integration: gsc, bing, gbp, ga4, indexnow, cms_access, keyword_data |
 | `audit` | status and history of audit runs |
 | `tasks` | `T-###`, owner `user` (manual) or `claude`, status open/done/blocked |
 | `issues` | `I-###`, severity, area, URLs, open/fixed/wontfix |
@@ -69,7 +69,6 @@ All writes go through `scripts/state/client_state.py`. It de-duplicates issues a
 | `integrations/gsc.py` | Google API | CSV/JSON |
 | `integrations/bing.py` | Bing API | CSV/JSON |
 | `integrations/indexnow.py` | IndexNow API | none |
-| `integrations/pagespeed.py` | Google API | JSON |
 | `reporting/compare_periods.py` | no | optional JSON |
 | `reporting/report_data.py` | no | stdout data pack |
 | `state/client_state.py` | no | client state |

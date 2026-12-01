@@ -4,7 +4,7 @@
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import { fileURLToPath } from "node:url";
-import { areaSummary, scanArea, searchesFor } from "../lib/localscan.js";
+import { areaSummary, coreKeyword, scanArea, searchesFor } from "../lib/localscan.js";
 import { distanceKm } from "../lib/business.js";
 
 const TOWNS = fs.readFileSync(fileURLToPath(new URL("../lib/towns.txt", import.meta.url)), "utf8");
@@ -34,29 +34,36 @@ const queries = [];
 // Maps as a customer would see it: shown within 110 km of York; in Harrisburg only for the category search.
 const searchMaps = async (q) => {
   queries.push(q);
-  const town = q.replace(/^(LED lighting near |LED lighting |Lighting contractor |Commercial LED lighting )/, "");
+  const town = q.replace(/^(LED lighting near |LED lighting |Lighting contractor |Commercial LED lighting |govee light installer )/, "");
   const m = TOWNS.split("\n").map((l) => l.split("|")).find(([n, st]) => town.startsWith(`${n}, ${st}`) || town.startsWith(`${n}, `));
   const km = m ? distanceKm(YORK, { lat: +m[2], lng: +m[3] }) : 999;
   if (/^Harrisburg/.test(town)) return { kind: "maps", places: list(4, /^Lighting contractor /.test(q)) };
+  // Home: #2 on the main search, #1 for a tracked keyword.
+  if (/^York, PA/.test(town)) return { kind: "maps", places: list(/^govee/.test(q) ? 0 : 1, true) };
   return { kind: "maps", places: list(km < 30 ? 1 : 8, km <= 110) };
 };
 
 await test("searches: keyword first, then category and services, then near", () => {
   assert.deepEqual(searchesFor("LED lighting", biz, "Harrisburg, PA", 3), ["LED lighting Harrisburg, PA", "Lighting contractor Harrisburg, PA", "LED lighting near Harrisburg, PA"]);
+  assert.deepEqual(searchesFor("LED lighting", biz, "Mount Joy, PA", 8, ["govee light installer york pa", "led lighting near me"]),
+    ["LED lighting Mount Joy, PA", "govee light installer Mount Joy, PA", "Lighting contractor Mount Joy, PA", "Commercial LED lighting Mount Joy, PA", "LED lighting near Mount Joy, PA"]);
+  assert.equal(coreKeyword("permanent lights in Hanover PA 17331", biz), "permanent lights");
   assert.deepEqual(searchesFor("LED lighting", { category: "led lighting" }, "York, PA", 3), ["LED lighting York, PA", "LED lighting near York, PA"]);
 });
 
-const res = await scanArea({ biz, keyword: "LED lighting", searchMaps, maxTowns: 8, radiusKm: 50, ringTowns: 4 });
+const res = await scanArea({ biz, keyword: "LED lighting", also: ["govee light installer york pa"], searchMaps, maxTowns: 8, radiusKm: 50, ringTowns: 4 });
 const hbg = res.towns.find((t) => t.name === "Harrisburg");
 await test("a town the main search misses is found by another search", () => {
   assert.ok(hbg, "Harrisburg is one of the towns: " + res.towns.map((t) => t.label).join(", "));
   assert.equal(hbg.rank, 5);
   assert.match(hbg.q, /^Lighting contractor Harrisburg/);
 });
-await test("top 3 in a town: no extra searches there", () => {
+await test("a tracked keyword finds the best spot; #1 stops the searches", () => {
   const home = res.towns[0];
-  assert.equal(home.rank, 2);
-  assert.equal(queries.filter((q) => q.endsWith(home.label)).length, 1);
+  assert.equal(home.rank, 1);
+  assert.match(home.q, /^govee light installer York/);
+  assert.deepEqual(home.results.map((r) => r.rank), [2, 1]);
+  assert.equal(queries.filter((q) => q.endsWith(home.label)).length, 2);
 });
 await test("shows up at the edge: searches further out, and stops where it no longer shows", () => {
   const out = res.towns.filter((t) => t.ring);

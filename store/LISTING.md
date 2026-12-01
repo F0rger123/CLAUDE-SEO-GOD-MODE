@@ -34,7 +34,7 @@ What you get:
 
 Honest by design: every result is labeled as measured, an estimate, or not measured. Scores describe page health and AI-search readiness, not rankings.
 
-Private: scans run in your browser and history stays on your computer. Outside requests: Google PageSpeed Insights for the homepage, Google Public DNS for hosting details, the pages ranking on the Google search you analyze, and Google autocomplete for the keyword you type.
+Private: scans run in your browser and history stays on your computer. Outside requests: Google Public DNS for hosting details, the pages ranking on the Google search you analyze, and Google autocomplete for the keyword you type.
 
 Built by Agency Zero (theagencyzero.com). Same scoring as the free, open-source SEO God Mode skill, which adds Search Console and Bing data and client tracking: github.com/F0rger123/CLAUDE-SEO-GOD-MODE
 ```
@@ -75,7 +75,7 @@ Checks the website the user is viewing for SEO, answer-engine and AI-search read
 
 **Remote code:** No, I am not using remote code. All JavaScript is included in the package.
 
-**Data usage:** tick nothing in "collects" (the extension doesn't collect user data; it only sends the scanned site's public homepage URL to Google PageSpeed Insights, as the privacy policy says). Then certify the three statements: you don't sell data, don't use it for unrelated purposes, and don't use it for creditworthiness.
+**Data usage:** tick nothing in "collects" (the extension doesn't collect user data; page speed is measured from the site itself, and it only sends the scanned site's domain name to Google Public DNS, as the privacy policy says). Then certify the three statements: you don't sell data, don't use it for unrelated purposes, and don't use it for creditworthiness.
 
 **Privacy policy URL:** https://github.com/F0rger123/CLAUDE-SEO-GOD-MODE/blob/main/docs/PRIVACY.md
 

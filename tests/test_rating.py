@@ -1,6 +1,6 @@
 """Offline end-to-end test of scripts/rate_site.py against two local fixture sites (good vs bad).
 
-Run: python -m unittest tests/test_rating.py      (no internet needed; PageSpeed disabled)
+Run: python -m unittest tests/test_rating.py      (no internet needed)
 
 When you add a rating check, add the matching markup to GOOD (passes) and leave it out of BAD (fails),
 then assert it below. See CONTRIBUTING.md.
@@ -78,7 +78,7 @@ def serve(root: Path):
 
 
 def rate(base: str, out: Path) -> dict:
-    subprocess.run([sys.executable, str(ROOT / "scripts/rate_site.py"), base, "--no-psi", "--max-pages", "10",
+    subprocess.run([sys.executable, str(ROOT / "scripts/rate_site.py"), base, "--max-pages", "10",
                     "--delay", "0", "--out", str(out)], capture_output=True, text=True, encoding="utf-8", errors="replace", check=True)
     return json.loads((out / "rating.json").read_text(encoding="utf-8"))
 
@@ -122,8 +122,9 @@ class RatingTest(unittest.TestCase):
 
     def test_honesty(self):
         bad = self.results["bad"]
-        perf = self.check("bad", "Mobile performance")                             # PSI off -> not measured, not scored
-        self.assertEqual(perf["tag"], "UNKNOWN"); self.assertIsNone(perf["ratio"])
+        perf = self.check("bad", "Page speed")                                      # measured from the homepage itself
+        self.assertEqual(perf["tag"], "OBSERVED"); self.assertTrue(0 <= perf["ratio"] <= 1)
+        self.assertIn("KB of HTML", perf["detail"])
         self.assertTrue(any("Rankings" in u for u in bad["unknown"]))
         self.assertTrue(bad["fix_kits"])                                            # starter schema, robots groups...
         self.assertTrue(all("[CONFIRM" in k["body"] for k in bad["fix_kits"] if "JSON-LD" in k["title"]))

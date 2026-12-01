@@ -5,7 +5,7 @@
 <p align="center">
   <a href="https://github.com/F0rger123/CLAUDE-SEO-GOD-MODE/actions/workflows/ci.yml"><img src="https://github.com/F0rger123/CLAUDE-SEO-GOD-MODE/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
   <img src="https://img.shields.io/badge/Claude%20Code-plugin%20%2B%20skill-ff7a45" alt="Claude Code plugin + skill">
-  <img src="https://img.shields.io/badge/MCP-31%20tools-5c4ee5" alt="MCP server: 31 tools">
+  <img src="https://img.shields.io/badge/MCP-32%20tools-5c4ee5" alt="MCP server: 32 tools">
   <img src="https://img.shields.io/badge/python-3.10%2B-3776ab" alt="Python 3.10+">
   <img src="https://img.shields.io/badge/data-never%20fabricated-2ea44f" alt="Data never fabricated">
 </p>
@@ -66,7 +66,7 @@ From a terminal: `python scripts/rate_site.py example.com`. From MCP: `seo_rate_
 
 ## 🧩 Chrome extension: rate any site, fix it, prove it
 
-**Free**, no account. It also works **on Google itself**: hover any result to see why it ranks, how it compares with the pages above it and a fix prompt, with your businesses and competitors labelled by position. Four views in a black and white side panel: **Site** (whole site or just this page, plus the site's hosting and tech), **Compete** (where you rank for every search you've made, suggested keywords, why other pages outrank you, keyword ideas, a Google Business Profile audit), **Track** (your businesses, agency clients and their competitors, added step by step, with score history, keyword positions and a you-vs-competitors comparison) and **Settings**. It updates itself in one click. A side panel that rates the **whole site** with the same crawl, 39 checks and scores as `rate_site.py` (a test keeps them identical), or checks **one page** with 78 checks and 8 tools. It shows your score **now** and your **potential** score after the fixes, and types out a plain-English summary: the verdict, the biggest wins, what to set up, and what already works. Every issue has fix steps, the affected pages and a **Copy fix prompt** button, and **before/after proof** gives you a downloadable report for clients. It runs in your browser; outside calls are PageSpeed Insights for the homepage and a public DNS lookup for the hosting details.
+**Free**, no account. It also works **on Google itself**: hover any result to see why it ranks, how it compares with the pages above it and a fix prompt, with your businesses and competitors labelled by position. Four views in a black and white side panel: **Site** (whole site or just this page, plus the site's hosting and tech), **Compete** (where you rank for every search you've made, suggested keywords, why other pages outrank you, keyword ideas, a Google Business Profile audit), **Track** (your businesses, agency clients and their competitors, added step by step, with score history, keyword positions and a you-vs-competitors comparison) and **Settings**. It updates itself in one click. A side panel that rates the **whole site** with the same crawl, 39 checks and scores as `rate_site.py` (a test keeps them identical), or checks **one page** with 78 checks and 8 tools. It shows your score **now** and your **potential** score after the fixes, and types out a plain-English summary: the verdict, the biggest wins, what to set up, and what already works. Every issue has fix steps, the affected pages and a **Copy fix prompt** button, and **before/after proof** gives you a downloadable report for clients. It runs in your browser; the only outside call is a public DNS lookup for the hosting details. Page speed is measured from the homepage itself.
 
 <p>
   <img src="assets/extension-overview.png" alt="Extension: whole-site scores and typed summary" width="240">
@@ -167,11 +167,11 @@ Run it any time: `python scripts/loop/compete.py find|scan|trends --config seo-l
 |---|---|
 | 🧭 **Guided onboarding** | Questions in small groups, saved to per-client memory. Never asked twice. |
 | 🔎 **Deterministic audits** | Crawl, robots.txt (Google's longest-match rules), sitemaps, status codes, redirects, canonicals, titles, headings, links, orphans, images, Open Graph, JSON-LD, JS-rendering flags. |
-| 📈 **Real search data** | Official Google Search Console API (performance, sitemaps, URL Inspection) and Bing Webmaster API (traffic, crawl issues, submissions). Plus IndexNow and PageSpeed/CrUX. |
+| 📈 **Real search data** | Official Google Search Console API (performance, sitemaps, URL Inspection) and Bing Webmaster API (traffic, crawl issues, submissions). Plus IndexNow. |
 | 🤖 **AI search** | A Google-grounded workflow for AI Overviews and AI Mode, GEO/AEO audits, AI-readiness scoring, rewrite engine, and AI-referral measurement. |
 | 📍 **Local SEO** | Google Business Profile, NAP, service-area strategy, location pages that pass the doorway test, reviews, citations. |
 | 🧠 **Client memory** | Tasks, issues, recommendations (rejected ones stay rejected), checkpoints, recurring work. Any session can resume. |
-| 🔌 **MCP server** | 31 tools for Claude Code, Claude Desktop, Cursor, VS Code, and Codex. Write actions are locked by default. |
+| 🔌 **MCP server** | 32 tools for Claude Code, Claude Desktop, Cursor, VS Code, and Codex. Write actions are locked by default. |
 | 🧾 **Honest by design** | Every finding is tagged OBSERVED, INFERRED, RECOMMENDED, or UNKNOWN. No invented numbers, reviews, or rankings. |
 
 ## Quick start (people)
@@ -199,7 +199,6 @@ Then connect your data (all optional, everything else works without them):
 |---|---|
 | `GSC_SERVICE_ACCOUNT_FILE` or `GSC_OAUTH_CLIENT_FILE` | Google Search Console |
 | `BING_WEBMASTER_API_KEY` | Bing Webmaster Tools |
-| `GOOGLE_API_KEY` | PageSpeed Insights and CrUX |
 | `SEO_CLIENTS_DIR` | Where client memory lives (default `~/seo-clients`; legacy name `AZ_SEO_CLIENTS` also works) |
 | `SEO_GODMODE_ALLOW_WRITES=1` | Lets the MCP server submit sitemaps/URLs (each call still needs `confirm=true`) |
 
@@ -247,7 +246,7 @@ Use CLAUDE SEO GOD MODE. Resume client d-hauss-remodeling.
 4. **Data first:** run the deterministic tool, read its short summary (`summary.md`, `answer-check.md`), then reason. Do not read raw JSON unless answering a specific question.
 5. **Indexing truth:** Google has no API to request indexing of normal pages. URL Inspection is read-only. See `references/indexing-limitations.md`.
 6. **Attribution:** files in `skills/vendor/` are third-party (MIT). Keep their LICENSE and ATTRIBUTION.md; never present them as this repo's work.
-7. **MCP tools:** `seo_*` (memory, audits, AI-answer check, schema), `gsc_*`, `bing_*`, `indexnow_submit`, `pagespeed`, `seo_status`. Write tools return `REFUSED` unless enabled and confirmed.
+7. **MCP tools:** `seo_*` (memory, audits, AI-answer check, schema), `gsc_*`, `bing_*`, `indexnow_submit`, `seo_status`. Write tools return `REFUSED` unless enabled and confirmed.
 
 Also see [AGENTS.md](AGENTS.md) and [CLAUDE.md](CLAUDE.md).
 
@@ -260,10 +259,10 @@ flowchart LR
     R --> S[skills/<br/>original + vendored]
     W --> X[scripts/<br/>deterministic tools]
     S --> X
-    M[MCP server<br/>31 tools] --> X
+    M[MCP server<br/>32 tools] --> X
     X --> G[(Google Search Console<br/>official API)]
     X --> B[(Bing Webmaster<br/>official API)]
-    X --> P[(PageSpeed · CrUX · IndexNow)]
+    X --> P[(IndexNow)]
     X --> C[(Client memory<br/>state.json · log · reports)]
     RU{{RULES.md<br/>evidence tags · no fabrication}} -.-> R
     RU -.-> S

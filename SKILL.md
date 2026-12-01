@@ -9,7 +9,7 @@ Open-source SEO operating system for Claude. Works for any business, agency, or 
 
 ## Start here
 
-New session? Read `START_HERE.md` (two minutes), then run `python scripts/setup/connect.py status`. To connect Search Console, Bing, or PageSpeed, relay `docs/CONNECT.md` word for word and use `scripts/setup/connect.py`. Never ask for key-file contents in chat. Listings and social profiles: `references/social-and-listings.md` and `workflows/listings-browser.md`.
+New session? Read `START_HERE.md` (two minutes), then run `python scripts/setup/connect.py status`. To connect Search Console or Bing, relay `docs/CONNECT.md` word for word and use `scripts/setup/connect.py`. Never ask for key-file contents in chat. Listings and social profiles: `references/social-and-listings.md` and `workflows/listings-browser.md`.
 
 ## Continuous improvement
 
@@ -79,7 +79,7 @@ Client data never lives in this repository: `$SEO_CLIENTS_DIR` (default `~/seo-c
 | report | `workflows/reporting.md` |
 | recurring work | `workflows/recurring-maintenance.md` |
 
-MCP: if the `seo-god-mode` MCP server is connected, prefer its tools (`seo_*`, `gsc_*`, `bing_*`, `pagespeed`) over shelling out to scripts; they are the same code. Tool list: `docs/MCP.md`.
+MCP: if the `seo-god-mode` MCP server is connected, prefer its tools (`seo_*`, `gsc_*`, `bing_*`) over shelling out to scripts; they are the same code. Tool list: `docs/MCP.md`.
 
 Evidence layer for every route: `skills/vendor/seo-intelligence/rules/` (confidence labels, never-fake-data, safe changes). Its own audit modes are alternatives, not defaults. Full index and dedupe notes: `README.md`.
 

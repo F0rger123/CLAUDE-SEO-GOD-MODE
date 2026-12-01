@@ -372,7 +372,7 @@ async function scanSite(origin, { quiet = false } = {}) {
   try {
     // Stop ends the crawl itself, not just the wait for it.
     me.abort = new AbortController();
-    const r = await stoppable(rateSite(origin + "/", { psi: isNative, signal: me.abort.signal, onProgress: (text) => { if (S.scanning !== me) return; me.text = text; scanStep(me, text); show(); const box = $("bastatus"); if (box && S.setup === origin) box.outerHTML = auditProgress(origin); } }), me);
+    const r = await stoppable(rateSite(origin + "/", { signal: me.abort.signal, onProgress: (text) => { if (S.scanning !== me) return; me.text = text; scanStep(me, text); show(); const box = $("bastatus"); if (box && S.setup === origin) box.outerHTML = auditProgress(origin); } }), me);
     const scan = scanFrom(r, origin);
     if (S.sites.has(origin)) await keepScan(origin, scan);
     else { S.lookup = { origin, scan }; remember(origin, scan); }
@@ -497,7 +497,7 @@ const scanBox = (title, id, text, sub = "", stop = true) => `<div class="scanbox
 
 // ------------------------------------------------------------------ rating a website: the scan stage
 // The steps a whole-site rating goes through (lib/siterate.js progress), in order, and how far along each one is.
-const STAGES = [["Homepage", /homepage/i, 4], ["Robots and sitemap", /robots|sitemap/i, 10], ["Reading pages", /crawling page/i, 14], ["Answers and AI access", /answers|ai crawler/i, 66], ["Speed", /pagespeed/i, 78], ["Scoring", /scoring|treats ai/i, 92]];
+const STAGES = [["Homepage", /homepage/i, 4], ["Robots and sitemap", /robots|sitemap/i, 10], ["Reading pages", /crawling page/i, 14], ["Answers and AI access", /answers|ai crawler/i, 66], ["Speed", /timing the server/i, 78], ["Scoring", /scoring|treats ai/i, 92]];
 function scanStep(me, text) {
   const i = STAGES.findIndex(([, re]) => re.test(text));
   if (i > me.step) me.step = i;
@@ -750,7 +750,7 @@ async function prospect(trade, town) {
   try {
     const r = await withBrowser(`Prospecting ${trade} in ${town}`, (job) => stoppable(findProspects({ trade, town, alive: job.alive, onProgress: progress,
       searchMaps: job.guard((q, { list }) => searchMaps(q, readGoogle, progress, null, { list })),
-      rate: job.guard((o) => rateSite(o + "/", { psi: false, maxPages: 10 })) }), job));
+      rate: job.guard((o) => rateSite(o + "/", { maxPages: 10 })) }), job));
     if (r) {
       S.data.set("prospects:last", r); await putData(["prospects:last"]);
       toast(r.list.length ? `Found ${r.list.length} ${trade} in ${town}` : `Google Maps showed no ${trade} in ${town}`);
@@ -953,7 +953,7 @@ async function autoDetect(o) {
 }
 let editor = null;
 // The steps of a full setup, in order, and the progress text that marks each one.
-const AUDIT_STEPS = [["site", "Rating your website", /^Rating the whole site|^Crawl|^Reading|^Check|^Scor|^Fetch|^Pagespeed/i], ["profile", "Finding your Google profile", /^Looking up .* on Google|^Finding .* on Google Maps/],
+const AUDIT_STEPS = [["site", "Rating your website", /^Rating the whole site|^Crawl|^Reading|^Check|^Scor|^Fetch/i], ["profile", "Finding your Google profile", /^Looking up .* on Google|^Finding .* on Google Maps/],
   ["search", "Searching for competitors and listings", /^Searching Google/], ["rate", "Rating competitors' websites", /^Rating |^Looking up /], ["map", "Placing everyone on the map", /^Placing/], ["check", "Double-checking", /^Double-checking/]];
 function auditProgress(o) {
   const a = S.auditing?.origin === o ? S.auditing : { text: S.scanning?.text || "Starting…", step: 0, t0: S.setupT0 || Date.now() };
@@ -991,7 +991,7 @@ async function auditSite(o, { auto = false } = {}) {
       const r = await stoppable(runBusinessAudit({ biz, scan: scanOf(o), websiteScore: lastPoint(o)?.overall ?? null,
         search: job.guard(async (qs) => { const got = await searchGoogle(qs, readGoogle, progress, reveal); return qs.map((q) => got.find((x) => x.q === q) || { q, serp: null }); }),
         searchProfile: job.guard((q) => searchMaps(q, readGoogle, progress, reveal)),
-        rate: job.guard((x, opt) => rateSite(x + "/", { psi: false, signal: opt?.signal })), onProgress: progress,
+        rate: job.guard((x, opt) => rateSite(x + "/", { signal: opt?.signal })), onProgress: progress,
         ownBusinesses: owned().filter((x) => x.origin !== o).map((x) => ({ origin: x.origin, name: S.data.get("binfo:" + x.origin)?.name || x.name })) }), job);
       S.data.set("baudit:" + o, r);
       await putData(["baudit:" + o]);
@@ -1024,15 +1024,18 @@ async function trackRival(of, origin, name) {
 const rankBadge = (t) => !t.read ? `<span class="rankb s-none">not read</span>` : t.rank ? `<span class="rankb ${t.rank <= 3 ? "s-pass" : t.rank <= 10 ? "s-part" : "s-fail"}">#${t.rank}</span>` : `<span class="rankb s-fail">not in top ${t.count || 40}</span>`;
 const townTag = (t) => t.home ? "your town" : t.otherState ? `${t.state}, another state` : t.otherCounty && t.county ? t.county : t.km ? `${t.km} km` : "";
 /** Which search found it, when it wasn't the main one; or how many searches were tried when none did. */
-const townFound = (t, kw) => t.rank && t.q && t.q !== `${kw} ${t.label}` ? ` · found with “${t.q}”`
-  : !t.rank && t.tried?.length > 1 ? ` · ${t.tried.length} searches tried` : "";
+const townFound = (t, kw) => {
+  const main = t.results?.[0], best = t.q && t.q !== `${kw} ${t.label}` ? t.q.slice(0, -(t.label.length + 1)) : "";
+  if (t.rank && best) return ` · #${t.rank} for “${best}”${main && main.q === `${kw} ${t.label}` ? ` (${main.rank ? "#" + main.rank : "not listed"} for “${kw}”)` : ""}`;
+  return !t.rank && t.tried?.length > 1 ? ` · ${t.tried.length} searches tried` : "";
+};
 /** Where a business shows up, town by town: its own county first, then the towns across a county or state line. */
 function areaTowns(a) {
   const sum = areaSummary(a);
   const row = (t) => `<div class="ba-row town"><span class="nm"><b>${esc(t.label)}</b><small>${esc(townTag(t))}${t.ring ? " · further out" : ""}${esc(townFound(t, a.keyword))}${t.above?.length ? ` · ${t.rank ? "above you" : "top"}: ${t.above.map(esc).join(", ")}` : ""}</small></span>${rankBadge(t)}</div>`;
   const sort = (xs) => [...xs].sort((x, y) => (x.rank || 99) - (y.rank || 99) || x.km - y.km);
   const near = a.towns.filter((t) => t.home || (!t.otherCounty && !t.otherState)), far = a.towns.filter((t) => !near.includes(t));
-  return `<p class="lede"><b>${esc(sum.headline)}</b> for “${esc(a.keyword)}” on Google Maps. Each town is a search made from there, the way customers in that town search. Where the main search misses you, your category, services and “near” searches are tried too, and the best spot counts.</p>
+  return `<p class="lede"><b>${esc(sum.headline)}</b> for “${esc(a.keyword)}” on Google Maps. Each town is a search made from there, the way customers in that town search. Unless you’re #1 on the main search, your own keywords, category, services and “near” searches are tried too, and your best spot counts, with the search that found it.</p>
     ${sum.beyond ? `<p class="verdict">${esc(sum.beyond)}.</p>` : ""}
     <h2 class="sec">Your area <small>${esc(near[0]?.county || "your county")}</small></h2><div class="ba-list">${sort(near).map(row).join("")}</div>
     ${far.length ? `<h2 class="sec">Other counties and states <small>${far.filter((t) => t.rank).length} of ${far.length} show you</small></h2>
@@ -1062,7 +1065,7 @@ function findCompetitors(o) {
       e.preventDefault();
       const biz = readBiz(o, "f"), keyword = $("fkw").value.trim() || biz.category;
       await saveBizInfo(o, biz);
-      box.innerHTML = `<div class="sheethead"><h2 id="sheettitle" class="q">Scanning the area…</h2><button class="stopjob linkish">Stop</button></div>${scanBox("Searching Google Maps town by town", "fprog", "Starting…", "About 10 towns (more if you show up at the edge), up to 3 searches each, then rates the top competitors' websites. Keeps going with the screen off or the app closed: the notification shows how far along it is, and the results are saved with the site.", false)}${jobBar("fprog")}`;
+      box.innerHTML = `<div class="sheethead"><h2 id="sheettitle" class="q">Scanning the area…</h2><button class="stopjob linkish">Stop</button></div>${scanBox("Searching Google Maps town by town", "fprog", "Starting…", "About 10 towns (more if you show up at the edge), up to 8 searches each (your keywords too), then rates the top competitors' websites. Keeps going with the screen off or the app closed: the notification shows how far along it is, and the results are saved with the site.", false)}${jobBar("fprog")}`;
       const t0 = Date.now();
       let lastP = null;
       const progress = (t, p = lastP) => {
@@ -1077,9 +1080,9 @@ function findCompetitors(o) {
       try {
         await withBrowser(`The area scan of ${biz.name}`, async (job) => {
           const full = { ...bizInfo(o), ...biz };
-          const res = await stoppable(scanArea({ biz: full, keyword, onProgress: progress,
+          const res = await stoppable(scanArea({ biz: full, keyword, also: s.keywords || [], onProgress: progress,
             searchMaps: job.guard((q) => searchMaps(q, readGoogle, progress, null, { list: true })),
-            rate: job.guard((x) => rateSite(x + "/", { psi: false })), maxRated: 10 }), job);
+            rate: job.guard((x) => rateSite(x + "/")), maxRated: 10 }), job);
           // The ratings' full scans stay on the phone until a competitor is tracked; the saved scan keeps the scores.
           S.areaScans = new Map(res.competitors.filter((c) => c.rated).map((c) => [c.origin, c.rated]));
           res.competitors.forEach((c) => delete c.rated);
@@ -1333,7 +1336,7 @@ async function rateAll(s, all) {
     for (const [i, x] of list.entries()) {
       S.ratingAll = `Rating ${x.name} (${i + 1} of ${list.length})…`;
       if ($("rateall")) { $("rateall").textContent = S.ratingAll; $("rateall").disabled = true; }
-      const r = await rateSite(x.origin + "/", { psi: false }).catch(() => null);
+      const r = await rateSite(x.origin + "/").catch(() => null);
       if (!r?.scores) continue;
       const scores = { overall: r.scores.overall, seo: r.scores.seo, aeo: r.scores.aeo, geo: r.scores.geo };
       if (S.sites.has(x.origin)) { await keepScan(x.origin, scanFrom(r, x.origin)); continue; }

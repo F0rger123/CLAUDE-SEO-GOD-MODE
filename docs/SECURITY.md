@@ -14,7 +14,7 @@
 |---|---|
 | Search Console | Add the service account as a **Full** user on only the properties you manage. Use Owner only if a write action returns 403. Read-only reporting works with **Restricted**. |
 | Bing Webmaster | One API key covers every site on the account. Use an agency account that holds only client sites. Regenerate the key if it leaks. |
-| Google Cloud | One project for your SEO work. Enable only Search Console API, PageSpeed Insights API, Chrome UX Report API. Restrict the API key to those APIs. |
+| Google Cloud | One project for your SEO work. Enable only the Search Console API. |
 | Google Business Profile | Use Manager access, not Primary Owner, unless ownership transfer is the task. |
 | CMS | Prefer a dedicated user with Editor role (no plugin install, no user management). |
 

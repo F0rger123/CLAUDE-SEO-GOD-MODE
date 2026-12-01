@@ -84,7 +84,6 @@ function quick(p) {
   const e = encodeURIComponent, u = new URL(p.url);
   const brand = p.jsonld.find((o) => o.name && /Organization|Business|Service|Store|Contractor/.test(types(o).join(" ")))?.name || p.og.siteName || u.hostname.replace(/^www\./, "");
   const links = [
-    ["PageSpeed Insights (real-user speed)", `https://pagespeed.web.dev/analysis?url=${e(p.url)}`],
     ["Google: pages indexed (site:)", `https://www.google.com/search?q=${e("site:" + u.hostname)}`],
     ["Bing: pages indexed (site:)", `https://www.bing.com/search?q=${e("site:" + u.hostname)}`],
     ["Ask Perplexity about this business", `https://www.perplexity.ai/search?q=${e("What is " + brand + "? Who do they serve?")}`],

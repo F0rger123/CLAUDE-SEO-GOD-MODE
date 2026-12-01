@@ -47,7 +47,7 @@ Rate manually with the same rubric (`references/rating-rubric.md`), using whatev
 | 60–69 | D | Several fundamentals missing |
 | < 60 | F | Basic crawl, on-page, or entity issues; fix these first |
 
-- **SEO** (60% of overall): crawl & index, on-page, content, structured data, performance. Performance is an INFERRED estimate when PageSpeed is unavailable; set `GOOGLE_API_KEY` for real data.
+- **SEO** (60% of overall): crawl & index, on-page, content, structured data, performance. Performance is page speed measured from the homepage HTML (size, render-blocking scripts, stylesheets, lazy-loaded images), with no outside service; it isn't real-user Core Web Vitals.
 - **AEO** (20%): can answer engines quote you? Snippet eligibility, question headings, direct answers, FAQ match, structure, raw HTML.
 - **GEO** (20%): can generative AI search find, trust, and cite you? AI crawler access (robots.txt plus a live CDN/WAF probe), entity clarity, location, sameAs, About/Contact, contact details, sourced claims, Bing access.
 

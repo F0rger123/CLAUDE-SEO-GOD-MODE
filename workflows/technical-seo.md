@@ -23,12 +23,9 @@ Use for crawlability, indexability, and site health. Run `scripts/audit.py` firs
 
 ## Core Web Vitals
 
-```bash
-python scripts/integrations/pagespeed.py psi <template urls> --strategy mobile
-python scripts/integrations/pagespeed.py crux --origin <https://host>
-```
+`rate_site.py` scores page speed from the homepage HTML: size (full at ≤ 100 KB), render-blocking scripts in `<head>`, stylesheets, and lazy-loaded images below the first few. Real-user data comes from Search Console's Core Web Vitals report.
 
-Thresholds (p75, field data): LCP ≤ 2.5 s, INP ≤ 200 ms, CLS ≤ 0.1. Field data beats lab data. If CrUX has no data, use lab scores as directional only.
+Thresholds (p75, field data): LCP ≤ 2.5 s, INP ≤ 200 ms, CLS ≤ 0.1. Field data beats the HTML check. If Search Console has no data (low traffic), use the HTML check as directional only.
 
 Common fixes by platform:
 - WordPress: page-builder bloat, too many plugins, unoptimized hero images, no page cache. Use a caching plugin + image optimization + remove unused plugins.

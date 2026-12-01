@@ -10,7 +10,6 @@ Every command prints plain-language next steps an agent can relay word for word.
   connect.py gsc --file <path>         same, for a file you name
   connect.py gsc --test                list the Search Console properties the service account can read
   connect.py bing --key <key>          check the key against Bing and save it
-  connect.py pagespeed --key <key>     save a Google API key for PageSpeed/CrUX
   connect.py apple --team <ID> --key-id <ID> --key-file <AuthKey.p8>
                                        store the Apple Maps key safely, save the settings, and test the token
 
@@ -34,7 +33,7 @@ ROOT = Path(__file__).resolve().parents[2]
 CONFIG_DIR = Path.home() / ".config" / "seo-god-mode"
 SA_TARGET = CONFIG_DIR / "gsc-sa.json"
 ENV_FILE = CONFIG_DIR / "env"
-KEYS = ["GSC_SERVICE_ACCOUNT_FILE", "GSC_OAUTH_CLIENT_FILE", "BING_WEBMASTER_API_KEY", "GOOGLE_API_KEY",
+KEYS = ["GSC_SERVICE_ACCOUNT_FILE", "GSC_OAUTH_CLIENT_FILE", "BING_WEBMASTER_API_KEY",
         "APPLE_MAPS_TEAM_ID", "APPLE_MAPS_KEY_ID", "APPLE_MAPS_KEY_FILE"]
 
 
@@ -78,7 +77,6 @@ def cmd_status(_a) -> None:
     else:
         print("  --  Search Console: not connected. See docs/CONNECT.md section 1.")
     print(f"  {'OK ' if os.environ.get('BING_WEBMASTER_API_KEY') else '-- '} Bing Webmaster API key" + ("" if os.environ.get("BING_WEBMASTER_API_KEY") else ": see docs/CONNECT.md section 2"))
-    print(f"  {'OK ' if os.environ.get('GOOGLE_API_KEY') else '-- '} PageSpeed/CrUX API key (optional)" + ("" if os.environ.get("GOOGLE_API_KEY") else ": see docs/CONNECT.md section 3"))
     apple = all(os.environ.get(k) for k in ("APPLE_MAPS_TEAM_ID", "APPLE_MAPS_KEY_ID", "APPLE_MAPS_KEY_FILE"))
     print(f"  {'OK ' if apple else '-- '} Apple Maps Server API (optional, presence checks)" + ("" if apple else ": see docs/CONNECT.md, Apple Maps"))
 
@@ -150,11 +148,6 @@ def cmd_bing(a) -> None:
     print(f"Key works; saved to {where}. Sites on this account: " + (", ".join(f"{s.get('Url')} ({'verified' if s.get('IsVerified') else 'NOT verified'})" for s in sites) or "none"))
 
 
-def cmd_pagespeed(a) -> None:
-    where = save_setting("GOOGLE_API_KEY", a.key.strip())
-    print(f"Saved to {where}. In Google Cloud, enable 'PageSpeed Insights API' (and 'Chrome UX Report API' for field data) on the same project.")
-
-
 def cmd_apple(a) -> None:
     src = Path(a.key_file).expanduser()
     if not src.exists() or b"PRIVATE KEY" not in src.read_bytes():
@@ -187,9 +180,6 @@ def main() -> None:
     b = sub.add_parser("bing")
     b.add_argument("--key", required=True)
     b.set_defaults(fn=cmd_bing)
-    p = sub.add_parser("pagespeed")
-    p.add_argument("--key", required=True)
-    p.set_defaults(fn=cmd_pagespeed)
     ap_apple = sub.add_parser("apple")
     ap_apple.add_argument("--team", required=True)
     ap_apple.add_argument("--key-id", required=True)

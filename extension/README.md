@@ -87,7 +87,7 @@ After a scan the panel types out a short verdict ("This site looks good, with a 
 
 | Area | Checks |
 |---|---|
-| **SEO** | Crawl & index: homepage crawlable, HTTPS, one canonical host, clean sitemap, pages return 200, indexable, real 404, canonicals, no broken/redirected internal links, server-rendered. On-page: titles, descriptions, one H1, heading order, alt text, viewport + lang, social cards. Content: 250+ words, 2+ internal links, HTML under 1 s. Schema: business entity, valid JSON-LD, page-level schema. Performance: PageSpeed Insights mobile score, or an estimate when it isn't available |
+| **SEO** | Crawl & index: homepage crawlable, HTTPS, one canonical host, clean sitemap, pages return 200, indexable, real 404, canonicals, no broken/redirected internal links, server-rendered. On-page: titles, descriptions, one H1, heading order, alt text, viewport + lang, social cards. Content: 250+ words, 2+ internal links, HTML under 1 s. Schema: business entity, valid JSON-LD, page-level schema. Performance: page speed from the homepage itself (HTML size, render-blocking scripts, stylesheets, lazy-loaded images) |
 | **AEO** | Snippet eligibility, question headings, a direct answer up top, FAQ matching its schema, H2 sections, content in raw HTML |
 | **GEO** | AI search crawlers in robots.txt, CDN/firewall blocking of AI crawler user-agents (tested live), business name on the homepage, location, sameAs, About and Contact, contact details, cited sources, Bing access, llms.txt (info only) |
 
@@ -111,12 +111,12 @@ Scores are out of 100 per area. **Overall = 60% SEO + 20% AEO + 20% GEO.** Every
 
 ## Privacy
 
-Scans run in your browser and history stays in `chrome.storage.local` on your device. Outside the site you scan, it only contacts: Google PageSpeed Insights (the homepage URL, on whole-site scans), the Google results or Maps page you open (read on screen, only when you use Compete), the pages ranking there (to compare them), Google search (your tracked keywords, only when you press Check in Track), Google autocomplete (the keyword you type, for keyword ideas), and GitHub (to check for updates). The CDN/firewall check briefly sets a crawler user-agent on requests to that homepage. There's no analytics and no account. Full policy: [docs/PRIVACY.md](../docs/PRIVACY.md).
+Scans run in your browser and history stays in `chrome.storage.local` on your device. Outside the site you scan, it only contacts: the Google results or Maps page you open (read on screen, only when you use Compete), the pages ranking there (to compare them), Google search (your tracked keywords, only when you press Check in Track), Google autocomplete (the keyword you type, for keyword ideas), and GitHub (to check for updates). The CDN/firewall check briefly sets a crawler user-agent on requests to that homepage. There's no analytics and no account. Full policy: [docs/PRIVACY.md](../docs/PRIVACY.md).
 
 ## Limits
 
 - Rankings, traffic, index status, backlinks and AI citations aren't visible from outside. Connect Search Console and Bing through the skill for those.
-- Page-view speed comes from your own visit. PageSpeed Insights can hit its shared quota; the score then uses the labeled estimate, same as the skill.
+- Page speed is measured from the homepage's HTML (size, blocking scripts, stylesheets, lazy images), same as the skill. It isn't real-user Core Web Vitals; Search Console has those.
 
 ## Develop
 

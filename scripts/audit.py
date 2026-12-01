@@ -84,7 +84,7 @@ def main():
                "## Links", "```", link_txt.strip()[-3000:], "```",
                "## Structured data", "```", schema_txt.strip()[-3000:], "```",
                "## Not covered by this script",
-               "- Core Web Vitals: run scripts/integrations/pagespeed.py on key templates",
+               "- Core Web Vitals: see the page speed check in scripts/rate_site.py",
                "- Google index status: scripts/integrations/gsc.py inspect (needs GSC access)",
                "- JS rendering: if js_shell_suspect pages exist, compare rendered DOM (Playwright MCP / Chrome DevTools MCP)",
                "- Pages beyond --max-pages" + (" (limit was hit)" if crawl["summary"]["hit_page_limit"] else "")]

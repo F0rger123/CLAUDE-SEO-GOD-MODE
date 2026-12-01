@@ -11,7 +11,6 @@ Legend: **Core** = used by this skill's workflows. **Optional** = add when a cli
 | `scripts/integrations/gsc.py` | GSC MCPs | Official Google client, no third party sees tokens, deterministic CSV output |
 | `scripts/integrations/bing.py` | Bing MCPs | Official API, stdlib only, community MCPs are young |
 | `scripts/integrations/indexnow.py` | IndexNow plugins | Protocol is 1 HTTP POST |
-| `scripts/integrations/pagespeed.py` | Lighthouse CLI for quick checks | Official API, no Chrome install |
 | `scripts/crawling/*`, `sitemap/*`, `metadata/*`, `links/*`, `schema/*` | Small-site crawler/auditor | Zero dependencies, output shaped for this skill's state |
 
 ## Official Google / Microsoft
@@ -20,7 +19,7 @@ Legend: **Core** = used by this skill's workflows. **Optional** = add when a cli
 |---|---|---|---|---|---|---|---|
 | google-api-python-client | https://github.com/googleapis/google-api-python-client | Python client for Search Console API | Official (Google) | Active, Apache-2.0 | Service account or OAuth | Used by `gsc.py` | Keep key files outside repos; least-privilege GSC user |
 | Google Analytics MCP | https://github.com/googleanalytics/google-analytics-mcp | Read-only GA4 Admin + Data API for agents | Official (Google Analytics org) | Active, Apache-2.0 | ADC with `analytics.readonly` | Conversions/traffic in reports | Read-only scope; local stdio |
-| Lighthouse | https://github.com/GoogleChrome/lighthouse | Lab performance/SEO/a11y audits | Official (Google Chrome) | Active, Apache-2.0 | None | Deep local audits beyond PSI | Runs local Chrome |
+| Lighthouse | https://github.com/GoogleChrome/lighthouse | Lab performance/SEO/a11y audits | Official (Google Chrome) | Active, Apache-2.0 | None | Deep local audits beyond the rating's page speed check | Runs local Chrome |
 | web-vitals | https://github.com/GoogleChrome/web-vitals | Field CWV measurement in the browser | Official (Google Chrome) | Active, Apache-2.0 | None | For developers adding RUM to client sites | Client-side script |
 | schema-dts | https://github.com/google/schema-dts | TypeScript types for schema.org JSON-LD | Google org | Active, Apache-2.0 | None | Type-safe schema in Next.js/TS client sites | Build-time only |
 | Chrome DevTools MCP | https://github.com/ChromeDevTools/chrome-devtools-mcp | Agent control of Chrome: traces, network, performance | Official (Chrome DevTools) | Active, Apache-2.0 | None | CWV debugging, JS rendering checks | Can browse; use a clean profile |
@@ -49,7 +48,7 @@ Updated comparison of open-source Google Search Console and Bing Webmaster MCP s
 | ultimate-sitemap-parser | https://github.com/GateNLP/ultimate-sitemap-parser | Robust sitemap discovery/parsing | Active, GPL-3.0 | None | Messy multi-level sitemaps | GPL: use as a tool, do not vendor into proprietary code |
 | lychee | https://github.com/lycheeverse/lychee | Fast link checker (Rust) | Active, Apache-2.0 | None | Large external link checks, CI | Rate-limit external hosts |
 | linkinator | https://github.com/JustinBeckwith/linkinator | Crawling broken-link checker (Node) | Active, MIT | None | Quick CLI check: `npx linkinator <url> --recurse` | — |
-| Unlighthouse | https://github.com/harlan-zw/unlighthouse | Lighthouse across a whole site | Active, MIT | None | Site-wide CWV/SEO scoring without PSI quota | Runs local Chrome; heavy on the target server, use off-hours |
+| Unlighthouse | https://github.com/harlan-zw/unlighthouse | Lighthouse across a whole site | Active, MIT | None | Site-wide CWV/SEO scoring | Runs local Chrome; heavy on the target server, use off-hours |
 | llms.txt spec | https://github.com/AnswerDotAI/llms-txt | Proposal for `/llms.txt` | Active, Apache-2.0 | None | Reference for optional llms.txt | Not used by Google |
 
 ## Not adopted by default

@@ -14,7 +14,7 @@
 | Project/portfolio pages | | | | |
 | Blog/supporting content | | | | |
 | Schema types | | | | |
-| Mobile PSI score (home) | | | | |
+| Page speed score (home) | | | | |
 | Map pack presence (terms) | | | | |
 
 ## Positioning

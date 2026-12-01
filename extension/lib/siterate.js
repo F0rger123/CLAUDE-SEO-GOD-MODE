@@ -91,7 +91,7 @@ export const SITE_CHECKS = {
   "site-entity": { why: "Organization or LocalBusiness schema tells Google and AI who you are, where and how to reach you.", goal: "Add Organization or LocalBusiness JSON-LD to the homepage (name, url, logo, phone, address/areaServed, sameAs).", guide: SCH, say: "add business schema", setup: true },
   "site-jsonld": { why: "Broken JSON-LD is ignored entirely.", goal: "Fix the JSON syntax errors in structured data.", guide: SCH, say: "fix broken schema" },
   "site-pageschema": { why: "Page-type schema (breadcrumbs, services, articles) helps search engines understand each page.", goal: "Add BreadcrumbList and page-type schema (Service, Product, Article) that matches visible content.", guide: SCH, say: "add page-level schema" },
-  "site-perf": { why: "Slow mobile pages lose visitors and rank lower.", goal: "Improve mobile performance: compress and resize images, defer non-critical JS, preload the hero image, cache static assets. Verify with PageSpeed Insights.", guide: TECH, say: "speed up mobile pages" },
+  "site-perf": { why: "Slow mobile pages lose visitors and rank lower.", goal: "Make the homepage lighter: trim its HTML, add defer to scripts in <head>, combine stylesheets, and lazy-load images below the fold.", guide: TECH, say: "speed up mobile pages" },
   "site-eligible": { why: "nosnippet, max-snippet:0 or noindex stop a page from being quoted in search or AI answers.", goal: "Remove nosnippet, max-snippet:0 and noindex from pages that should be quoted.", guide: ANS, say: "let search engines quote your pages" },
   "site-questions": { why: "Answer engines match the questions people ask; question headings make answers easy to find.", goal: "Add the real questions customers ask as H2/H3 headings on key pages, each followed by a direct answer.", guide: ANS, say: "add question headings" },
   "site-lead": { why: "A short direct answer at the top is what gets quoted.", goal: "Open each key page with a plain 1–3 sentence (25–90 word) answer to the page's main question, then the detail.", guide: ANS, say: "open pages with a direct answer" },
@@ -256,16 +256,21 @@ function checkPage(url, r) {
   return [row, fs];
 }
 
-async function psiScore(site, key) {
-  try {
-    const q = new URLSearchParams({ url: site, strategy: "mobile", category: "performance" });
-    if (key) q.set("key", key);
-    const r = await fetch("https://www.googleapis.com/pagespeedonline/v5/runPagespeed?" + q, { signal: AbortSignal.timeout(70000) });
-    const d = await r.json();
-    if (d.error) return [null, d.error.code === 429 ? "quota exhausted (add a free PageSpeed API key)" : String(d.error.message || "error").slice(0, 100)];
-    const s = d.lighthouseResult?.categories?.performance?.score;
-    return s == null ? [null, "no score returned"] : [Math.round(s * 100), ""];
-  } catch (e) { return [null, "unavailable (" + String(e.message || e).slice(0, 60) + ")"]; }
+/**
+ * Page speed, measured from the homepage itself (no outside service): how heavy its HTML is, how many scripts block
+ * the first paint, how many stylesheets it loads, and whether images below the first few wait until they're needed.
+ * Each part is 0–1; the check is their average. rate_site.py's page_speed() does exactly the same.
+ */
+export function pageSpeed(body) {
+  body = String(body || "");
+  const kb = new TextEncoder().encode(body).length / 1024;
+  const end = body.search(/<\/head>/i), head = end < 0 ? body : body.slice(0, end);
+  const blocking = (head.match(/<script\b[^>]*>/gi) || []).filter((t) => /\bsrc\s*=/i.test(t) && !/\b(async|defer)\b/i.test(t) && !/type\s*=\s*["']?module/i.test(t)).length;
+  const styles = (body.match(/<link\b[^>]*>/gi) || []).filter((t) => /rel\s*=\s*["']?stylesheet/i.test(t)).length;
+  const later = (body.match(/<img\b[^>]*>/gi) || []).slice(3), lazy = later.filter((t) => /loading\s*=\s*["']?lazy/i.test(t)).length;
+  const clamp = (x) => Math.max(0, Math.min(1, x));
+  const ratio = (clamp((500 - kb) / 400) + clamp(1 - blocking / 4) + clamp((10 - styles) / 7) + (later.length ? lazy / later.length : 1)) / 4;
+  return { ratio, kb: Math.round(kb), blocking, styles, lazy, later: later.length };
 }
 
 /**
@@ -296,15 +301,14 @@ async function medianTtfb(url, signal = null) {
   t.sort((a, b) => a - b);
   return t.length ? t[Math.floor(t.length / 2)] : null;
 }
-const isLocal = (url) => /^(localhost|127\.|10\.|192\.168\.|\[::1\])|\.(local|localhost|test)$/.test(new URL(url).hostname);
 
 // ------------------------------------------------------------------------------------------------ main
 /**
  * Rate a site exactly like `python scripts/rate_site.py <site>`.
- * opts: maxPages (30), psi (true: ask PageSpeed Insights; without a reading speed is left unscored), psiKey (optional API key), onProgress(text),
+ * opts: maxPages (30), onProgress(text),
  * signal (an AbortSignal: stops the rating and every request it has open).
  */
-export async function rateSite(siteUrl, { maxPages = 30, psi = true, psiKey = "", onProgress = () => {}, signal = null } = {}) {
+export async function rateSite(siteUrl, { maxPages = 30, onProgress = () => {}, signal = null } = {}) {
   const pyFetchS = (u, o = {}) => pyFetch(u, { ...o, signal });
   const stop = () => { if (signal?.aborted) throw new Error("Stopped"); };
   const cache = new Map();
@@ -318,8 +322,6 @@ export async function rateSite(siteUrl, { maxPages = 30, psi = true, psiKey = ""
   if (home.status !== 200 || challenge) throw new Error(`Can't rate ${site}: the homepage returned ${challenge ? `a ${challenge} page` : `HTTP ${home.status}`}, not the site itself.`);
   { const f = new URL(home.final_url); site = normalizeUrl(f.origin + "/"); }
   const host = new URL(site).host;
-  // PageSpeed Insights can't reach local or private addresses, so those use the estimate.
-  const psiPromise = psi && !isLocal(site) ? psiScore(site, psiKey) : Promise.resolve([null, psi ? "skipped (local address)" : "skipped"]);
 
   onProgress("Reading robots.txt and the sitemap…");
   const robotsResp = await get(normalizeUrl("/robots.txt", site));
@@ -526,13 +528,11 @@ export async function rateSite(siteUrl, { maxPages = 30, psi = true, psiKey = ""
     `site-wide types: ${[...allTypes].sort().join(", ") || "none"}`, "Add BreadcrumbList and page-type schema (Service, Product, Article) that matches visible content.", "OBSERVED", "Low");
 
   // ---- performance
-  onProgress(psi ? "Waiting for PageSpeed Insights…" : "Scoring…");
-  const [perf, psiNote] = await psiPromise;
-  if (perf != null) add("site-perf", "performance", "Mobile performance (PageSpeed Insights)", perf / 100, 10, `PSI mobile ${perf}/100`,
-    "Compress/resize images, defer non-critical JS, preload the hero image, cache static assets.", "OBSERVED", "High");
-  // No PageSpeed reading: speed isn't scored or listed as a fix (a guess from the page's code isn't a measurement).
-  else add("site-perf", "performance", "Mobile performance (PageSpeed Insights)", null, 10, `not measured: PageSpeed ${psiNote}`,
-    "Check it free at https://pagespeed.web.dev", "UNKNOWN", "High");
+  onProgress("Scoring…");
+  const sp = pageSpeed(home.body);
+  add("site-perf", "performance", "Page speed (homepage weight and blocking files)", sp.ratio, 10,
+    `homepage ${sp.kb} KB of HTML, ${sp.blocking} render-blocking script(s), ${sp.styles} stylesheet(s), ${sp.later ? `${sp.lazy} of ${sp.later} lower images lazy-loaded` : "few images"}`,
+    "Trim the homepage HTML, add defer to scripts in <head>, combine stylesheets, add loading=\"lazy\" to images below the fold.", "OBSERVED", "High");
 
   // ---- AEO
   const blockers = findings.filter((f) => f.area === "eligibility" && f.tag === "OBSERVED");
@@ -641,7 +641,6 @@ export async function rateSite(siteUrl, { maxPages = 30, psi = true, psiKey = ""
   const unknown = ["Rankings, clicks, impressions and queries (needs Google Search Console)", "Whether pages are actually indexed (needs Search Console URL Inspection)",
     "Bing index coverage and Copilot/ChatGPT search traffic (needs Bing Webmaster Tools)", "Backlinks and brand mentions (needs a backlink data source)",
     "Whether AI assistants cite the site today (needs prompt checks or a tracker)", "Google Business Profile completeness (manual check)"];
-  if (perf == null) unknown.unshift(`Page speed (PageSpeed ${psiNote}): check it free at pagespeed.web.dev`);
   return {
     site, host, rubric_version: RUBRIC_VERSION, pages_rated: ok.length, hit_page_limit: hitLimit, priority: tips.map((t) => t.id),
     scores: { overall, seo, aeo, geo, potential_after_top5: potential, ...Object.fromEntries(Object.entries(cats).map(([k, v]) => ["seo_" + k, v])) },

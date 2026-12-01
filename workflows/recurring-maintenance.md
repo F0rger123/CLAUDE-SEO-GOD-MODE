@@ -14,7 +14,7 @@ Ongoing optimization after the roadmap's first phase. `client_state.py resume <s
 | Monthly | Priority URL inspection | `indexing.md` § 6 |
 | Monthly | GBP review/post check (manual or with user) | `local-seo.md` |
 | Monthly | Report | `reporting.md` |
-| Quarterly | PageSpeed on templates | `pagespeed.py` |
+| Quarterly | Page speed check + GSC Core Web Vitals report | `rate_site.py`, `search-console.md` |
 | Quarterly | Competitor refresh | `competitor-analysis.md` |
 | Quarterly | AI visibility check | `aeo-geo.md` § 5 |
 | Quarterly | Content refresh priorities | `content-strategy.md` |

@@ -10,7 +10,7 @@ No fabricated traffic numbers, rankings, impressions, clicks, conversions, revie
 
 | Tag | Meaning |
 |---|---|
-| **OBSERVED** | Measured directly in this session from a real source: fetched HTML, crawl output, Search Console, Bing, GA4, PageSpeed, the client's own statement. |
+| **OBSERVED** | Measured directly in this session from a real source: fetched HTML, crawl output, Search Console, Bing, GA4, the client's own statement. |
 | **INFERRED** | A reasoned conclusion built on OBSERVED data, not itself measured (heuristics, likely causes, attributions). |
 | **RECOMMENDED** | An action we propose, linked to the OBSERVED/INFERRED finding that justifies it. |
 | **UNKNOWN** | Data not available or not checked. Say what would resolve it. |

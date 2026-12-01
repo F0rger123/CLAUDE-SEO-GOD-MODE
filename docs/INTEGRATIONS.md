@@ -64,15 +64,11 @@ Bing data also feeds Microsoft Copilot answers, so Bing indexing matters for AI 
 
 ---
 
-## PageSpeed Insights + CrUX
+## Page speed (no setup)
 
-**Gives:** Lighthouse lab scores and opportunities; real-user Core Web Vitals (LCP, INP, CLS) at URL and origin level when the site has enough Chrome traffic.
+**Gives:** a page speed score in the site rating, measured from the homepage itself: how big its HTML is, scripts in `<head>` that hold up the page, how many stylesheets it loads, and whether images further down wait until needed (`loading="lazy"`). No outside service and no key.
 
-**Tool:** `scripts/integrations/pagespeed.py`.
-
-1. Same Google Cloud project: enable **PageSpeed Insights API** and **Chrome UX Report API**.
-2. Credentials > API key. Restrict it to those two APIs.
-3. Set `GOOGLE_API_KEY`. Without a key, PSI uses a shared quota that is often exhausted (HTTP 429).
+Real-user Core Web Vitals (LCP, INP, CLS) come from Search Console's Core Web Vitals report.
 
 ---
 

@@ -9,7 +9,7 @@ Fallback if the owner can't do a step today: OpenSEO (if connected) already read
 What it unlocks: index status per page (URL Inspection), sitemaps, clicks/impressions/queries.
 
 1. Go to https://console.cloud.google.com and pick (or create) a project. Any project works, including one made for another integration.
-2. **APIs & Services > Library**: search **Google Search Console API** and click **Enable**. While you're there, also enable **PageSpeed Insights API** (used in step 3 below).
+2. **APIs & Services > Library**: search **Google Search Console API** and click **Enable**.
 3. **IAM & Admin > Service Accounts > Create service account**. Name it `seo-reader`, click **Create and continue**, skip roles, and click **Done**.
 4. Click the new account, open the **Keys** tab, then **Add key > Create new key > JSON > Create**. A file named like `<project>-1a2b3c.json` downloads. Leave it in Downloads.
 5. Tell the agent "downloaded". The agent runs `python scripts/setup/connect.py gsc --find`, which moves the file somewhere safe and prints **the email to add**.
@@ -25,12 +25,9 @@ What it unlocks: Bing traffic, crawl stats, index count, URL and sitemap submiss
 2. Open **Settings** (gear icon, top right) > **API access** > **API Key** > **Generate**.
 3. Paste the key to the agent. It runs `python scripts/setup/connect.py bing --key <key>`, which checks the key with Bing before saving it.
 
-## 3. PageSpeed / Core Web Vitals (optional, 1 minute)
+Page speed needs no setup: the site rating measures it from the homepage itself.
 
-1. Same Google Cloud project: **APIs & Services > Credentials > Create credentials > API key**. Optionally restrict it to PageSpeed Insights API.
-2. Paste it to the agent: `python scripts/setup/connect.py pagespeed --key <key>`.
-
-## 4. Apple Maps presence check (optional; needs an Apple Developer membership)
+## 3. Apple Maps presence check (optional; needs an Apple Developer membership)
 
 This only *checks* Apple Maps (name, address, category). Editing the listing is free and happens in Apple Business Connect (`workflows/apple-business-connect.md`). No developer account is needed for that.
 

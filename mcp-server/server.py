@@ -8,7 +8,6 @@ machine; no third-party service sees client data.
 Credentials (environment variables, never arguments):
   GSC_SERVICE_ACCOUNT_FILE or GSC_OAUTH_CLIENT_FILE   Google Search Console
   BING_WEBMASTER_API_KEY                              Bing Webmaster Tools
-  GOOGLE_API_KEY                                      PageSpeed Insights / CrUX
   SEO_CLIENTS_DIR                                     client state folder (default ~/seo-clients; legacy AZ_SEO_CLIENTS)
 
 Safety: tools that change something outside this machine (sitemap submit/delete, URL submission,
@@ -162,13 +161,13 @@ def seo_audit(site: str = "", client: str = "", max_pages: int = 200, log_issues
 
 
 @mcp.tool()
-def seo_rate_site(site: str, max_pages: int = 30, pagespeed: bool = True) -> str:
+def seo_rate_site(site: str, max_pages: int = 30) -> str:
     """Rate any website from its URL: Overall, SEO, AEO and GEO scores out of 100 with grades, top fixes with point
     gains and affected pages, what's working, and what can't be known without account access. No credentials needed.
     Rubric: references/rating-rubric.md."""
     host = (site.split("//")[-1].split("/")[0] or "site").lower()
     out = Path(tempfile.gettempdir()) / f"rating-{host}-{common.today()}"
-    args = [site, "--max-pages", str(max_pages), "--out", str(out)] + ([] if pagespeed else ["--no-psi"])
+    args = [site, "--max-pages", str(max_pages), "--out", str(out)]
     text = _run("rate_site.py", *args, timeout=1800)
     return text + f"\n[visual report: {out / 'report.html'}; copy it into the user's folder before linking it]"
 
@@ -235,14 +234,6 @@ def seo_ai_answer_check(site: str, urls: list[str] | None = None, client: str = 
         _run("ai_answer/answer_check.py", *args)
         md = Path(d) / "answer-check.md"
         return _cap(md.read_text(encoding="utf-8")) if md.exists() else "ERROR: no output"
-
-
-@mcp.tool()
-@_guarded
-def pagespeed(url: str, strategy: str = "mobile") -> str:
-    """PageSpeed Insights: Lighthouse scores, lab metrics, CrUX field data (LCP/INP/CLS p75), top opportunities.
-    Uses GOOGLE_API_KEY if set (keyless quota is often exhausted)."""
-    return json.dumps(_load("integrations/pagespeed.py").psi(url, strategy, os.environ.get("GOOGLE_API_KEY")), indent=1)
 
 
 # ------------------------------------------------------------------ Google Search Console (official API)
@@ -453,7 +444,6 @@ def seo_status() -> str:
     checks = {
         "Search Console": bool(os.environ.get("GSC_SERVICE_ACCOUNT_FILE") or os.environ.get("GSC_OAUTH_CLIENT_FILE")),
         "Bing Webmaster": bool(os.environ.get("BING_WEBMASTER_API_KEY")),
-        "PageSpeed/CrUX key": bool(os.environ.get("GOOGLE_API_KEY")),
         "Apple Maps Server API": all(os.environ.get(k) for k in ("APPLE_MAPS_TEAM_ID", "APPLE_MAPS_KEY_ID", "APPLE_MAPS_KEY_FILE")),
         "Write tools enabled": os.environ.get("SEO_GODMODE_ALLOW_WRITES") == "1",
     }

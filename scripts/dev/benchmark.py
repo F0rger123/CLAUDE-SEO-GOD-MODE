@@ -24,7 +24,7 @@ import common  # noqa: E402
 
 def rate(site: str, max_pages: int) -> dict:
     with tempfile.TemporaryDirectory() as d:
-        subprocess.run([sys.executable, str(ROOT / "scripts/rate_site.py"), site, "--no-psi", "--max-pages", str(max_pages),
+        subprocess.run([sys.executable, str(ROOT / "scripts/rate_site.py"), site, "--max-pages", str(max_pages),
                         "--out", d], capture_output=True, text=True, encoding="utf-8", errors="replace")
         r = json.loads((Path(d) / "rating.json").read_text(encoding="utf-8"))
     return {"scores": r["scores"], "rubric_version": r["rubric_version"],

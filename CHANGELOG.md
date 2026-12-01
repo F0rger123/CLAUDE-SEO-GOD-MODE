@@ -1,5 +1,12 @@
 # Changelog
 
+## 2.4.1 (2026-12-01): own page speed check, no PageSpeed key; area scan tries your own keywords
+
+- Page speed no longer uses Google PageSpeed Insights or an API key. The rating measures it from the homepage itself: HTML size, render-blocking scripts in <head>, stylesheets, and lazy-loaded images below the first few. It counts for 10 points like before (app, extension and `rate_site.py` give identical scores).
+- Removed: `scripts/integrations/pagespeed.py`, the `pagespeed` MCP tool, `connect.py pagespeed`, `GOOGLE_API_KEY`, and `rate_site.py --no-psi` (still accepted, ignored).
+- Area scan: each town is also searched for the site's own tracked keywords (their place words removed, so "govee light installer york pa" is searched as "govee light installer <town>"), up to 8 searches a town. It keeps searching unless you're already #1, and the best spot counts. Each town shows the search that found you and where the main search had you.
+- Extension 1.28.0: same speed check; no PageSpeed request.
+
 ## 2.4.0 (2026-11-30): long scans keep going with the screen off, with a progress bar and time left
 
 - Cause of the stall: with the screen off or the app in the background, Android throttles the page's timers to about one a minute. Every wait in a scan (between searches, while Google Maps loads more results, between map lookups) crawled.

@@ -33,7 +33,7 @@ Do not crawl competitor sites in full. 60 pages shows architecture and templates
 | Proof and trust | Reviews count/rating on GBP, photos, awards, certifications, years in business |
 | Schema | Types used (`jsonld_types` in crawl) |
 | Local signals | GBP categories, review velocity, location pages quality |
-| Speed | `pagespeed.py psi` on their homepage and one service page |
+| Speed | Page speed check from `rate_site.py` on their site |
 | Links | Paid backlink tools (optional) or visible signals: sponsorships, associations, local press, supplier dealer pages |
 
 ## 4. Gaps and opportunities

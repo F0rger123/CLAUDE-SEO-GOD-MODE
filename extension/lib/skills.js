@@ -15,7 +15,7 @@ const LOCAL = { guide: "workflows/local-seo.md" };
 export const SKILL_MAP = {
   title: ONPAGE, description: ONPAGE, h1: ONPAGE, headings: ONPAGE, alt: ONPAGE, og: ONPAGE,
   canonical: TECH, mobile: TECH, https: TECH, httpredirect: TECH, soft404: TECH, blocking: TECH, imgsize: TECH,
-  speed: { guide: "workflows/technical-seo.md", cmd: "python scripts/integrations/pagespeed.py psi {url}" },
+  speed: { guide: "workflows/technical-seo.md", cmd: "python scripts/rate_site.py {origin}" },
   indexable: { guide: "workflows/indexing.md", cmd: "python scripts/integrations/gsc.py inspect --site <property> --urls {url}" },
   robots: { guide: "workflows/indexing.md", cmd: "python scripts/crawling/robots_check.py {origin}" },
   sitemap: { guide: "workflows/indexing.md", cmd: "python scripts/sitemap/sitemap_check.py <sitemap url>" },

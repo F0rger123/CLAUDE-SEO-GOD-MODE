@@ -35,7 +35,6 @@ Ask everything in **one grouped message** (owners are usually not technical, so 
 **C. Data you can connect** (all optional; everything works without them, just with less data)
 - Google Search Console access for the site? → unlocks clicks, queries, URL Inspection.
 - Bing Webmaster Tools? → Bing data and submissions.
-- A Google Cloud API key for PageSpeed/CrUX? → field Core Web Vitals.
 
 **D. Your machine** (local agents only)
 - Operating system (Windows, macOS, Linux) and whether Python 3.10+ is installed (`python --version`).
@@ -50,7 +49,7 @@ After the interview, before installing, give a plain-English breakdown so they k
 - **Search demand:** "I'll check what people actually search around your services and flag searches no page on your site answers."
 - **The loop (optional):** "Once Search Console is connected, a weekly check finds the few changes most likely to get more clicks, makes them, and measures 4 weeks later which ones worked."
 - **Chrome extension (optional, free):** "Rate any site from your browser, see why competitors outrank you on any Google search, audit your Google Business Profile, track scores and keyword positions over time, and copy a fix prompt: https://github.com/F0rger123/CLAUDE-SEO-GOD-MODE/releases/latest/download/seo-god-mode-extension.zip"
-- **What to set up:** list only the ones they said they can do (Search Console, Bing Webmaster Tools, a free PageSpeed API key), each with one line on what it unlocks. Nothing is required to start.
+- **What to set up:** list only the ones they said they can do (Search Console, Bing Webmaster Tools), each with one line on what it unlocks. Nothing is required to start.
 
 ## Step 2A — Install for local coding agents
 
@@ -70,7 +69,6 @@ Pick **one**. Check each step before moving on.
 
 - Search Console: they download a service-account key (never paste it into chat) → `connect.py gsc --find` prints the email to add in Search Console → `connect.py gsc --test`.
 - Bing: `connect.py bing --key <key>` (checks the key with Bing before saving).
-- PageSpeed: `connect.py pagespeed --key <key>`.
 
 Settings are saved to the user environment, never the repo. Restart Claude Code afterwards so the MCP server sees them. More detail: [`docs/INTEGRATIONS.md`](INTEGRATIONS.md).
 

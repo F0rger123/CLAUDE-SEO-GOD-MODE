@@ -23,8 +23,7 @@ Claude Desktop / Cursor / other clients (`mcpServers` JSON):
       "args": ["/absolute/path/to/repo/mcp-server/server.py"],
       "env": {
         "GSC_SERVICE_ACCOUNT_FILE": "/path/to/gsc-sa.json",
-        "BING_WEBMASTER_API_KEY": "your-key",
-        "GOOGLE_API_KEY": "your-key"
+        "BING_WEBMASTER_API_KEY": "your-key"
       }
     }
   }
@@ -33,12 +32,12 @@ Claude Desktop / Cursor / other clients (`mcpServers` JSON):
 
 Credentials: environment variables only (`docs/INTEGRATIONS.md`). Call `seo_status` to see what's configured.
 
-### Tools (31)
+### Tools (32)
 
 | Group | Tools |
 |---|---|
 | Client memory | `seo_client_list`, `seo_client_init`, `seo_client_resume`, `seo_client_set`, `seo_client_record`, `seo_client_log` |
-| Site checks (no credentials) | `seo_rate_site`, `seo_robots_check`, `seo_audit`, `seo_sitemap_check`, `seo_schema_check`, `seo_generate_schema`, `seo_ai_answer_check`, `pagespeed` |
+| Site checks (no credentials) | `seo_rate_site`, `seo_robots_check`, `seo_audit`, `seo_sitemap_check`, `seo_schema_check`, `seo_generate_schema`, `seo_ai_answer_check` |
 | Competitors and demand (no credentials; Bing volumes if connected) | `seo_competitor_scan`, `seo_search_demand` |
 | Google Search Console | `gsc_list_sites`, `gsc_search_analytics`, `gsc_compare_periods`, `gsc_list_sitemaps`, `gsc_inspect_urls`, `gsc_submit_sitemap`*, `gsc_delete_sitemap`* |
 | Bing Webmaster | `bing_report` (sites, traffic, queries, pages, crawl stats/issues, sitemaps, quota), `bing_url_info`, `bing_keyword`, `bing_submit`* |
@@ -64,7 +63,7 @@ Checked 2026-10-23 via the GitHub API and each README. No star counts or popular
 | [saurabhsharma2u/search-console-mcp](https://github.com/saurabhsharma2u/search-console-mcp) | MIT / TS | 2026-10-21 | GSC + Bing + GA4 (+AdSense) in one server; GSC write tools need an explicit write scope; `npx search-console-mcp setup` | **Best all-in-one community option.** Its "GenAI query insights" are the author's heuristics, not Google data. |
 | [AminForou/mcp-gsc](https://github.com/AminForou/mcp-gsc) | MIT / Python | 2026-09-15 | Mature; batch URL inspection; sitemap submit/delete; OAuth or service account | **Best GSC-only option.** Use the local server, not the advertised hosted version. |
 | [FlorianBruniaux/google-search-console-mcp](https://github.com/FlorianBruniaux/google-search-console-mcp) | MIT / Python | 2026-10-18 | ~98 tools, GSC + Bing + IndexNow, `gsc-cli` | Broad. README mentions "Google indexing requests": keep any Indexing API tool off for normal pages. |
-| [avansaber/seo-monster](https://github.com/avansaber/seo-monster) | MIT / Python | 2026-10-18 | 70 tools: GSC, GA4, PageSpeed, Cloudflare writes | Indexing-request writes are **on by default**; turn them off. Cloudflare write tools need care. |
+| [avansaber/seo-monster](https://github.com/avansaber/seo-monster) | MIT / Python | 2026-10-18 | 70 tools: GSC, GA4, page speed, Cloudflare writes | Indexing-request writes are **on by default**; turn them off. Cloudflare write tools need care. |
 | [surendranb/google-search-console-mcp](https://github.com/surendranb/google-search-console-mcp) | MIT / Python | 2026-10-03 | Simple GSC server | OK alternative. |
 | [ahonn/mcp-server-gsc](https://github.com/ahonn/mcp-server-gsc) | **no license** / TS | 2026-09-04 | Search analytics | Not recommended (no license). |
 

@@ -19,14 +19,9 @@ Scopes: `webmasters.readonly` (read), `webmasters` (sitemaps submit/delete).
 
 Only for pages with `JobPosting` or `BroadcastEvent` embedded in a `VideoObject` (livestreams). Not for general pages. See `indexing-limitations.md`.
 
-## PageSpeed Insights API v5
+## Page speed
 
-`GET https://www.googleapis.com/pagespeedonline/v5/runPagespeed?url=&strategy=mobile|desktop&category=...&key=`
-Returns Lighthouse lab results and CrUX field data (`loadingExperience`, `originLoadingExperience`). Use an API key; keyless shared quota is often exhausted.
-
-## Chrome UX Report (CrUX) API
-
-`POST https://chromeuxreport.googleapis.com/v1/records:queryRecord?key=` with `origin` or `url`, optional `formFactor`. 28-day rolling p75 real-user metrics. CrUX History API gives weekly history. No data for low-traffic URLs/origins.
+No API. The site rating measures page speed from the homepage HTML (`scripts/rate_site.py`, see `rating-rubric.md`). For real-user Core Web Vitals, use Search Console's Core Web Vitals report.
 
 ## Google Analytics Data API (GA4)
 

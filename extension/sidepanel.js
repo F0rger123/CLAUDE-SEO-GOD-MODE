@@ -25,7 +25,7 @@ function notice(html) { const n = $("notice"); n.hidden = !html; n.innerHTML = h
 function toast(text) { const t = $("toast"); t.textContent = text; t.classList.add("on"); clearTimeout(toast.t); toast.t = setTimeout(() => t.classList.remove("on"), 1600); }
 // How far along each scan step is (percent), so the Scan button can fill up as it goes.
 const STEPS = [[/access/i, 3], [/Reading the page/i, 8], [/robots\.txt, sitemap and crawlers/i, 12], [/homepage/i, 16], [/robots\.txt and the sitemap/i, 20],
-  [/Crawling page (\d+) of up to (\d+)/i, (m) => 20 + (45 * m[1]) / m[2]], [/sitemap URLs/i, 68], [/answers and AI/i, 74], [/PageSpeed/i, 80], [/Scoring/i, 88], [/AI crawlers/i, 94]];
+  [/Crawling page (\d+) of up to (\d+)/i, (m) => 20 + (45 * m[1]) / m[2]], [/sitemap URLs/i, 68], [/answers and AI/i, 74], [/Scoring/i, 88], [/AI crawlers/i, 94]];
 const fill = { target: 0, shown: 0, timer: null };
 function setFill(p) { fill.shown = p; $("scan").style.setProperty("--p", p.toFixed(1) + "%"); }
 function stage(text) {
