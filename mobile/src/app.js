@@ -1113,7 +1113,7 @@ function findCompetitors(o) {
       e.preventDefault();
       const biz = readBiz(o, "f"), keyword = $("fkw").value.trim() || biz.category;
       await saveBizInfo(o, biz);
-      box.innerHTML = `<div class="sheethead"><h2 id="sheettitle" class="q">Scanning the area…</h2><button class="stopjob linkish">Stop</button></div>${scanBox("Searching Google town by town", "fprog", "Starting…", "About 10 towns (more if you show up at the edge). Each town is searched on Google Maps (up to 4 searches, your keywords too) and on Google Search (up to 2), then rates the top competitors' websites. Keeps going with the screen off or the app closed: the notification shows how far along it is, and the results are saved with the site.", false)}${jobBar("fprog")}`;
+      box.innerHTML = `<div class="sheethead"><h2 id="sheettitle" class="q">Scanning the area…</h2><button class="stopjob linkish">Stop</button></div>${scanBox("Searching Google town by town", "fprog", "Starting…", "About 10 towns (more if you show up at the edge). Google Search first (your main keyword, then your own keyword where you aren't #1), then one Google Maps search a town (more where Google couldn't be read), then rates the top competitors' websites. Keeps going with the screen off or the app closed: the notification shows how far along it is, and the results are saved with the site.", false)}${jobBar("fprog")}`;
       const t0 = Date.now();
       let lastP = null;
       const progress = (t, p = lastP) => {
@@ -1129,8 +1129,10 @@ function findCompetitors(o) {
         await withBrowser(`The area scan of ${biz.name}`, async (job) => {
           const full = { ...bizInfo(o), ...biz };
           const res = await stoppable(scanArea({ biz: full, keyword, also: s.keywords || [], onProgress: progress,
-            searchMaps: job.guard((q) => searchMaps(q, readGoogle, progress, null, { list: true })),
-            searchGoogle: job.guard(async (q) => (await searchGoogle([q], readGoogle, (x) => progress(x), null, { quick: true }))[0]?.serp || null),
+            searchMaps: job.guard((q, o = {}) => searchMaps(q, readGoogle, progress, null, { list: o.full !== false })),
+            // All towns' Google searches in one window; step(k, text) moves the progress bar with each one.
+            searchGoogle: job.guard(async (qs, step) => { let k = 0; const got = await searchGoogle(qs, readGoogle, (x) => step(Math.min(k++, qs.length - 1), x), null, { quick: true });
+              return qs.map((q) => got.find((g) => g.q === q)?.serp || null); }),
             rate: job.guard((x) => rateSite(x + "/")), maxRated: 10 }), job);
           // The ratings' full scans stay on the phone until a competitor is tracked; the saved scan keeps the scores.
           S.areaScans = new Map(res.competitors.filter((c) => c.rated).map((c) => [c.origin, c.rated]));

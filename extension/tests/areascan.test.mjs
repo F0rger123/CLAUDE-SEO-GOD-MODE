@@ -82,11 +82,11 @@ await test("competitors come from the main search only", () => {
 });
 
 // Google Search, the main rank: in York the website is #4 for the main search and #1 for the tracked keyword, and the
-// listing is #2 in the map box. Elsewhere the website is not on the page; Lancaster can't be read.
+// listing is #2 in the map box. Elsewhere the website is not on the page.
 const webQs = [];
-const searchGoogle = async (q) => {
+const googleOne = (q) => {
   webQs.push(q);
-  if (/Lancaster/.test(q)) return { blocked: true };
+  if (globalThis.blockFrom && webQs.length >= globalThis.blockFrom) return { blocked: true };
   const site = (u, t) => ({ url: u, title: t });
   const others = Array.from({ length: 9 }, (_, i) => site(`https://other${i}.example/`, `Other ${i}`));
   const york = /York, PA$/.test(q) && !/West York/.test(q), govee = /^govee/.test(q);
@@ -94,6 +94,14 @@ const searchGoogle = async (q) => {
     .map((o, i) => ({ ...o, position: i + 1 }));
   const local = (york ? [{ name: "Rival Lights 1" }, { name: "Mason Dixon LED" }, { name: "Keystone Glow" }] : [{ name: "Rival Lights 1" }, { name: "Keystone Glow" }, { name: "Penn Bright" }]).map((m, i) => ({ ...m, position: i + 1 }));
   return { kind: "serp", organic, local };
+};
+// One window for all the towns, as the app does; stops at a robot check like the app's quick mode.
+const batches = [];
+const searchGoogle = async (qs, step) => {
+  batches.push(qs.length);
+  const out = [];
+  for (const [k, q] of qs.entries()) { step(k); const v = googleOne(q); out.push(v); if (v.blocked) break; }
+  return qs.map((q, i) => out[i] || null);
 };
 const web = await scanArea({ biz, keyword: "LED lighting", also: ["govee light installer york pa"], searchMaps, searchGoogle, maxTowns: 6, radiusKm: 50, maxRings: 0 });
 await test("Google Search is the main rank; Maps is kept as a second number", () => {
@@ -105,8 +113,8 @@ await test("Google Search is the main rank; Maps is kept as a second number", ()
   assert.deepEqual(home.results.map((r) => [r.site, r.pack, r.rank]), [[4, 2, 2], [1, 2, 1]]);
   assert.equal(home.results[0].list.find((p) => p.me).p, 4);
   assert.equal(home.results[0].box[1].me, 1);
-  assert.equal(home.maps.rank, 1);
-  assert.equal(home.maps.results.length, 2);
+  assert.equal(home.maps.rank, 2); // one Maps search a town once Google has read it: the main one
+  assert.equal(home.maps.results.length, 1);
   assert.deepEqual(home.above, []);
 });
 await test("a town where the site isn't on Google is a miss there, whatever Maps says", () => {
@@ -116,22 +124,24 @@ await test("a town where the site isn't on Google is a miss there, whatever Maps
   assert.equal(t.tried.length, 2);
   assert.ok(t.maps.read);
 });
-await test("a town Google won't show keeps its Maps rank, and isn't searched again", () => {
-  const t = web.towns.find((x) => /Lancaster/.test(x.label));
-  assert.ok(t, web.towns.map((x) => x.label).join(", "));
-  assert.equal(t.src, undefined);
-  assert.equal(t.web.read, false);
-  assert.ok(t.read && t.tried.length, "Maps result kept");
-  assert.equal(webQs.filter((q) => q.endsWith(t.label)).length, 1);
-  assert.equal(areaSummary(web).mapsOnly, 1);
+await test("one Google window: every town's main search, then your keyword where you aren't #1; one Maps search a town", () => {
+  assert.equal(batches[0], web.towns.length);
+  assert.equal(batches[1], web.towns.length - 0); // nobody's #1 on the main search here
+  assert.ok(web.towns.every((t) => t.maps.tried.length === 1), web.towns.map((t) => t.maps.tried.length).join(","));
 });
-// Google asking for a robot check in every town: after two towns the rest of the scan uses Maps only.
-const webQs2 = [];
-const blocked = await scanArea({ biz, keyword: "LED lighting", searchMaps, searchGoogle: async (q) => (webQs2.push(q), { blocked: true }), maxTowns: 6, radiusKm: 50, maxRings: 0 });
-await test("robot checks: Google stops after two towns; every town keeps its Maps rank", () => {
-  assert.equal(webQs2.length, 2);
-  assert.ok(blocked.towns.every((t) => !t.src));
-  assert.ok(blocked.towns[0].rank);
+// A robot check at the second search: Google stops at once; the towns it didn't read keep their Maps rank (with more
+// Maps searches there), marked so.
+webQs.length = 0; batches.length = 0; globalThis.blockFrom = 2;
+const blocked = await scanArea({ biz, keyword: "LED lighting", also: ["govee light installer york pa"], searchMaps, searchGoogle, maxTowns: 6, radiusKm: 50, maxRings: 0 });
+await test("robot check: Google stops at once; other towns keep their Maps rank", () => {
+  assert.equal(webQs.length, 2);
+  assert.equal(batches.length, 1);
+  assert.equal(blocked.towns[0].src, "google");
+  assert.equal(blocked.towns[0].rank, 2);
+  const rest = blocked.towns.slice(1);
+  assert.ok(rest.every((t) => !t.src && t.web && t.web.read === false && t.read));
+  assert.ok(rest.some((t) => t.tried.length > 1), "Maps tries more where Google couldn't read");
+  assert.equal(areaSummary(blocked).mapsOnly, rest.length);
 });
 
 console.log(`${passed} passed, ${failed} failed`);

@@ -1,5 +1,12 @@
 # Changelog
 
+## 2.7.0 (2026-12-02): area scan: Google Search first, in one window, much faster
+
+- Google Search runs first, for all towns in one hidden window (it used to open and close a window for every search). Every town's main search, then your own keyword in the towns where you aren't #1 yet.
+- Google Maps then gets one quick search per town (no scrolling for more), for the second number and the competitors. Where Google couldn't read a town, Maps tries up to 4 searches there and its rank is used.
+- A robot check stops Google at once (no waiting with the app closed); the towns left use their Maps rank, marked so.
+- The progress bar counts every search ahead from the start, so the total no longer jumps partway through.
+
 ## 2.6.1 (2026-12-02): faster area scan; Google robot checks no longer stall it
 
 - Cause of the slow scan and the "?" towns: Google Search asked the phone for a robot check. Each blocked search waited up to 2 minutes for it to be solved (impossible with the app closed), then the town showed "?" even though Maps had read it.

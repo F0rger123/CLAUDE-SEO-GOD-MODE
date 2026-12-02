@@ -115,7 +115,7 @@ function after(ms, fn) { let live = true; nap(ms).then(() => live && fn()); retu
  * load) or "blocked" (a robot check or sign-in: you deal with it in the window). It never tries to get past one.
  * Returns [{ q, value }] for the jobs done; value is null if that page couldn't be read. Closing the window stops it.
  */
-async function browse(jobs, read, { title, accept, blockedText, headers, revealAfter = 0, onProgress = () => {}, onReveal = () => {}, timeout = 120000 }) {
+async function browse(jobs, read, { title, accept, blockedText, headers, revealAfter = 0, onProgress = () => {}, onReveal = () => {}, timeout = 120000, stopOnBlock = false }) {
   // The app has no bundler, so there's no registerPlugin(): call the plugin through the native bridge directly.
   const call = (method) => (opts = {}) => cap.nativePromise("InAppBrowser", method, opts);
   const browser = { openWebView: call("openWebView"), setUrl: call("setUrl"), executeScript: call("executeScript"), close: call("close"), show: call("show"), hide: call("hide"),
@@ -160,6 +160,7 @@ async function browse(jobs, read, { title, accept, blockedText, headers, revealA
       const value = await one(job.url, i === 0);
       if (closed) break;
       out.push({ q: job.q, value });
+      if (stopOnBlock && value?.blocked) break; // a robot check: the next searches would be blocked too
     }
   } finally {
     cancelNow = null;
@@ -180,10 +181,10 @@ export async function searchGoogle(qs, read, onProgress, onReveal, { quick = fal
   const jobs = qs.map((q, i) => ({ q, url: "https://www.google.com/search?" + new URLSearchParams({ q, hl: "en", gl: "us", pws: "0" }), label: `Searching Google for “${q}” (${i + 1} of ${qs.length})…` }));
   // Google's phone pages hide each result's address behind an encrypted redirect; its desktop page links them
   // directly, the same page the Chrome extension reads.
-  // quick (the area scan, often running with the app closed): a robot check ends that search at once instead of
+  // quick (the area scan, often running with the app closed): a robot check ends the searches at once instead of
   // waiting for you to solve it, and a page that won't load gives up after 30 seconds.
   const got = await browse(jobs, read, { title: "Google: solve the check, then this hides again", onProgress, onReveal, headers: { "User-Agent": DESKTOP_UA }, blockedText: "Google is asking for a robot check. Solve it in the window and the check carries on.",
-    ...(quick ? { timeout: 30000 } : {}), accept: (v) => (v.blocked ? (quick ? "done" : "blocked") : v.kind === "serp" ? "done" : "wait") });
+    ...(quick ? { timeout: 30000, stopOnBlock: true } : {}), accept: (v) => (v.blocked ? (quick ? "done" : "blocked") : v.kind === "serp" ? "done" : "wait") });
   return got.map(({ q, value }) => ({ q, serp: value }));
 }
 
