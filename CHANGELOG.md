@@ -1,5 +1,12 @@
 # Changelog
 
+## 2.6.0 (2026-12-02): area map ranks by Google Search, Maps second
+
+- Each town is now searched on Google Search too (the same searches: the main keyword, then your own tracked keywords, up to 4, stopping at #1). The town's rank is your best spot on that Google page: your website's place in the results or your place in the map box of 3, whichever is higher. Most customers search Google, not the Maps app.
+- The Google Maps rank is kept as a second number in each town's row and on its page.
+- Tap a town to see the proof: for each Google search, the map box and the top 10 results with yours highlighted, and a link to run the same search on Google. The Maps lists follow underneath.
+- A town Google won't show (a robot check) is unknown, not a miss. Older scans keep showing Maps ranks until the area scan is run again.
+
 ## 2.5.0 (2026-12-01): tap a town to see the proof behind its rank
 
 - Area scan keeps what Google Maps listed for every search in every town (up to 20 places, plus yours wherever it was).

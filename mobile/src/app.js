@@ -666,7 +666,7 @@ function updateWidget() {
   const h = trend(s.origin), p = h.at(-1), q = h.at(-2), area = S.data.get("area:" + s.origin);
   const best = (area?.towns || []).filter((t) => t.read && t.rank).sort((a, b) => a.rank - b.rank)[0];
   setWidget({ name: s.name, overall: p?.overall ?? null, change: p && q && p.overall !== q.overall ? `${p.overall > q.overall ? "+" : ""}${p.overall - q.overall}` : "",
-    parts: p ? `SEO ${p.seo ?? "–"} · AEO ${p.aeo ?? "–"} · GEO ${p.geo ?? "–"}` : "Not scanned yet", line: best ? `Maps: #${best.rank} in ${best.label.split(",")[0]}` : area ? areaSummary(area).headline : "",
+    parts: p ? `SEO ${p.seo ?? "–"} · AEO ${p.aeo ?? "–"} · GEO ${p.geo ?? "–"}` : "Not scanned yet", line: best ? `${best.src ? "Google" : "Maps"}: #${best.rank} in ${best.label.split(",")[0]}` : area ? areaSummary(area).headline : "",
     when: p ? `Scanned ${when(p.t)}` : "" });
 }
 
@@ -1025,6 +1025,11 @@ const rankBadge = (t) => !t.read ? `<span class="rankb s-none">not read</span>` 
 const townTag = (t) => t.home ? "your town" : t.otherState ? `${t.state}, another state` : t.otherCounty && t.county ? t.county : t.km ? `${t.km} km` : "";
 /** Which search found it, when it wasn't the main one; or how many searches were tried when none did. */
 const townFound = (t, kw) => {
+  if (t.src) {
+    const q = t.q && t.q.endsWith(" " + t.label) ? t.q.slice(0, -(t.label.length + 1)) : t.q;
+    const bits = [t.site ? `website #${t.site}` : "", t.pack ? `map box #${t.pack}` : "", t.maps?.read ? (t.maps.rank ? `Maps #${t.maps.rank}` : "not on Maps") : ""].filter(Boolean);
+    return (t.rank && q && q !== kw ? ` · for “${q}”` : !t.rank && t.tried?.length > 1 ? ` · ${t.tried.length} searches tried` : "") + (bits.length ? " · " + bits.join(" · ") : "");
+  }
   const main = t.results?.[0], best = t.q && t.q !== `${kw} ${t.label}` ? t.q.slice(0, -(t.label.length + 1)) : "";
   if (t.rank && best) return ` · #${t.rank} for “${best}”${main && main.q === `${kw} ${t.label}` ? ` (${main.rank ? "#" + main.rank : "not listed"} for “${kw}”)` : ""}`;
   return !t.rank && t.tried?.length > 1 ? ` · ${t.tried.length} searches tried` : "";
@@ -1041,19 +1046,29 @@ function openTown(o, label) {
   const maps = (q) => `https://www.google.com/maps/search/${encodeURIComponent(q)}`;
   const kw = (q) => q.endsWith(" " + t.label) ? q.slice(0, -(t.label.length + 1)) : q;
   const list = (r) => !r.list?.length ? "" : `<ol class="proof">${r.list.map((p) => `<li class="${p.me ? "me" : ""}" value="${p.p}"><b>${esc(p.n)}</b>${p.me ? " <i>you</i>" : ""}<small>${[p.r != null ? `${p.r}★${p.v != null ? ` (${p.v})` : ""}` : "", p.w || ""].filter(Boolean).map(esc).join(" · ")}</small></li>`).join("")}</ol>`;
-  const res = t.results || [];
-  const verdict = !t.read ? "Google Maps couldn't be read here, so this town is unknown, not a miss."
+  const web = !!t.src, res = web ? t.maps?.results || [] : t.results || [];
+  const g = (q) => `https://www.google.com/search?${new URLSearchParams({ q })}`;
+  const badge = (r, none) => !r.read ? `<span class="rankb s-none">not read</span>` : r.rank ? `<span class="rankb ${r.rank <= 3 ? "s-pass" : r.rank <= 10 ? "s-part" : "s-fail"}">#${r.rank}</span>` : `<span class="rankb s-fail">${none}</span>`;
+  const webSecs = !web ? "" : `<h2 class="sec">Google Search <small>what most customers see</small></h2>` + t.results.map((r, i) => `<section class="proofq"><div class="row"><b>${i === 0 ? "Main search" : `Search ${i + 1}`}: “${esc(kw(r.q))}”</b>${badge(r, "not on page 1–2")}</div>
+      <small class="unknowns">${!r.read ? esc(r.why || "Not read") : `Your website: ${r.site ? `#${r.site} in the results` : `not in the top ${r.count}`}. Map box: ${r.pack ? `#${r.pack} of ${r.box.length}` : r.box?.length ? "not in it" : "Google showed none"}.`} <a href="${g(r.q)}" target="_blank" rel="noopener">Check on Google</a></small>
+      ${r.box?.length ? `<p class="unknowns">Map box:</p><ol class="proof">${r.box.map((p) => `<li class="${p.me ? "me" : ""}"><b>${esc(p.n)}</b>${p.me ? " <i>you</i>" : ""}${p.r != null ? `<small>${p.r}★</small>` : ""}</li>`).join("")}</ol>` : ""}
+      ${r.list?.length ? `<p class="unknowns">Results:</p><ol class="proof">${r.list.map((p) => `<li class="${p.me ? "me" : ""}" value="${p.p}"><b>${esc(p.n || p.w)}</b>${p.me ? " <i>you</i>" : ""}<small>${esc(p.w || "")}</small></li>`).join("")}</ol>` : ""}</section>`).join("")
+    + `<h2 class="sec">Google Maps <small>${t.maps?.read ? (t.maps.rank ? `#${t.maps.rank}` : "not listed") : "not read"}</small></h2>`;
+  const verdict = web ? (!t.read ? "Google couldn't be read here, so this town is unknown, not a miss."
+    : t.rank ? `On Google, your best spot here is #${t.rank}${t.rank === t.pack ? " in the map box" : " in the results"}, for “${kw(t.q)}”.${t.site && t.pack ? ` Website #${t.site}, map box #${t.pack}.` : ""}${t.maps?.rank ? ` Google Maps: #${t.maps.rank}.` : ""}`
+    : `Your website and listing weren't on the Google page for any of the ${t.tried?.length || 1} searches below.${t.maps?.rank ? ` Google Maps: #${t.maps.rank}.` : ""}`)
+    : !t.read ? "Google Maps couldn't be read here, so this town is unknown, not a miss."
     : t.rank === 1 ? `You're #1 here for “${kw(t.q)}”.`
     : t.rank ? `Your best spot here is #${t.rank}, for “${kw(t.q)}”. ${t.ahead?.length ? `Listed above you: ${t.ahead.join(", ")}.` : ""}`
     : `You weren't in the ${t.count || 40} places Maps listed for any of the ${t.tried?.length || 1} searches below.`;
   box.innerHTML = `<div class="sheethead"><h2 id="sheettitle" class="q">${esc(t.label)}</h2><button id="tclose" class="linkish">Close</button></div>
     <p class="lede">${esc(townTag(t))}${t.county && !t.home ? ` · ${esc(t.county)}` : ""} · searched ${when(a.t)}</p>
     <p class="verdict">${esc(verdict)}</p>
-    ${res.length ? res.map((r, i) => `<section class="proofq"><div class="row"><b>${i === 0 ? "Main search" : `Search ${i + 1}`}: “${esc(kw(r.q))}”</b>${!r.read ? `<span class="rankb s-none">not read</span>` : r.rank ? `<span class="rankb ${r.rank <= 3 ? "s-pass" : r.rank <= 10 ? "s-part" : "s-fail"}">#${r.rank}</span>` : `<span class="rankb s-fail">not in top ${r.count}</span>`}</div>
+    ${webSecs}${res.length ? res.map((r, i) => `<section class="proofq"><div class="row"><b>${i === 0 ? "Main search" : `Search ${i + 1}`}: “${esc(kw(r.q))}”</b>${!r.read ? `<span class="rankb s-none">not read</span>` : r.rank ? `<span class="rankb ${r.rank <= 3 ? "s-pass" : r.rank <= 10 ? "s-part" : "s-fail"}">#${r.rank}</span>` : `<span class="rankb s-fail">not in top ${r.count}</span>`}</div>
       <small class="unknowns">${!r.read ? esc(r.why || "Not read") : r.one ? "Maps went straight to one business for this search." : `Maps listed ${r.count} places (ads left out).`} <a href="${maps(r.q)}" target="_blank" rel="noopener">Check in Google Maps</a></small>
       ${list(r)}</section>`).join("")
     : `<p class="unknowns">This scan didn't keep the lists Maps showed. Run the area scan again to see the proof for each town. <a href="${maps(t.q || `${a.keyword} ${t.label}`)}" target="_blank" rel="noopener">Check in Google Maps</a></p>`}
-    <p class="unknowns">Results change with time and with where the search is made from. Positions count places only, not ads.</p>`;
+    <p class="unknowns">Results change with time and with where the search is made from. Ads are left out of every position.</p>`;
   openSheet(me);
   sheet.classList.add("full");
   sheet.onclick = (e) => { if (e.target === sheet) close(); };
@@ -1067,7 +1082,7 @@ function areaTowns(a) {
   const row = (t) => `<div class="ba-row town" role="button" tabindex="0" data-town="${esc(t.label)}"><span class="nm"><b>${esc(t.label)}</b><small>${esc(townTag(t))}${t.ring ? " · further out" : ""}${esc(townFound(t, a.keyword))}${t.above?.length ? ` · ${t.rank ? "above you" : "top"}: ${t.above.map(esc).join(", ")}` : ""}</small></span>${rankBadge(t)}</div>`;
   const sort = (xs) => [...xs].sort((x, y) => (x.rank || 99) - (y.rank || 99) || x.km - y.km);
   const near = a.towns.filter((t) => t.home || (!t.otherCounty && !t.otherState)), far = a.towns.filter((t) => !near.includes(t));
-  return `<p class="lede"><b>${esc(sum.headline)}</b> for “${esc(a.keyword)}” on Google Maps. Each town is a search made from there, the way customers in that town search. Unless you’re #1 on the main search, your own keywords, category, services and “near” searches are tried too, and your best spot counts, with the search that found it.</p>
+  return `<p class="lede"><b>${esc(sum.headline)}</b> for “${esc(a.keyword)}” on ${a.towns.some((t) => t.src) ? "Google Search (your website or your spot in the map box, whichever is higher; the Google Maps rank is shown too)" : "Google Maps"}. Each town is a search made for there, the way customers in that town search. Unless you’re #1 on the main search, your own keywords, category, services and “near” searches are tried too, and your best spot counts, with the search that found it.</p>
     ${sum.beyond ? `<p class="verdict">${esc(sum.beyond)}.</p>` : ""}
     <h2 class="sec">Your area <small>${esc(near[0]?.county || "your county")}</small></h2><div class="ba-list">${sort(near).map(row).join("")}</div>
     ${far.length ? `<h2 class="sec">Other counties and states <small>${far.filter((t) => t.rank).length} of ${far.length} show you</small></h2>
@@ -1097,7 +1112,7 @@ function findCompetitors(o) {
       e.preventDefault();
       const biz = readBiz(o, "f"), keyword = $("fkw").value.trim() || biz.category;
       await saveBizInfo(o, biz);
-      box.innerHTML = `<div class="sheethead"><h2 id="sheettitle" class="q">Scanning the area…</h2><button class="stopjob linkish">Stop</button></div>${scanBox("Searching Google Maps town by town", "fprog", "Starting…", "About 10 towns (more if you show up at the edge), up to 8 searches each (your keywords too), then rates the top competitors' websites. Keeps going with the screen off or the app closed: the notification shows how far along it is, and the results are saved with the site.", false)}${jobBar("fprog")}`;
+      box.innerHTML = `<div class="sheethead"><h2 id="sheettitle" class="q">Scanning the area…</h2><button class="stopjob linkish">Stop</button></div>${scanBox("Searching Google town by town", "fprog", "Starting…", "About 10 towns (more if you show up at the edge). Each town is searched on Google Maps (up to 8 searches, your keywords too) and on Google Search (up to 4), then rates the top competitors' websites. Keeps going with the screen off or the app closed: the notification shows how far along it is, and the results are saved with the site.", false)}${jobBar("fprog")}`;
       const t0 = Date.now();
       let lastP = null;
       const progress = (t, p = lastP) => {
@@ -1114,6 +1129,7 @@ function findCompetitors(o) {
           const full = { ...bizInfo(o), ...biz };
           const res = await stoppable(scanArea({ biz: full, keyword, also: s.keywords || [], onProgress: progress,
             searchMaps: job.guard((q) => searchMaps(q, readGoogle, progress, null, { list: true })),
+            searchGoogle: job.guard(async (q) => (await searchGoogle([q], readGoogle, progress))[0]?.serp || null),
             rate: job.guard((x) => rateSite(x + "/")), maxRated: 10 }), job);
           // The ratings' full scans stay on the phone until a competitor is tracked; the saved scan keeps the scores.
           S.areaScans = new Map(res.competitors.filter((c) => c.rated).map((c) => [c.origin, c.rated]));
