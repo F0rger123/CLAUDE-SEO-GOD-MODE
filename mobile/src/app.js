@@ -1032,7 +1032,7 @@ const townFound = (t, kw) => {
   }
   const main = t.results?.[0], best = t.q && t.q !== `${kw} ${t.label}` ? t.q.slice(0, -(t.label.length + 1)) : "";
   if (t.rank && best) return ` · #${t.rank} for “${best}”${main && main.q === `${kw} ${t.label}` ? ` (${main.rank ? "#" + main.rank : "not listed"} for “${kw}”)` : ""}`;
-  return !t.rank && t.tried?.length > 1 ? ` · ${t.tried.length} searches tried` : "";
+  return (!t.rank && t.tried?.length > 1 ? ` · ${t.tried.length} searches tried` : "") + (t.web && !t.web.read ? " · Maps rank (Google couldn't be read)" : "");
 };
 /**
  * One town of an area scan on a full page: every search made there, where you were in each, and the businesses Maps
@@ -1084,6 +1084,7 @@ function areaTowns(a) {
   const near = a.towns.filter((t) => t.home || (!t.otherCounty && !t.otherState)), far = a.towns.filter((t) => !near.includes(t));
   return `<p class="lede"><b>${esc(sum.headline)}</b> for “${esc(a.keyword)}” on ${a.towns.some((t) => t.src) ? "Google Search (your website or your spot in the map box, whichever is higher; the Google Maps rank is shown too)" : "Google Maps"}. Each town is a search made for there, the way customers in that town search. Unless you’re #1 on the main search, your own keywords, category, services and “near” searches are tried too, and your best spot counts, with the search that found it.</p>
     ${sum.beyond ? `<p class="verdict">${esc(sum.beyond)}.</p>` : ""}
+    ${sum.mapsOnly ? `<p class="unknowns">Google Search couldn't be read in ${sum.mapsOnly} of ${a.towns.length} towns (it asked for a robot check), so those show the Google Maps rank. Open the app and run the scan again to try Google there.</p>` : ""}
     <h2 class="sec">Your area <small>${esc(near[0]?.county || "your county")}</small></h2><div class="ba-list">${sort(near).map(row).join("")}</div>
     ${far.length ? `<h2 class="sec">Other counties and states <small>${far.filter((t) => t.rank).length} of ${far.length} show you</small></h2>
       <p class="unknowns">Customers searching from these towns${far.some((t) => t.rank) ? " can find you too" : " don't see you yet"}.</p><div class="ba-list">${sort(far).map(row).join("")}</div>` : ""}`;
@@ -1112,7 +1113,7 @@ function findCompetitors(o) {
       e.preventDefault();
       const biz = readBiz(o, "f"), keyword = $("fkw").value.trim() || biz.category;
       await saveBizInfo(o, biz);
-      box.innerHTML = `<div class="sheethead"><h2 id="sheettitle" class="q">Scanning the area…</h2><button class="stopjob linkish">Stop</button></div>${scanBox("Searching Google town by town", "fprog", "Starting…", "About 10 towns (more if you show up at the edge). Each town is searched on Google Maps (up to 8 searches, your keywords too) and on Google Search (up to 4), then rates the top competitors' websites. Keeps going with the screen off or the app closed: the notification shows how far along it is, and the results are saved with the site.", false)}${jobBar("fprog")}`;
+      box.innerHTML = `<div class="sheethead"><h2 id="sheettitle" class="q">Scanning the area…</h2><button class="stopjob linkish">Stop</button></div>${scanBox("Searching Google town by town", "fprog", "Starting…", "About 10 towns (more if you show up at the edge). Each town is searched on Google Maps (up to 4 searches, your keywords too) and on Google Search (up to 2), then rates the top competitors' websites. Keeps going with the screen off or the app closed: the notification shows how far along it is, and the results are saved with the site.", false)}${jobBar("fprog")}`;
       const t0 = Date.now();
       let lastP = null;
       const progress = (t, p = lastP) => {
@@ -1129,7 +1130,7 @@ function findCompetitors(o) {
           const full = { ...bizInfo(o), ...biz };
           const res = await stoppable(scanArea({ biz: full, keyword, also: s.keywords || [], onProgress: progress,
             searchMaps: job.guard((q) => searchMaps(q, readGoogle, progress, null, { list: true })),
-            searchGoogle: job.guard(async (q) => (await searchGoogle([q], readGoogle, progress))[0]?.serp || null),
+            searchGoogle: job.guard(async (q) => (await searchGoogle([q], readGoogle, (x) => progress(x), null, { quick: true }))[0]?.serp || null),
             rate: job.guard((x) => rateSite(x + "/")), maxRated: 10 }), job);
           // The ratings' full scans stay on the phone until a competitor is tracked; the saved scan keeps the scores.
           S.areaScans = new Map(res.competitors.filter((c) => c.rated).map((c) => [c.origin, c.rated]));

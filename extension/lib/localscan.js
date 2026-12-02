@@ -120,7 +120,7 @@ export function sameTrade(category, words) {
  * onProgress(text, { done, total }): steps done and an estimate of all steps (a Maps search is 1, a website rating 3),
  * for a progress bar and the time left. The total grows when the scan goes further out.
  */
-export async function scanArea({ biz, keyword, searchMaps, rate = null, maxTowns = 10, radiusKm = 50, maxRated = 6, tries = 8, also = [], searchGoogle = null, webTries = 4, maxRings = 2, ringTowns = 6, onProgress = () => {} }) {
+export async function scanArea({ biz, keyword, searchMaps, rate = null, maxTowns = 10, radiusKm = 50, maxRated = 6, tries = 4, also = [], searchGoogle = null, webTries = 2, maxRings = 2, ringTowns = 6, onProgress = () => {} }) {
   keyword = (keyword || biz.category || "").trim();
   if (!keyword) throw new Error("Add what the business does (for example: roofing contractor) first.");
   const base = (biz.locations || [])[0] || biz.city || "";
@@ -129,10 +129,10 @@ export async function scanArea({ biz, keyword, searchMaps, rate = null, maxTowns
   // the average searches a town has taken so far (2 before any).
   let done = 0, searchesDone = 0, townsDone = 0, ratePlan = rate ? maxRated : 0, rateDone = 0;
   const say = (text) => {
-    const left = towns.length - townsDone, per = townsDone ? searchesDone / townsDone : 2;
+    const left = towns.length - townsDone, per = townsDone ? searchesDone / townsDone : 1.5 + (searchGoogle && !webOff ? 1 : 0);
     onProgress(text, { done, total: Math.max(done + 1, Math.round(searchesDone + left * per + (ratePlan - rateDone) * 3 + (inTown || 0))) });
   };
-  let towns = [], inTown = 0;
+  let towns = [], inTown = 0, webOff = false, webMiss = 0;
   onProgress(`Finding ${base} on the map…`, { done: 0, total: 0 });
   const home = await geocode(base);
   if (!home) throw new Error(`Couldn't find ${base} on the map. Write it as "Town, ST".`);
@@ -198,7 +198,7 @@ export async function scanArea({ biz, keyword, searchMaps, rate = null, maxTowns
     t.q = best.q; t.read = best.read; t.count = best.read ? best.places.length : null;
     t.rank = best.mine ? best.mine.position : null;
     t.ahead = best.places.filter((p) => !isMe(p, biz) && (!best.mine || p.position < best.mine.position)).map((p) => p.name);
-    if (searchGoogle) await searchWeb(t, n, qs);
+    if (searchGoogle && !webOff) await searchWeb(t, n, qs);
   };
 
   // Search one town on Google Search, the way most customers look: the same searches, up to webTries, until #1.
@@ -224,6 +224,14 @@ export async function scanArea({ biz, keyword, searchMaps, rate = null, maxTowns
       if (best.spot === 1) break;
       if (j === 0 && !read) break; // Google couldn't be read (a robot check): don't hammer it
     }
+    // Google couldn't be read: the town keeps its Maps rank, marked so. Two towns in a row unread (Google is asking for
+    // a robot check): the rest of the scan uses Maps only, instead of waiting on Google in every town.
+    if (!best.read) {
+      t.web = { read: false, why: results[0]?.why || "Google couldn't be read" };
+      if (++webMiss >= 2) webOff = true;
+      return;
+    }
+    webMiss = 0;
     t.maps = { rank: t.rank, q: t.q, read: t.read, count: t.count, results: t.results, tried: t.tried };
     t.src = "google";
     t.q = best.q; t.read = best.read; t.rank = best.spot; t.site = best.site; t.pack = best.pack;
@@ -296,7 +304,8 @@ export function areaSummary(a) {
   const beyond = shown.filter((t) => t.ring);
   return {
     beyond: beyond.length ? `Found you further out too: ${beyond.map((t) => `${t.label} #${t.rank}`).join(", ")}` : "",
-    headline: read.length ? `You show up in ${shown.length} of ${read.length} towns${top3.length ? `, top 3 in ${top3.length}` : ""}` : a.towns.some((t) => t.src) ? "Google couldn't be read" : "Google Maps couldn't be read",
+    headline: read.length ? `You show up in ${shown.length} of ${read.length} towns${top3.length ? `, top 3 in ${top3.length}` : ""}` : "Google couldn't be read",
+    mapsOnly: a.towns.filter((t) => t.web && !t.web.read).length,
     far: far.map((t) => `${t.label}${t.otherState ? " (another state)" : t.county ? ` (${t.county})` : ""}: #${t.rank}`),
   };
 }

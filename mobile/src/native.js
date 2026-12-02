@@ -175,13 +175,15 @@ export function cancelBrowse() { if (!cancelNow) return false; cancelNow(); retu
 const DESKTOP_UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/142.0.0.0 Safari/537.36";
 
 /** Google each keyword. Returns [{ q, serp }]. */
-export async function searchGoogle(qs, read, onProgress, onReveal) {
+export async function searchGoogle(qs, read, onProgress, onReveal, { quick = false } = {}) {
   if (globalThis.sgmTestBrowse) return (await globalThis.sgmTestBrowse("google", qs)).map(({ q, value }) => ({ q, serp: value }));
   const jobs = qs.map((q, i) => ({ q, url: "https://www.google.com/search?" + new URLSearchParams({ q, hl: "en", gl: "us", pws: "0" }), label: `Searching Google for “${q}” (${i + 1} of ${qs.length})…` }));
   // Google's phone pages hide each result's address behind an encrypted redirect; its desktop page links them
   // directly, the same page the Chrome extension reads.
+  // quick (the area scan, often running with the app closed): a robot check ends that search at once instead of
+  // waiting for you to solve it, and a page that won't load gives up after 30 seconds.
   const got = await browse(jobs, read, { title: "Google: solve the check, then this hides again", onProgress, onReveal, headers: { "User-Agent": DESKTOP_UA }, blockedText: "Google is asking for a robot check. Solve it in the window and the check carries on.",
-    accept: (v) => (v.blocked ? "blocked" : v.kind === "serp" ? "done" : "wait") });
+    ...(quick ? { timeout: 30000 } : {}), accept: (v) => (v.blocked ? (quick ? "done" : "blocked") : v.kind === "serp" ? "done" : "wait") });
   return got.map(({ q, value }) => ({ q, serp: value }));
 }
 

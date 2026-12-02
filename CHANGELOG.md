@@ -1,5 +1,12 @@
 # Changelog
 
+## 2.6.1 (2026-12-02): faster area scan; Google robot checks no longer stall it
+
+- Cause of the slow scan and the "?" towns: Google Search asked the phone for a robot check. Each blocked search waited up to 2 minutes for it to be solved (impossible with the app closed), then the town showed "?" even though Maps had read it.
+- In the area scan a robot check now ends that search at once (30 seconds at most for a page that won't load). The town keeps its Google Maps rank, marked "Maps rank (Google couldn't be read)". After two towns in a row Google won't show, the rest of the scan uses Maps only.
+- Fewer searches: up to 4 on Maps and 2 on Google per town (was 8 and 4), still stopping at #1.
+- The progress estimate expects the Google search in each town from the start.
+
 ## 2.6.0 (2026-12-02): area map ranks by Google Search, Maps second
 
 - Each town is now searched on Google Search too (the same searches: the main keyword, then your own tracked keywords, up to 4, stopping at #1). The town's rank is your best spot on that Google page: your website's place in the results or your place in the map box of 3, whichever is higher. Most customers search Google, not the Maps app.
