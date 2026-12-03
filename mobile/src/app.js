@@ -453,11 +453,13 @@ function card(s) {
 function renderSites() {
   const list = [...S.sites.values()];
   const groups = [["mine", "Your businesses"], ["client", "Clients you manage"], ["competitor", "Competitors"], ["general", "General"]];
-  $("view").innerHTML = `<form id="paste" class="ratehero"><label for="pasteurl">Rate any website</label><small>SEO, AI answers and AI search, scored out of 100.</small><div class="row"><input id="pasteurl" class="search big" inputmode="url" autocomplete="off" placeholder="Paste a link"><button class="primary">Rate it</button></div></form>
+  $("view").innerHTML = `${updateCard()}<form id="paste" class="ratehero"><label for="pasteurl">Rate any website</label><small>SEO, AI answers and AI search, scored out of 100.</small><div class="row"><input id="pasteurl" class="search big" inputmode="url" autocomplete="off" placeholder="Paste a link"><button class="primary">Rate it</button></div></form>
     ${list.length ? groups.map(([role, title]) => { const xs = list.filter((s) => s.role === role); return xs.length ? `<h2 class="sec">${title} <small>${xs.length}</small></h2><div class="tlist">${xs.map(card).join("")}</div>` : ""; }).join("")
       : `<div class="emptybox"><div class="empty-art" aria-hidden="true"><span></span><span></span><span></span></div><b>Nothing tracked yet</b><p>Paste a link above to rate any website, or press + Quick add to keep one here. You can also share a link from Chrome or a place from Google Maps into this app. Everything works on this phone, with no computer needed.</p></div>`}
     ${weeklyCard()}
     ${S.recent?.length ? `<h2 class="sec">Recent ratings <small>not tracked</small></h2><div class="tlist">${S.recent.filter((r) => !S.sites.has(r.origin)).map((r) => `<div class="tcard"><button class="topen" data-recent="${esc(r.origin)}"><div class="thead"><div><b>${esc(hostOf(r.origin))}</b><small>Rated ${when(r.t)}</small></div><div class="tscore">${ring(r.scan?.scores?.overall)}</div></div></button></div>`).join("")}</div>` : ""}`;
+  if ($("updgo")) $("updgo").onclick = () => rescanAll();
+  if ($("updno")) $("updno").onclick = () => { localStorage.setItem("sgm.updateSeen", UPDATE.id); render(); };
   $("paste").onsubmit = (e) => {
     e.preventDefault();
     let o; try { o = originOf($("pasteurl").value); } catch { return notice("That doesn't look like a website address. Try something like example.com."); }
@@ -1092,6 +1094,83 @@ function areaTowns(a) {
 }
 
 /**
+ * An area scan of one business, saved with it. job: the withBrowser job; progress(text, { done, total }).
+ * The competitors' full website ratings stay on the phone (S.areaScans) until one is tracked.
+ */
+async function areaScanRun(o, biz, keyword, job, progress) {
+  const s = S.sites.get(o), full = { ...bizInfo(o), ...biz };
+  const res = await stoppable(scanArea({ biz: full, keyword, also: s?.keywords || [], onProgress: progress,
+    searchMaps: job.guard((q, x = {}) => searchMaps(q, readGoogle, progress, null, { list: x.full !== false })),
+    // The towns Google read: one quick Maps search each, all in one window.
+    searchMapsAll: job.guard(async (qs, step) => { let k = 0; return searchMaps(qs, readGoogle, (x) => step(Math.min(k++, qs.length - 1), x), null, { quick: true }); }),
+    // All towns' Google searches in one window; step(k, text) moves the progress bar with each one.
+    searchGoogle: job.guard(async (qs, step) => { let k = 0; const got = await searchGoogle(qs, readGoogle, (x) => step(Math.min(k++, qs.length - 1), x), null, { quick: true });
+      return qs.map((q) => got.find((g) => g.q === q)?.serp || null); }),
+    rate: job.guard((x) => rateSite(x + "/")), maxRated: 10 }), job);
+  S.areaScans = new Map(res.competitors.filter((c) => c.rated).map((c) => [c.origin, c.rated]));
+  res.competitors.forEach((c) => delete c.rated);
+  S.data.set("area:" + o, res);
+  await putData(["area:" + o]);
+  updateWidget();
+  return res;
+}
+
+// ------------------------------------------------------------------ after an update that changes the results
+/**
+ * When an update makes scores or rankings more accurate, the home screen offers to rescan every business and client
+ * once. To offer it again after a later update, give UPDATE a new id and say what changed.
+ */
+const UPDATE = { id: "2.8-ranks", title: "Rankings are more accurate", text: "Town ranks now count Google's AI Overview at the top of the page, and the area scan is faster. Rescan your businesses and clients to update their scores and maps." };
+const updateDue = () => owned().length && localStorage.getItem("sgm.updateSeen") !== UPDATE.id;
+function updateCard() {
+  if (S.rescan) return scanBox("Rescanning after the update", "rescanprog", S.rescan.text || "Starting…", `${S.rescan.i} of ${S.rescan.n}: each site's score, then its area map where it has one. Keeps going with the app closed.`, false) + jobBar("rescanprog");
+  if (!updateDue()) return "";
+  const n = owned().length, areas = owned().filter((x) => S.data.get("area:" + x.origin)).length;
+  return `<div class="updcard"><b>${esc(UPDATE.title)}</b><p>${esc(UPDATE.text)}</p>
+    <small>${n} site${n === 1 ? "" : "s"}${areas ? `, ${areas} area map${areas === 1 ? "" : "s"}` : ""}. About ${((m) => `${m} minute${m === 1 ? "" : "s"}`)(Math.max(1, Math.round(n * 0.5 + areas * 5)))}.</small>
+    <div class="btns"><button id="updgo" class="primary needsweb">Rescan all ${n}</button><button id="updno">Not now</button></div></div>`;
+}
+async function rescanAll() {
+  if (S.job || S.weekly || S.scanning || S.rescan) return notice("Something is still running. Try again once it's done.");
+  const list = owned();
+  localStorage.setItem("sgm.updateSeen", UPDATE.id);
+  const me = (S.rescan = { i: 0, n: list.length, text: "" });
+  const t0 = Date.now();
+  const steps = list.reduce((k, x) => k + 1 + (S.data.get("area:" + x.origin) ? 10 : 0), 0);
+  let base = 0;
+  const progress = (text, p) => {
+    me.text = text;
+    const done = base + (p?.total ? (10 * p.done) / p.total : 0), pct = Math.min(99, (100 * done) / steps), left = timeLeft(t0, done, steps);
+    const el = $("rescanprog"); if (el) el.textContent = text;
+    paintBar("rescanprog", pct, left); jobNotice({ text, pct, left });
+  };
+  render();
+  await keepRunning("Rescanning after the update", `${list.length} sites. This goes away when it's done.`);
+  let done = 0;
+  try {
+    await withBrowser("Rescanning after the update", async (job) => {
+      for (const [i, s] of list.entries()) {
+        if (!job.alive()) break;
+        me.i = i + 1;
+        progress(`Scoring ${s.name} (${i + 1} of ${list.length})…`);
+        await scanSite(s.origin, { quiet: true }).catch(() => null);
+        base += 1;
+        const area = S.data.get("area:" + s.origin);
+        if (area) {
+          await areaScanRun(s.origin, bizInfo(s.origin), area.keyword, job, (t, p) => progress(`${s.name}: ${t}`, p)).catch((e) => { if (e?.stopped) throw e; });
+          base += 10;
+        }
+        done++;
+      }
+    });
+  } catch (e) { if (!e?.stopped) fail(e); }
+  finally { S.rescan = null; stopKeepRunning(); }
+  notify("Rescan done", `${done} of ${list.length} sites updated`);
+  toast(`Rescan done: ${done} of ${list.length} updated`);
+  updateWidget(); render();
+}
+
+/**
  * Find a business's competitors: search Google Maps for what it does in each town around it, record where it shows
  * up, take the businesses in the same line of work that rank there, and rate the top ones' websites.
  */
@@ -1128,21 +1207,7 @@ function findCompetitors(o) {
       await keepRunning(`Scanning ${biz.name}'s area`, "Keeps going in the background. This goes away when it's done.");
       try {
         await withBrowser(`The area scan of ${biz.name}`, async (job) => {
-          const full = { ...bizInfo(o), ...biz };
-          const res = await stoppable(scanArea({ biz: full, keyword, also: s.keywords || [], onProgress: progress,
-            searchMaps: job.guard((q, o = {}) => searchMaps(q, readGoogle, progress, null, { list: o.full !== false })),
-            // The towns Google read: one quick Maps search each, all in one window.
-            searchMapsAll: job.guard(async (qs, step) => { let k = 0; return searchMaps(qs, readGoogle, (x) => step(Math.min(k++, qs.length - 1), x), null, { quick: true }); }),
-            // All towns' Google searches in one window; step(k, text) moves the progress bar with each one.
-            searchGoogle: job.guard(async (qs, step) => { let k = 0; const got = await searchGoogle(qs, readGoogle, (x) => step(Math.min(k++, qs.length - 1), x), null, { quick: true });
-              return qs.map((q) => got.find((g) => g.q === q)?.serp || null); }),
-            rate: job.guard((x) => rateSite(x + "/")), maxRated: 10 }), job);
-          // The ratings' full scans stay on the phone until a competitor is tracked; the saved scan keeps the scores.
-          S.areaScans = new Map(res.competitors.filter((c) => c.rated).map((c) => [c.origin, c.rated]));
-          res.competitors.forEach((c) => delete c.rated);
-          S.data.set("area:" + o, res);
-          await putData(["area:" + o]);
-          updateWidget();
+          const res = await areaScanRun(o, biz, keyword, job, progress);
           // Closed meanwhile: the results wait in the site's Competitors section.
           if (mine()) areaPicker(o, res, me); else toast(`Area scan done: ${areaSummary(res).headline}. Pick competitors in ${s.name}'s Competitors.`);
         });

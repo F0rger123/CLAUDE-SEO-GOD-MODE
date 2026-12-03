@@ -347,3 +347,13 @@ button.copied { background: var(--pass); border-color: var(--pass); color: #fff;
 .proof li.me { background: var(--wash); border-radius: 8px; padding: 6px 8px; margin-left: -8px; }
 .proof li.me b { font-weight: 800; }
 .proof li i { font-style: normal; font-size: 11px; font-weight: 800; padding: 1px 6px; border-radius: 99px; background: var(--ink); color: var(--paper); }
+
+/* ---- After an update that changes results: offer to rescan everything once */
+.updcard { margin: 0 0 18px; padding: 18px; border-radius: var(--r-lg); background: var(--ink); color: var(--paper); display: grid; gap: 8px; }
+.updcard b { font-size: 20px; font-weight: 800; }
+.updcard p { margin: 0; line-height: 1.45; }
+.updcard small { opacity: .7; }
+.updcard .btns { margin-top: 6px; }
+.updcard .btns button { flex: 1; min-height: 48px; }
+.updcard .btns .primary { background: var(--paper); color: var(--ink); border-color: var(--paper); }
+.updcard .btns button:not(.primary) { background: transparent; color: var(--paper); border-color: color-mix(in srgb, var(--paper) 40%, transparent); }

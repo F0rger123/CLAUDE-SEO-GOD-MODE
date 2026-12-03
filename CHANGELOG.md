@@ -1,5 +1,11 @@
 # Changelog
 
+## 2.9.0 (2026-12-03): "Rescan all" after an update that changes scores
+
+- When an update changes how ranks or scores are worked out, the Sites page shows a card at the top: what changed, and "Rescan all N" to rescan every business and client in one go (the site audit, then the area map with its saved keyword). "Not now" hides it until the next such update.
+- The rescan runs in the background with one progress bar and a notification when it's done.
+- This update's card: town ranks now count Google's AI Overview, and the area scan is faster.
+
 ## 2.8.1 (2026-12-03): faster area scan in the background
 
 - Google Maps: the towns Google read get their one Maps search all in one window (it opened and closed a window per town).
