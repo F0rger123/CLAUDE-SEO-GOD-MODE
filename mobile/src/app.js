@@ -32,7 +32,7 @@ import { addReading } from "./lib/track.js";
 import { OFF_PAGE } from "./lib/breakdown.js";
 import { rateSite } from "./lib/siterate.js";
 import { SB_URL } from "./lib/cloud.js";
-import { askChatGPT, cancelBrowse, canKeepRunning, canLiveUpdate, canScan, canSearch, canWidget, haptic, installNativeFetch, isNative, jobNotice, keepRunning, nap, keptRunning, liveApply, onBack, liveDownload, liveReady, newerBuild, notify, onNotificationTap, onShared, saveImage, scanQR, searchGoogle, searchMaps, setWidget, shareImage, stopAll, stopKeepRunning, weeklyReminder } from "./native.js";
+import { askChatGPT, cancelBrowse, canKeepRunning, canLiveUpdate, canScan, canSearch, canWidget, haptic, installNativeFetch, isNative, jobNotice, keepRunning, nap, keptRunning, liveApply, onBack, liveDownload, liveReady, newerBuild, notify, onNotificationTap, onShared, onWidgetTap, pinWidget, saveImage, scanQR, searchGoogle, searchMaps, setWidget, shareImage, stopAll, stopKeepRunning, weeklyReminder } from "./native.js";
 import { findProspects, pitchText } from "./prospect.js";
 import { areaImage, reportImage } from "./report.js";
 import { readChat } from "./readers.js";
@@ -660,16 +660,38 @@ function weeklyCard() {
 
 // ------------------------------------------------------------------ the home-screen widget
 function widgetSite() { const biz = owned(), want = localStorage.getItem("sgm.widgetSite"); return biz.find((b) => b.origin === want) || biz.find((b) => b.role === "mine") || biz[0] || null; }
-/** What the widget shows: the chosen business (else your first), its newest scores, the change and its best town. */
+/**
+ * What the home-screen widgets show: every business and client (scores, the last scans' overall scores, when), which one
+ * is the main one (the one chosen in Account, else your first), and the main one's area map (each town as km east and
+ * north of the business, with your rank there).
+ */
 function updateWidget() {
   if (!canWidget()) return;
-  const s = widgetSite();
-  if (!s) return setWidget({});
-  const h = trend(s.origin), p = h.at(-1), q = h.at(-2), area = S.data.get("area:" + s.origin);
-  const best = (area?.towns || []).filter((t) => t.read && t.rank).sort((a, b) => a.rank - b.rank)[0];
-  setWidget({ name: s.name, overall: p?.overall ?? null, change: p && q && p.overall !== q.overall ? `${p.overall > q.overall ? "+" : ""}${p.overall - q.overall}` : "",
-    parts: p ? `SEO ${p.seo ?? "–"} · AEO ${p.aeo ?? "–"} · GEO ${p.geo ?? "–"}` : "Not scanned yet", line: best ? `${best.src ? "Google" : "Maps"}: #${best.rank} in ${best.label.split(",")[0]}` : area ? areaSummary(area).headline : "",
-    when: p ? `Scanned ${when(p.t)}` : "" });
+  const main = widgetSite();
+  const list = owned().sort((a, b) => (a === main ? -1 : b === main ? 1 : a.role === b.role ? 0 : a.role === "mine" ? -1 : 1));
+  const sites = list.slice(0, 12).map((s) => {
+    const h = trend(s.origin), p = h.at(-1);
+    return { o: s.origin, name: s.name, role: s.role, overall: p?.overall ?? null, seo: p?.seo ?? null, aeo: p?.aeo ?? null, geo: p?.geo ?? null,
+      hist: h.slice(-12).map((x) => x.overall).filter((x) => x != null), t: p ? Date.parse(p.t) || 0 : 0 };
+  });
+  const area = main && (S.data.get("area:" + main.origin) || list.map((s) => S.data.get("area:" + s.origin)).find(Boolean));
+  const areaOf = area && (S.data.get("area:" + main.origin) ? main : list.find((s) => S.data.get("area:" + s.origin) === area));
+  const home = area?.home, cos = home ? Math.cos((home.lat * Math.PI) / 180) : 1;
+  setWidget({ main: main?.origin || null, sites,
+    area: area && home ? { o: areaOf.origin, name: areaOf.name, keyword: area.keyword || "", reach: area.reachKm || 0,
+      towns: area.towns.filter((t) => t.lat != null && t.lng != null).slice(0, 40).map((t) => ({ n: String(t.label || "").split(",")[0], rank: t.read ? t.rank || null : null, read: !!t.read,
+        x: +((t.lng - home.lng) * 111.32 * cos).toFixed(2), y: +((t.lat - home.lat) * 110.57).toFixed(2) })) } : null });
+}
+/** A widget tap: open the page it's for. */
+function widgetAction(a) {
+  const [what, origin] = [String(a).split(":")[0], String(a).slice(String(a).indexOf(":") + 1)];
+  S.pairing = false; S.paired = null; if (!$("sheet")?.hidden) closeSheet();
+  if (what === "open" && S.sites.has(origin)) return openSite(origin);
+  if (what === "map" && S.sites.has(origin)) { S.tab = "compare"; S.compare = origin; S.ctab = "map"; S.open = null; render(); return scrollTo(0, 0); }
+  if (what === "prospect") { S.tab = "prospect"; S.open = null; render(); return scrollTo(0, 0); }
+  S.tab = "sites"; S.open = null; render(); scrollTo(0, 0);
+  if (what === "rate") setTimeout(() => $("pasteurl")?.focus(), 150);
+  if (what === "rescan") { if (owned().length) rescanAll(); else notice("Add your business or a client first, then rescan."); }
 }
 
 // ------------------------------------------------------------------ shared into the app
@@ -1638,14 +1660,18 @@ async function renderAccount() {
   };
 }
 
-/** Account extras on the phone: the weekly check and the home-screen widget. */
+const WIDGETS = [["Score", "2 × 2", "Your score around the diamond"], ["Score and trend", "4 × 2", "SEO, AEO, GEO and how it moved"], ["Area map", "4 × 3", "Your rank in each town"],
+  ["Towns at #1", "2 × 2", "How many towns you lead"], ["Businesses and clients", "4 × 3", "Every score at a glance"], ["Quick actions", "4 × 1", "Rate, rescan, map, prospect"]];
+/** Account extras on the phone: the weekly check and the home-screen widgets. */
 function phoneExtras() {
   const biz = owned(), pick = widgetSite();
   return `<h2 class="sec">Weekly check</h2>
     <label class="switchrow"><input type="checkbox" id="weekly" ${weeklyOn() ? "checked" : ""}><span><b>Rescan my businesses and clients every week</b><small>${isNative ? "A notification every Monday morning. Tap it (or just open the app) and it rescans each one, then tells you what went up or down." : "When the app opens and a week has passed, it rescans each one and tells you what changed."}</small></span></label>
     <div class="btns"><button id="weeklynow"${owned().length ? "" : " disabled"}>Run the weekly check now</button></div>
-    ${canWidget() ? `<h2 class="sec">Home-screen widget</h2>
-      <p class="lede">Long-press your home screen, tap Widgets, find SEO God Mode and drag “SEO score” out. It shows ${biz.length ? "this business" : "your main business once you add one"}:</p>
+    ${canWidget() ? `<h2 class="sec">Home-screen widgets</h2>
+      <p class="lede">Tap one to add it to your home screen (or long-press the home screen, tap Widgets and find SEO God Mode).</p>
+      <div class="wpick">${WIDGETS.map(([name, size, what], k) => `<button class="wadd" data-widget="${k}"><b>${name}</b><small>${what}</small><i>${size}</i></button>`).join("")}</div>
+      <p class="lede">They show ${biz.length ? "this business" : "your main business once you add one"}:</p>
       ${biz.length ? `<div class="field"><select id="widgetsite" class="search" aria-label="Business the widget shows">${biz.map((b) => `<option value="${esc(b.origin)}" ${b.origin === pick?.origin ? "selected" : ""}>${esc(b.name)}</option>`).join("")}</select></div>` : ""}` : ""}`;
 }
 function bindExtras() {
@@ -1656,6 +1682,9 @@ function bindExtras() {
     toast(on ? (ok || !isNative ? "Weekly check is on" : "Weekly check is on. Allow notifications to get the reminder") : "Weekly check is off");
   };
   if ($("weeklynow")) $("weeklynow").onclick = () => weeklyCheck({ asked: true });
+  document.querySelectorAll(".wadd").forEach((b) => (b.onclick = async () => {
+    if (!(await pinWidget(+b.dataset.widget))) toast("Long-press your home screen, tap Widgets, and find SEO God Mode");
+  }));
   if ($("widgetsite")) $("widgetsite").onchange = () => { localStorage.setItem("sgm.widgetSite", $("widgetsite").value); updateWidget(); toast("The widget shows it now"); };
 }
 
@@ -1939,6 +1968,7 @@ document.addEventListener("click", (e) => { if (e.target.closest?.(".stopjob")) 
 // The audit's clock ticks every second, not only when a step changes.
 setInterval(() => { const c = $("baclock"); if (c) { const secs = Math.round((Date.now() - +c.dataset.t0) / 1000); c.textContent = `${Math.floor(secs / 60)}:${String(secs % 60).padStart(2, "0")} so far · `; } const t = $("stagetime"); if (t && S.scanning) t.textContent = `${Math.round((Date.now() - S.scanning.t0) / 1000)}s`; }, 1000);
 onShared((text) => { if (S.ready) handleShared(text); else S.sharedLater = text; });
+onWidgetTap((a) => { if (S.ready) widgetAction(a); else S.actionLater = a; });
 onNotificationTap((extra) => { if (extra?.weekly) weeklyCheck({ fromReminder: true }); });
-start().then(() => { if (S.sharedLater) { handleShared(S.sharedLater); S.sharedLater = null; } });
+start().then(() => { if (S.sharedLater) { handleShared(S.sharedLater); S.sharedLater = null; } if (S.actionLater) { widgetAction(S.actionLater); S.actionLater = null; } });
 checkUpdate();

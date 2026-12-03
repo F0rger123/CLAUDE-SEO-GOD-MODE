@@ -1,0 +1,29 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android" android:id="@+id/w_root"
+    android:layout_width="match_parent" android:layout_height="match_parent" android:orientation="horizontal"
+    android:padding="5dp" android:background="@drawable/sgm_widget_bg">
+    <LinearLayout android:id="@+id/a_rate" android:layout_width="0dp" android:layout_height="match_parent" android:layout_weight="1"
+        android:layout_margin="3dp" android:orientation="vertical" android:gravity="center" android:background="@drawable/sgm_action_bg">
+        <ImageView android:layout_width="22dp" android:layout_height="22dp" android:src="@drawable/sgm_ic_rate" android:importantForAccessibility="no" />
+        <TextView android:layout_width="wrap_content" android:layout_height="wrap_content" android:layout_marginTop="3dp" android:text="Rate a site"
+            android:textColor="#FFFFFFFF" android:textSize="11sp" android:fontFamily="sans-serif-medium" android:maxLines="1" />
+    </LinearLayout>
+    <LinearLayout android:id="@+id/a_rescan" android:layout_width="0dp" android:layout_height="match_parent" android:layout_weight="1"
+        android:layout_margin="3dp" android:orientation="vertical" android:gravity="center" android:background="@drawable/sgm_action_bg">
+        <ImageView android:layout_width="22dp" android:layout_height="22dp" android:src="@drawable/sgm_ic_rescan" android:importantForAccessibility="no" />
+        <TextView android:layout_width="wrap_content" android:layout_height="wrap_content" android:layout_marginTop="3dp" android:text="Rescan all"
+            android:textColor="#FFFFFFFF" android:textSize="11sp" android:fontFamily="sans-serif-medium" android:maxLines="1" />
+    </LinearLayout>
+    <LinearLayout android:id="@+id/a_map" android:layout_width="0dp" android:layout_height="match_parent" android:layout_weight="1"
+        android:layout_margin="3dp" android:orientation="vertical" android:gravity="center" android:background="@drawable/sgm_action_bg">
+        <ImageView android:layout_width="22dp" android:layout_height="22dp" android:src="@drawable/sgm_ic_map" android:importantForAccessibility="no" />
+        <TextView android:layout_width="wrap_content" android:layout_height="wrap_content" android:layout_marginTop="3dp" android:text="Area map"
+            android:textColor="#FFFFFFFF" android:textSize="11sp" android:fontFamily="sans-serif-medium" android:maxLines="1" />
+    </LinearLayout>
+    <LinearLayout android:id="@+id/a_prospect" android:layout_width="0dp" android:layout_height="match_parent" android:layout_weight="1"
+        android:layout_margin="3dp" android:orientation="vertical" android:gravity="center" android:background="@drawable/sgm_action_bg">
+        <ImageView android:layout_width="22dp" android:layout_height="22dp" android:src="@drawable/sgm_ic_prospect" android:importantForAccessibility="no" />
+        <TextView android:layout_width="wrap_content" android:layout_height="wrap_content" android:layout_marginTop="3dp" android:text="Prospect"
+            android:textColor="#FFFFFFFF" android:textSize="11sp" android:fontFamily="sans-serif-medium" android:maxLines="1" />
+    </LinearLayout>
+</LinearLayout>

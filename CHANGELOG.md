@@ -1,5 +1,18 @@
 # Changelog
 
+## 2.10.0 (2026-12-03): six new home-screen widgets
+
+- The old widget was a few lines of plain text. It's replaced by six widgets in the app's own look (black, white type, green / yellow / red only for how good a score or rank is):
+  - **Score** (2 × 2): your score traced around the app's diamond, the change since the last scan, and when.
+  - **Score and trend** (4 × 2): the diamond, SEO / AEO / GEO as bars, and a line of your last scans.
+  - **Area map** (4 × 3): you in the middle, each town where it is, coloured by your rank there, with how many towns you're #1 in.
+  - **Towns at #1** (2 × 2): the count, big, and a strip of every town's rank.
+  - **Businesses and clients** (4 × 3): every one with its score, change and a small trend line.
+  - **Quick actions** (4 × 1): Rate a site, Rescan all, Area map, Prospect.
+- Tapping a widget opens the right page (the business, its area map, Prospect, or Rescan all).
+- Account: tap a widget's name to add it to the home screen (Android asks first). The widget picker shows a real picture of each.
+- Widgets resize cleanly and redraw when scores or the area map change, and every few hours so "2 h ago" stays right.
+
 ## 2.9.0 (2026-12-03): "Rescan all" after an update that changes scores
 
 - When an update changes how ranks or scores are worked out, the Sites page shows a card at the top: what changed, and "Rescan all N" to rescan every business and client in one go (the site audit, then the area map with its saved keyword). "Not now" hides it until the next such update.

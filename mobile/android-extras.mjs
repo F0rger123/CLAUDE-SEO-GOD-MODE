@@ -3,10 +3,10 @@
 //  - A foreground service, so a business audit keeps running while the app is in the background (with a notification).
 //  - Notifications (Android 13+ asks first), and a small status-bar icon for them.
 //  - Share into the app: a link from Chrome or a place from Google Maps opens here and gets rated.
-//  - A home-screen widget with your main business's score (SgmWidget), filled in by the app (SgmNative plugin).
+//  - Home-screen widgets (android-src/SgmWidgets.java), filled in by the app (SgmNative plugin); a tap opens the right page.
 //  - No cloud backup of the app's data (it holds the sync code), and the share menu can only reach the app's cache.
 // Safe to run more than once.
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, unlinkSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -37,11 +37,21 @@ if (!m.includes("android.intent.action.SEND")) m = m.replace(/(<activity[^>]*Mai
                 <category android:name="android.intent.category.DEFAULT" />
                 <data android:mimeType="text/plain" />
             </intent-filter>$2`);
-if (!m.includes(".SgmWidget")) m = m.replace("</application>", `    <receiver android:name=".SgmWidget" android:exported="true" android:label="SEO score">
+// Home-screen widgets (android-src/SgmWidgets.java). Any from an older run are taken out first, then all are added.
+m = m.replace(/\s*<receiver android:name="\.SgmWidget[^"]*"[\s\S]*?<\/receiver>/g, "");
+const WIDGETS = [
+  ["SgmWidget", "Score", "sgm_widget_info"],
+  ["SgmWidgets$Trend", "Score and trend", "sgm_widget_trend"],
+  ["SgmWidgets$Map", "Area map", "sgm_widget_map"],
+  ["SgmWidgets$Ones", "Towns at #1", "sgm_widget_ones"],
+  ["SgmWidgets$Sites", "Businesses and clients", "sgm_widget_sites"],
+  ["SgmWidgets$Actions", "Quick actions", "sgm_widget_actions"],
+];
+m = m.replace("</application>", WIDGETS.map(([cls, label, info]) => `    <receiver android:name=".${cls}" android:exported="true" android:label="${label}">
             <intent-filter><action android:name="android.appwidget.action.APPWIDGET_UPDATE" /></intent-filter>
-            <meta-data android:name="android.appwidget.provider" android:resource="@xml/sgm_widget_info" />
+            <meta-data android:name="android.appwidget.provider" android:resource="@xml/${info}" />
         </receiver>
-    </application>`);
+`).join("") + "    </application>");
 m = m.replace(/android:allowBackup="true"/, 'android:allowBackup="false"');
 writeFileSync(manifestPath, m);
 // The share menu (pictures of reports) only ever needs the app's cache folder.
@@ -147,7 +157,11 @@ public class MainActivity extends BridgeActivity {
     /** A link or place shared into the app, until the page takes it (SgmNative.takeShared). */
     static String shared = null;
 
+    /** Where a widget tap asked to go (rate, rescan, prospect, sites, open:<site>, map:<site>), until the page takes it. */
+    static String action = null;
+
     private static void keepShared(Intent intent) {
+        if (intent != null && intent.getStringExtra("sgm.action") != null) action = intent.getStringExtra("sgm.action");
         if (intent == null || !Intent.ACTION_SEND.equals(intent.getAction())) return;
         String text = intent.getStringExtra(Intent.EXTRA_TEXT);
         if (text != null && !text.trim().isEmpty()) shared = text.trim();
@@ -166,6 +180,7 @@ public class MainActivity extends BridgeActivity {
         super.onNewIntent(intent);
         keepShared(intent);
         if (shared != null && bridge != null) bridge.triggerWindowJSEvent("sgmShared");
+        if (action != null && bridge != null) bridge.triggerWindowJSEvent("sgmAction");
     }
 
     @Override
@@ -277,82 +292,53 @@ public class SgmNativePlugin extends Plugin {
         call.resolve(r);
     }
 
+    /** Ask the home screen to add one of the widgets (Android 8+; the launcher shows its own "Add" prompt). */
+    @PluginMethod
+    public void pinWidget(PluginCall call) {
+        Context c = getContext();
+        AppWidgetManager m = AppWidgetManager.getInstance(c);
+        int k = Math.max(0, Math.min(SgmWidgets.ALL.length - 1, call.getInt("kind", 0)));
+        boolean ok = Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && m.isRequestPinAppWidgetSupported()
+            && m.requestPinAppWidget(new ComponentName(c, SgmWidgets.ALL[k]), null, null);
+        JSObject r = new JSObject();
+        r.put("ok", ok);
+        call.resolve(r);
+    }
+
+    @PluginMethod
+    public void takeAction(PluginCall call) {
+        JSObject r = new JSObject();
+        r.put("action", MainActivity.action);
+        MainActivity.action = null;
+        call.resolve(r);
+    }
+
     @PluginMethod
     public void setWidget(PluginCall call) {
         Context c = getContext();
         c.getSharedPreferences(SgmWidget.PREFS, Context.MODE_PRIVATE).edit().putString("data", call.getString("data", "{}")).apply();
-        AppWidgetManager m = AppWidgetManager.getInstance(c);
-        int[] ids = m.getAppWidgetIds(new ComponentName(c, SgmWidget.class));
-        for (int id : ids) SgmWidget.draw(c, m, id);
+        SgmWidgets.refreshAll(c);
         call.resolve();
     }
 }
 `);
-// The home-screen widget: your main business, its Overall score in its rating colour, SEO/AEO/GEO and its best town.
-writeFileSync(join(pkgDir, "SgmWidget.java"), `package com.theagencyzero.seogodmode;
-
-import android.app.PendingIntent;
-import android.appwidget.AppWidgetManager;
-import android.appwidget.AppWidgetProvider;
-import android.content.Context;
-import android.content.Intent;
-import android.graphics.Color;
-import android.widget.RemoteViews;
-import org.json.JSONObject;
-
-public class SgmWidget extends AppWidgetProvider {
-    static final String PREFS = "sgm_widget";
-
-    @Override
-    public void onUpdate(Context c, AppWidgetManager m, int[] ids) {
-        for (int id : ids) draw(c, m, id);
-    }
-
-    static void draw(Context c, AppWidgetManager m, int id) {
-        RemoteViews v = new RemoteViews(c.getPackageName(), R.layout.sgm_widget);
-        JSONObject d;
-        try { d = new JSONObject(c.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getString("data", "{}")); } catch (Exception e) { d = new JSONObject(); }
-        boolean has = d.has("overall") && !d.isNull("overall");
-        int n = d.optInt("overall", -1);
-        v.setTextViewText(R.id.w_name, d.optString("name", "SEO God Mode"));
-        v.setTextViewText(R.id.w_score, has ? String.valueOf(n) : "–");
-        v.setTextColor(R.id.w_score, !has ? Color.WHITE : n >= 85 ? Color.parseColor("#4ADE80") : n >= 65 ? Color.parseColor("#FACC15") : Color.parseColor("#F87171"));
-        v.setTextViewText(R.id.w_change, d.optString("change", ""));
-        v.setTextViewText(R.id.w_parts, d.optString("parts", has ? "" : "Open the app and add your business"));
-        v.setTextViewText(R.id.w_line, d.optString("line", ""));
-        v.setTextViewText(R.id.w_when, d.optString("when", ""));
-        Intent open = new Intent(c, MainActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_SINGLE_TOP);
-        v.setOnClickPendingIntent(R.id.w_root, PendingIntent.getActivity(c, 0, open, PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT));
-        m.updateAppWidget(id, v);
-    }
+// The widgets' code, layouts, icons and texts live in android-src/ and are copied in as they are.
+const src = join(here, "android-src");
+const copyTree = (from, to) => {
+  for (const f of readdirSync(from, { withFileTypes: true })) {
+    if (f.isDirectory()) { mkdirSync(join(to, f.name), { recursive: true }); copyTree(join(from, f.name), join(to, f.name)); }
+    else copyFileSync(join(from, f.name), join(to, f.name));
+  }
+};
+for (const f of readdirSync(src).filter((f) => f.endsWith(".java"))) copyFileSync(join(src, f), join(pkgDir, f));
+copyTree(join(src, "res"), join(res, "res"));
+// Widget picker pictures: real ones from widget-previews/ when there, else the plain black card.
+const nodpi = join(res, "res", "drawable-nodpi");
+mkdirSync(nodpi, { recursive: true });
+for (const n of ["score", "trend", "map", "ones", "sites", "actions"]) {
+  const png = join(here, "widget-previews", `${n}.png`);
+  const alt = join(drawable, `sgm_prev_${n}.xml`);
+  if (existsSync(png)) { copyFileSync(png, join(nodpi, `sgm_prev_${n}.png`)); if (existsSync(alt)) unlinkSync(alt); }
+  else writeFileSync(join(drawable, `sgm_prev_${n}.xml`), readFileSync(join(src, "res", "drawable", "sgm_widget_loading.xml"), "utf8"));
 }
-`);
-const layout = join(res, "res", "layout");
-mkdirSync(layout, { recursive: true });
-const tv = (id, size, color, extra = "") => `    <TextView android:id="@+id/${id}" android:layout_width="match_parent" android:layout_height="wrap_content"
-        android:textSize="${size}sp" android:textColor="${color}" android:maxLines="1" android:ellipsize="end"${extra} />`;
-writeFileSync(join(layout, "sgm_widget.xml"), `<?xml version="1.0" encoding="utf-8"?>
-<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android" android:id="@+id/w_root"
-    android:layout_width="match_parent" android:layout_height="match_parent" android:orientation="vertical"
-    android:padding="14dp" android:background="@drawable/sgm_widget_bg">
-${tv("w_name", 13, "#FFFFFFFF", ' android:textStyle="bold"')}
-    <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content" android:orientation="horizontal" android:gravity="bottom">
-        <TextView android:id="@+id/w_score" android:layout_width="wrap_content" android:layout_height="wrap_content" android:textSize="44sp" android:textStyle="bold" android:textColor="#FFFFFFFF" android:includeFontPadding="false" />
-        <TextView android:id="@+id/w_change" android:layout_width="wrap_content" android:layout_height="wrap_content" android:layout_marginStart="6dp" android:layout_marginBottom="6dp" android:textSize="13sp" android:textStyle="bold" android:textColor="#B3FFFFFF" />
-    </LinearLayout>
-${tv("w_parts", 12, "#CCFFFFFF")}
-${tv("w_line", 12, "#CCFFFFFF", ' android:layout_marginTop="2dp"')}
-${tv("w_when", 10, "#80FFFFFF", ' android:layout_marginTop="2dp"')}
-</LinearLayout>
-`);
-writeFileSync(join(drawable, "sgm_widget_bg.xml"), `<shape xmlns:android="http://schemas.android.com/apk/res/android" android:shape="rectangle">
-  <solid android:color="#F2000000" /><corners android:radius="22dp" /><stroke android:width="1dp" android:color="#33FFFFFF" />
-</shape>
-`);
-writeFileSync(join(xml, "sgm_widget_info.xml"), `<?xml version="1.0" encoding="utf-8"?>
-<appwidget-provider xmlns:android="http://schemas.android.com/apk/res/android"
-    android:minWidth="140dp" android:minHeight="110dp" android:targetCellWidth="2" android:targetCellHeight="2"
-    android:resizeMode="horizontal|vertical" android:updatePeriodMillis="0" android:widgetCategory="home_screen"
-    android:initialLayout="@layout/sgm_widget" android:description="@string/app_name" />
-`);
 console.log("android extras applied");

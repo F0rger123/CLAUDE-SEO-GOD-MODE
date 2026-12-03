@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="sgm_widget_info_desc">Your score, traced around the diamond</string>
+    <string name="sgm_widget_trend_desc">Score, SEO, AEO and GEO, and how it moved</string>
+    <string name="sgm_widget_map_desc">Your rank in each town around you</string>
+    <string name="sgm_widget_ones_desc">How many towns you rank #1 in</string>
+    <string name="sgm_widget_sites_desc">Every business and client at a glance</string>
+    <string name="sgm_widget_actions_desc">Rate a site, rescan, area map, prospect</string>
+</resources>

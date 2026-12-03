@@ -303,8 +303,16 @@ export function onShared(fn) {
   if (has("SgmNative")) window.addEventListener("sgmShared", take);
   take();
 }
+/** A home-screen widget was tapped: fn(action) with where to go (rate, rescan, prospect, sites, open:<site>, map:<site>). */
+export function onWidgetTap(fn) {
+  const take = () => sgm("takeAction").then((r) => r?.action && fn(r.action)).catch(() => {});
+  if (has("SgmNative")) window.addEventListener("sgmAction", take);
+  take();
+}
 /** The home-screen widget: what it shows (name, scores, a line under them). */
 export const setWidget = (w) => sgm("setWidget", { data: JSON.stringify(w) }).catch(() => {});
+/** Ask the home screen to add a widget (0 Score, 1 Score and trend, 2 Area map, 3 Towns at #1, 4 Businesses and clients, 5 Quick actions). */
+export const pinWidget = (kind) => sgm("pinWidget", { kind }).then((r) => !!r?.ok).catch(() => false);
 /** Whether this phone has the home-screen widget (the Android app). */
 export const canWidget = () => has("SgmNative");
 
