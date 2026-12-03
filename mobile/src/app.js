@@ -32,9 +32,9 @@ import { addReading } from "./lib/track.js";
 import { OFF_PAGE } from "./lib/breakdown.js";
 import { rateSite } from "./lib/siterate.js";
 import { SB_URL } from "./lib/cloud.js";
-import { askChatGPT, cancelBrowse, canKeepRunning, canLiveUpdate, canScan, canSearch, canWidget, haptic, installNativeFetch, isNative, jobNotice, keepRunning, nap, keptRunning, liveApply, onBack, liveDownload, liveReady, newerBuild, notify, onNotificationTap, onShared, scanQR, searchGoogle, searchMaps, setWidget, shareImage, stopAll, stopKeepRunning, weeklyReminder } from "./native.js";
+import { askChatGPT, cancelBrowse, canKeepRunning, canLiveUpdate, canScan, canSearch, canWidget, haptic, installNativeFetch, isNative, jobNotice, keepRunning, nap, keptRunning, liveApply, onBack, liveDownload, liveReady, newerBuild, notify, onNotificationTap, onShared, saveImage, scanQR, searchGoogle, searchMaps, setWidget, shareImage, stopAll, stopKeepRunning, weeklyReminder } from "./native.js";
 import { findProspects, pitchText } from "./prospect.js";
-import { reportImage } from "./report.js";
+import { areaImage, reportImage } from "./report.js";
 import { readChat } from "./readers.js";
 import { detectBusiness, locationsOf, marketsOf, lookupOnGoogle, mergeBiz, namesBusiness, runBusinessAudit } from "./lib/business.js";
 import { sameDomain } from "./lib/compete.js";
@@ -1027,7 +1027,7 @@ const townTag = (t) => t.home ? "your town" : t.otherState ? `${t.state}, anothe
 const townFound = (t, kw) => {
   if (t.src) {
     const q = t.q && t.q.endsWith(" " + t.label) ? t.q.slice(0, -(t.label.length + 1)) : t.q;
-    const bits = [t.site ? `website #${t.site}` : "", t.pack ? `map box #${t.pack}` : "", t.maps?.read ? (t.maps.rank ? `Maps #${t.maps.rank}` : "not on Maps") : ""].filter(Boolean);
+    const bits = [t.ai ? `AI answer #${t.ai}` : t.aiNamed ? "named in AI answer" : "", t.site ? `website #${t.site}` : "", t.pack ? `map box #${t.pack}` : "", t.maps?.read ? (t.maps.rank ? `Maps #${t.maps.rank}` : "not on Maps") : ""].filter(Boolean);
     return (t.rank && q && q !== kw ? ` · for “${q}”` : !t.rank && t.tried?.length > 1 ? ` · ${t.tried.length} searches tried` : "") + (bits.length ? " · " + bits.join(" · ") : "");
   }
   const main = t.results?.[0], best = t.q && t.q !== `${kw} ${t.label}` ? t.q.slice(0, -(t.label.length + 1)) : "";
@@ -1050,12 +1050,13 @@ function openTown(o, label) {
   const g = (q) => `https://www.google.com/search?${new URLSearchParams({ q })}`;
   const badge = (r, none) => !r.read ? `<span class="rankb s-none">not read</span>` : r.rank ? `<span class="rankb ${r.rank <= 3 ? "s-pass" : r.rank <= 10 ? "s-part" : "s-fail"}">#${r.rank}</span>` : `<span class="rankb s-fail">${none}</span>`;
   const webSecs = !web ? "" : `<h2 class="sec">Google Search <small>what most customers see</small></h2>` + t.results.map((r, i) => `<section class="proofq"><div class="row"><b>${i === 0 ? "Main search" : `Search ${i + 1}`}: “${esc(kw(r.q))}”</b>${badge(r, "not on page 1–2")}</div>
-      <small class="unknowns">${!r.read ? esc(r.why || "Not read") : `Your website: ${r.site ? `#${r.site} in the results` : `not in the top ${r.count}`}. Map box: ${r.pack ? `#${r.pack} of ${r.box.length}` : r.box?.length ? "not in it" : "Google showed none"}.`} <a href="${g(r.q)}" target="_blank" rel="noopener">Check on Google</a></small>
+      <small class="unknowns">${!r.read ? esc(r.why || "Not read") : `${r.aiList || r.aiNamed ? `AI answer: ${r.ai ? `#${r.ai} of ${r.aiList.length} businesses it lists` : r.aiNamed ? "names you" : "doesn't name you"}. ` : ""}Your website: ${r.site ? `#${r.site} in the results` : `not in the top ${r.count}`}. Map box: ${r.pack ? `#${r.pack} of ${r.box.length}` : r.box?.length ? "not in it" : "Google showed none"}.`} <a href="${g(r.q)}" target="_blank" rel="noopener">Check on Google</a></small>
+      ${r.aiList?.length ? `<p class="unknowns">AI answer (top of the page):</p><ol class="proof">${r.aiList.map((p) => `<li class="${p.me ? "me" : ""}"><b>${esc(p.n)}</b>${p.me ? " <i>you</i>" : ""}</li>`).join("")}</ol>` : ""}
       ${r.box?.length ? `<p class="unknowns">Map box:</p><ol class="proof">${r.box.map((p) => `<li class="${p.me ? "me" : ""}"><b>${esc(p.n)}</b>${p.me ? " <i>you</i>" : ""}${p.r != null ? `<small>${p.r}★</small>` : ""}</li>`).join("")}</ol>` : ""}
       ${r.list?.length ? `<p class="unknowns">Results:</p><ol class="proof">${r.list.map((p) => `<li class="${p.me ? "me" : ""}" value="${p.p}"><b>${esc(p.n || p.w)}</b>${p.me ? " <i>you</i>" : ""}<small>${esc(p.w || "")}</small></li>`).join("")}</ol>` : ""}</section>`).join("")
     + `<h2 class="sec">Google Maps <small>${t.maps?.read ? (t.maps.rank ? `#${t.maps.rank}` : "not listed") : "not read"}</small></h2>`;
   const verdict = web ? (!t.read ? "Google couldn't be read here, so this town is unknown, not a miss."
-    : t.rank ? `On Google, your best spot here is #${t.rank}${t.rank === t.pack ? " in the map box" : " in the results"}, for “${kw(t.q)}”.${t.site && t.pack ? ` Website #${t.site}, map box #${t.pack}.` : ""}${t.maps?.rank ? ` Google Maps: #${t.maps.rank}.` : ""}`
+    : t.rank ? `On Google, your best spot here is #${t.rank}${t.rank === t.ai ? " in the AI answer at the top" : t.rank === t.pack ? " in the map box" : " in the results"}, for “${kw(t.q)}”.${t.site && t.pack ? ` Website #${t.site}, map box #${t.pack}.` : ""}${t.maps?.rank ? ` Google Maps: #${t.maps.rank}.` : ""}`
     : `Your website and listing weren't on the Google page for any of the ${t.tried?.length || 1} searches below.${t.maps?.rank ? ` Google Maps: #${t.maps.rank}.` : ""}`)
     : !t.read ? "Google Maps couldn't be read here, so this town is unknown, not a miss."
     : t.rank === 1 ? `You're #1 here for “${kw(t.q)}”.`
@@ -1082,7 +1083,7 @@ function areaTowns(a) {
   const row = (t) => `<div class="ba-row town" role="button" tabindex="0" data-town="${esc(t.label)}"><span class="nm"><b>${esc(t.label)}</b><small>${esc(townTag(t))}${t.ring ? " · further out" : ""}${esc(townFound(t, a.keyword))}${t.above?.length ? ` · ${t.rank ? "above you" : "top"}: ${t.above.map(esc).join(", ")}` : ""}</small></span>${rankBadge(t)}</div>`;
   const sort = (xs) => [...xs].sort((x, y) => (x.rank || 99) - (y.rank || 99) || x.km - y.km);
   const near = a.towns.filter((t) => t.home || (!t.otherCounty && !t.otherState)), far = a.towns.filter((t) => !near.includes(t));
-  return `<p class="lede"><b>${esc(sum.headline)}</b> for “${esc(a.keyword)}” on ${a.towns.some((t) => t.src) ? "Google Search (your website or your spot in the map box, whichever is higher; the Google Maps rank is shown too)" : "Google Maps"}. Each town is a search made for there, the way customers in that town search. Unless you’re #1 on the main search, your own keywords, category, services and “near” searches are tried too, and your best spot counts, with the search that found it.</p>
+  return `<p class="lede"><b>${esc(sum.headline)}</b> for “${esc(a.keyword)}” on ${a.towns.some((t) => t.src) ? "Google Search (your best spot on the page: the AI answer at the top, the map box, or your website in the results; the Google Maps rank is shown too)" : "Google Maps"}. Each town is a search made for there, the way customers in that town search. Unless you’re #1 on the main search, your own keywords, category, services and “near” searches are tried too, and your best spot counts, with the search that found it.</p>
     ${sum.beyond ? `<p class="verdict">${esc(sum.beyond)}.</p>` : ""}
     ${sum.mapsOnly ? `<p class="unknowns">Google Search couldn't be read in ${sum.mapsOnly} of ${a.towns.length} towns (it asked for a robot check), so those show the Google Maps rank. Open the app and run the scan again to try Google there.</p>` : ""}
     <h2 class="sec">Your area <small>${esc(near[0]?.county || "your county")}</small></h2><div class="ba-list">${sort(near).map(row).join("")}</div>
@@ -1301,14 +1302,35 @@ function cmpMap(s, all) {
       <div class="ba-list">${missing.map((x) => `<form class="ba-row locrow" data-loc="${esc(x.origin)}"><span class="nm"><b>${esc(x.name)}</b><small>${esc(hostOf(x.origin))}</small></span><span class="row"><input class="search" placeholder="Address or town" aria-label="Location of ${esc(x.name)}"><button>Set</button></span></form>`).join("")}</div>
       <div class="btns stack"><button id="locate" class="needsweb">${canSearch() ? "Find them on Google Maps" : "Look up the addresses their sites give"}</button></div>` : ""}
     ${area ? `<h2 class="sec">Where you show up <small>${when(area.t)}</small></h2>${areaTowns(area)}
-      <div class="btns stack"><button id="areaprompt" class="primary">Copy ranking plan prompt</button>${canSearch() ? `<button id="areascan" class="needsweb">Scan the area again</button>` : ""}</div>
+      <div class="btns stack"><button id="areashare">Send or save the map picture</button><button id="areaprompt" class="primary">Copy ranking plan prompt</button>${canSearch() ? `<button id="areascan" class="needsweb">Scan the area again</button>` : ""}</div>
       <p class="unknowns">One prompt for your AI coding assistant: grow the towns where you rank low without touching what makes you rank in the others.</p>`
       : `<div class="emptybox"><b>See where you show up</b><p>Searches Google Maps in the towns around ${esc(s.name)}, across county and state lines, and colours the map by where you rank in each. Competitors that show up are rated and pinned.</p>${canSearch() ? `<div class="btns"><button id="areascan" class="primary needsweb">Scan the area</button></div>` : `<p class="unknowns">Needs the Android app (it searches Google Maps on the phone).</p>`}</div>`}`;
+}
+/** The area map as a picture to send a client or save on the phone. */
+async function mapPicture(s) {
+  const area = S.data.get("area:" + s.origin);
+  if (!area) return;
+  const sheet = $("sheet"), box = sheet.querySelector(".sheetbox"), me = {};
+  const close = () => closeSheet();
+  box.innerHTML = `<div class="sheethead"><h2 id="sheettitle" class="q">Making the map picture…</h2></div><div class="rprev wait"></div>`;
+  openSheet(me);
+  sheet.onclick = (e) => { if (e.target === sheet) close(); };
+  let url;
+  try { url = await areaImage({ name: s.name, host: hostOf(s.origin), area, headline: areaSummary(area).headline }); } catch (e) { close(); return fail(e); }
+  if (S.sheetOwner !== me) return;
+  const file = `${hostOf(s.origin).replace(/[^a-z0-9]+/gi, "-")}-rank-map-${area.t.slice(0, 10)}.png`;
+  box.innerHTML = `<div class="sheethead"><h2 id="sheettitle" class="q">Map picture</h2><button id="mclose" class="linkish">Close</button></div>
+    <img class="rprev" src="${url}" alt="Map of where ${esc(s.name)} ranks, town by town">
+    <div class="btns stack"><button id="msend" class="primary">Send</button><button id="msave">Save to phone</button></div>`;
+  $("mclose").onclick = close;
+  $("msend").onclick = once($("msend"), async () => { const how = await shareImage(url, file, `${s.name}: where it ranks, town by town`).catch(fail); if (how === "downloaded") toast("Saved the picture"); });
+  $("msave").onclick = once($("msave"), async () => { const where = await saveImage(url, file).catch(fail); if (where) toast(`Saved to ${where}`); });
 }
 /** Save a place for a site (geo:<origin>) and sync it. */
 async function saveGeo(origin, g) { S.data.set("geo:" + origin, { ...g, t: new Date().toISOString() }); await putData(["geo:" + origin]); }
 async function bindMap(s, all) {
   if ($("areascan")) $("areascan").onclick = () => findCompetitors(s.origin);
+  if ($("areashare")) $("areashare").onclick = () => mapPicture(s);
   if ($("rateall")) $("rateall").onclick = () => rateAll(s, all);
   if ($("areaprompt")) $("areaprompt").onclick = () => copy(areaPrompt({ biz: { ...bizInfo(s.origin), name: s.name, origin: s.origin }, area: S.data.get("area:" + s.origin), scan: scanOf(s.origin), audit: S.data.get("baudit:" + s.origin) }), "Ranking plan prompt copied");
   const area = S.data.get("area:" + s.origin);

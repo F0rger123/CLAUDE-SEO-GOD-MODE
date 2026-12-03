@@ -108,7 +108,7 @@ export function addReading(rows, serp, origin) {
   const q = serp.query.trim().toLowerCase(), t = serp.readAt || new Date().toISOString();
   const hit = serp.organic.find((o) => hostOf(o.url) === hostOf(origin));
   const out = rows.filter((r) => !(r.q === q && Math.abs(new Date(r.t) - new Date(t)) < 3600e3));
-  out.push({ t, q, pos: hit ? hit.position : null, of: serp.organic.length, url: hit?.url || null, top: serp.organic.slice(0, 3).map((o) => hostOf(o.url)) });
+  out.push({ t, q, pos: hit ? hit.position : null, of: serp.organic.length, url: hit?.url || null, top: serp.organic.slice(0, 3).map((o) => (/\.invalid$/.test(hostOf(o.url)) ? decodeURIComponent(new URL(o.url).hash.slice(1)) : hostOf(o.url))) });
   return out.slice(-MAX_POINTS * 5);
 }
 

@@ -135,3 +135,67 @@ export async function reportImage({ kind, name, host, first, last, fixes = [], a
   }
   return cv.toDataURL("image/png");
 }
+
+/**
+ * The area scan as a picture for a client: each town on the map, coloured and labelled by the business's rank there
+ * (#1–3 green, #4–10 yellow, lower or not found red, not read grey), with the scan's one-line summary.
+ * Map tiles from OpenStreetMap (credited on the picture); a tile that can't load stays blank, the towns still show.
+ */
+export async function areaImage({ name, host, area, headline = "" }) {
+  const cv = Object.assign(document.createElement("canvas"), { width: W, height: H }), g = cv.getContext("2d"), F = font();
+  await document.fonts?.ready?.catch?.(() => {});
+  const web = area.towns.some((t) => t.src);
+  let y = frame(g, F, "Where you rank", name, host);
+  const towns = area.towns.filter((t) => t.lat != null && t.lng != null);
+  const mx = 72, my = y, mw = W - 144, mh = H - 120 - 150 - my;
+  // Web Mercator, the projection of the map tiles.
+  const proj = (lat, lng, z) => { const s = 256 * 2 ** z, r = (lat * Math.PI) / 180; return [((lng + 180) / 360) * s, ((1 - Math.log(Math.tan(r) + 1 / Math.cos(r)) / Math.PI) / 2) * s]; };
+  let z = 12, ps;
+  for (; z > 3; z--) {
+    ps = towns.map((t) => proj(t.lat, t.lng, z));
+    const xs = ps.map((p) => p[0]), ys = ps.map((p) => p[1]);
+    if (Math.max(...xs) - Math.min(...xs) <= mw - 200 && Math.max(...ys) - Math.min(...ys) <= mh - 160) break;
+  }
+  ps = towns.map((t) => proj(t.lat, t.lng, z));
+  const xs = ps.map((p) => p[0]), ys = ps.map((p) => p[1]);
+  const ox = (Math.min(...xs) + Math.max(...xs)) / 2 - mw / 2, oy = (Math.min(...ys) + Math.max(...ys)) / 2 - mh / 2;
+  g.save(); g.beginPath(); g.roundRect(mx, my, mw, mh, 28); g.clip();
+  g.fillStyle = "#1f1f1f"; g.fillRect(mx, my, mw, mh);
+  const tile = (x, y2) => new Promise((ok) => {
+    const im = new Image(); im.crossOrigin = "anonymous";
+    const t = setTimeout(() => ok(null), 10000);
+    im.onload = () => { clearTimeout(t); ok(im); }; im.onerror = () => { clearTimeout(t); ok(null); };
+    im.src = `https://tile.openstreetmap.org/${z}/${x}/${y2}.png`;
+  });
+  const jobs = [];
+  for (let tx = Math.floor(ox / 256); tx <= Math.floor((ox + mw) / 256); tx++)
+    for (let ty = Math.floor(oy / 256); ty <= Math.floor((oy + mh) / 256); ty++)
+      jobs.push(tile(tx, ty).then((im) => im && g.drawImage(im, mx + tx * 256 - ox, my + ty * 256 - oy, 256, 256)));
+  await Promise.all(jobs);
+  g.fillStyle = "rgba(0,0,0,.18)"; g.fillRect(mx, my, mw, mh);
+  const col = (t) => (!t.read ? "#8a8a8a" : !t.rank ? C.fail : t.rank <= 3 ? C.pass : t.rank <= 10 ? C.part : C.fail);
+  // Lower ranks first, so the best towns sit on top where circles overlap.
+  const order = towns.map((t, i) => [t, ps[i]]).sort((a, b) => (b[0].rank || 99) - (a[0].rank || 99));
+  for (const [t, [px, py]] of order) {
+    const x = mx + px - ox, yy = my + py - oy, c = col(t), label = !t.read ? "?" : t.rank ? `#${t.rank}` : "–";
+    g.fillStyle = c + "55"; g.beginPath(); g.arc(x, yy, 58, 0, Math.PI * 2); g.fill();
+    g.fillStyle = c; g.beginPath(); g.arc(x, yy, 32, 0, Math.PI * 2); g.fill();
+    g.lineWidth = t.home ? 7 : 4; g.strokeStyle = "#fff"; g.stroke();
+    g.fillStyle = "#000"; g.font = `800 ${label.length > 2 ? 24 : 28}px ${F}`; g.textAlign = "center"; g.textBaseline = "middle"; g.fillText(label, x, yy + 1);
+    g.font = `700 24px ${F}`; const nm = t.name, w = g.measureText(nm).width + 20;
+    g.fillStyle = "rgba(0,0,0,.72)"; g.beginPath(); g.roundRect(x - w / 2, yy + 38, w, 34, 17); g.fill();
+    g.fillStyle = "#fff"; g.fillText(nm, x, yy + 56);
+  }
+  g.restore();
+  // Legend and summary.
+  y = my + mh + 50;
+  let lx = 72;
+  g.textBaseline = "middle"; g.textAlign = "left"; g.font = `700 26px ${F}`;
+  for (const [c, text] of [[C.pass, "#1–3"], [C.part, "#4–10"], [C.fail, "Lower / not found"], ["#8a8a8a", "Not read"]]) {
+    g.fillStyle = c; g.beginPath(); g.arc(lx + 14, y, 14, 0, Math.PI * 2); g.fill();
+    g.fillStyle = C.ink; g.fillText(text, lx + 38, y); lx += 38 + g.measureText(text).width + 40;
+  }
+  g.fillStyle = C.ink; g.font = `700 32px ${F}`; wrap(g, headline, 72, y + 66, W - 144, 38, 1);
+  footer(g, F, `${web ? "Google Search" : "Google Maps"} for “${area.keyword}”, ${day(area.t)}. Each town is a search made for that town. Map © OpenStreetMap contributors.`);
+  return cv.toDataURL("image/png");
+}

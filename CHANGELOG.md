@@ -1,5 +1,13 @@
 # Changelog
 
+## 2.8.0 (2026-12-03): Google's AI Overview counts in town ranks; send or save the map picture
+
+- Cause of "you don't rank" where you do: Google now puts an AI Overview at the top that lists local businesses as cards. For "govee light installer Taneytown, MD" it listed Mason-Dixon LED Co. first, above everything, while the app only read the website results (#3 there) and the map box. Checked live on Google.
+- The Google reader (app and extension 1.29.0) now reads the AI Overview: the businesses it lists, in order, its text and the sites it links. A town's rank is your best spot on the page: the AI answer, the map box, or your website in the results. An AI Overview still loading is read again for a few seconds.
+- Results whose address Google hides (a Facebook post) still count as a position, so the results under them keep their real place (Mason-Dixon LED was read as #2 instead of #3).
+- Town page shows the AI answer's list with your row highlighted, next to the map box and the results.
+- New: "Send or save the map picture" under the area map. A 1080 × 1350 picture of the map with each town's rank, the summary, and the date, to send a client or save to Documents/SEO God Mode.
+
 ## 2.7.0 (2026-12-02): area scan: Google Search first, in one window, much faster
 
 - Google Search runs first, for all towns in one hidden window (it used to open and close a window for every search). Every town's main search, then your own keyword in the towns where you aren't #1 yet.

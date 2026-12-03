@@ -177,6 +177,7 @@ const DESKTOP_UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36
 
 /** Google each keyword. Returns [{ q, serp }]. */
 export async function searchGoogle(qs, read, onProgress, onReveal, { quick = false } = {}) {
+  const aiReads = {};
   if (globalThis.sgmTestBrowse) return (await globalThis.sgmTestBrowse("google", qs)).map(({ q, value }) => ({ q, serp: value }));
   const jobs = qs.map((q, i) => ({ q, url: "https://www.google.com/search?" + new URLSearchParams({ q, hl: "en", gl: "us", pws: "0" }), label: `Searching Google for “${q}” (${i + 1} of ${qs.length})…` }));
   // Google's phone pages hide each result's address behind an encrypted redirect; its desktop page links them
@@ -184,7 +185,9 @@ export async function searchGoogle(qs, read, onProgress, onReveal, { quick = fal
   // quick (the area scan, often running with the app closed): a robot check ends the searches at once instead of
   // waiting for you to solve it, and a page that won't load gives up after 30 seconds.
   const got = await browse(jobs, read, { title: "Google: solve the check, then this hides again", onProgress, onReveal, headers: { "User-Agent": DESKTOP_UA }, blockedText: "Google is asking for a robot check. Solve it in the window and the check carries on.",
-    ...(quick ? { timeout: 30000, stopOnBlock: true } : {}), accept: (v) => (v.blocked ? (quick ? "done" : "blocked") : v.kind === "serp" ? "done" : "wait") });
+    ...(quick ? { timeout: 30000, stopOnBlock: true } : {}),
+    // An AI Overview still being written is read again (up to 4 times, about 5 seconds), so the businesses it names count.
+    accept: (v) => (v.blocked ? (quick ? "done" : "blocked") : v.kind !== "serp" ? "wait" : v.aiPending && (aiReads[v.url] = (aiReads[v.url] || 0) + 1) <= 4 ? "again" : "done") });
   return got.map(({ q, value }) => ({ q, serp: value }));
 }
 
@@ -330,6 +333,17 @@ export function onNotificationTap(fn) {
 /**
  * Share a picture (a PNG data URL) through Android's share menu. In a browser it downloads instead. Returns how.
  */
+/** Save a picture on the phone, in Documents/SEO God Mode (a download in a browser). Returns where it went. */
+export async function saveImage(dataUrl, fileName) {
+  if (has("Filesystem")) {
+    await cap.nativePromise("Filesystem", "writeFile", { path: `SEO God Mode/${fileName}`, data: dataUrl.split(",")[1], directory: "DOCUMENTS", recursive: true });
+    return `Documents/SEO God Mode/${fileName}`;
+  }
+  const a = Object.assign(document.createElement("a"), { href: dataUrl, download: fileName });
+  document.body.append(a); a.click(); a.remove();
+  return "Downloads";
+}
+
 export async function shareImage(dataUrl, fileName, text = "") {
   if (has("Filesystem") && has("Share")) {
     const w = await cap.nativePromise("Filesystem", "writeFile", { path: fileName, data: dataUrl.split(",")[1], directory: "CACHE" });

@@ -19,7 +19,8 @@ const pathOf = (u) => { try { return new URL(u).pathname; } catch { return ""; }
 const NOT_A_BUSINESS_HOST = /forum|(^|\.)(community|communities|discuss|discussions?|boards?|talk|answers)\.|(^|\.)(city-data|stackexchange|stackoverflow|contractortalk|diychatroom|doityourself|thisoldhouse|bobvila|familyhandyman|hunker|thespruce|homeguide|fixr|forbes|nytimes|medium|substack|blogspot|wikihow|patch)\.[a-z.]+$|\.(gov|edu|mil)(\.[a-z]{2})?$/i;
 const NOT_A_BUSINESS_PATH = /\/(forums?|threads?|discussions?|questions|community|t|r|topic|showthread\.php|viewtopic\.php)(\/|$)/i;
 /** Is a search result something other than a business: a directory, forum, Q&A site, publisher or government page? */
-export const notABusiness = (url, title = "") => DIRECTORIES.test(hostOf(url)) || NOT_A_BUSINESS_HOST.test(hostOf(url)) || NOT_A_BUSINESS_PATH.test(pathOf(url)) || /\b(forum|thread)\b|\br\/\w|- reddit\b/i.test(title);
+// unread.invalid: a result whose address Google hid (a forum post), kept only for its place in the results.
+export const notABusiness = (url, title = "") => /\.invalid$/.test(hostOf(url)) || DIRECTORIES.test(hostOf(url)) || NOT_A_BUSINESS_HOST.test(hostOf(url)) || NOT_A_BUSINESS_PATH.test(pathOf(url)) || /\b(forum|thread)\b|\br\/\w|- reddit\b/i.test(title);
 export const sameDomain = (a, b) => !!a && !!b && hostOf(a) === hostOf(b);
 const median = (xs) => { const s = xs.filter((x) => x != null).sort((a, b) => a - b); return s.length ? s[Math.floor(s.length / 2)] : null; };
 const has = (text, ts) => { const t = " " + String(text || "").toLowerCase().replace(/[^a-z0-9]+/g, " ") + " "; return ts.length ? ts.filter((w) => t.includes(" " + w + " ")).length / ts.length : 0; };

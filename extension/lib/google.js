@@ -118,12 +118,19 @@ export function readGoogle() {
     // Path parts stop at the first shortened ("…") or worded ("Home Services") one.
     if (/google\.[a-z.]+\/(goto|url)/.test(href)) {
       const q = new URL(href).searchParams, direct = q.get("q") || q.get("url") || "";
-      const cite = (a.closest("[data-hveid], .g, [jscontroller]")?.querySelector("cite")?.textContent || "").trim();
+      const cite = ([...(a.closest("[data-hveid], .g, [jscontroller]")?.querySelectorAll("cite") || [])].map((c) => (c.textContent || "").trim()).find((c) => /^(https?:\/\/)?[a-z0-9.-]+\.[a-z]{2,}/i.test(c)) || "");
       const m = cite.match(/^(https?:\/\/)?([a-z0-9.-]+\.[a-z]{2,})((?:\s*›\s*[^›…]+)*)/i);
       href = /^https?:\/\//.test(direct) ? direct : m ? `${m[1] || "https://"}${m[2]}/${(() => { const segs = m[3].split("›").map((s) => s.trim()).filter(Boolean), cut = segs.findIndex((s) => !/^[a-z0-9._~%-]+$/i.test(s)); return (cut < 0 ? segs : segs.slice(0, cut)).map(encodeURIComponent).join("/"); })()}`.replace(/\/$/, "/") : "";
     }
-    if (!/^https?:/.test(href) || /google\.[a-z.]+\/(search|url|maps|goto)|googleadservices|webcache/.test(href)) continue;
     if (a.closest('[data-text-ad], #tads, #bottomads, [aria-label="Ads"]')) continue;
+    // A result whose address can't be read (a forum post: "Facebook · 3 comments") still takes its place, so the ones
+    // below it keep their real positions. It's named by its source and never matches a site.
+    if (!href && /google\.[a-z.]+\/(goto|url)/.test(a.href || "")) {
+      const blk = a.closest("[data-hveid], .g");
+      const source = txt(blk?.querySelector(".VuuXrf") || blk?.querySelector("cite")).split("·")[0].trim().slice(0, 40) || "Result";
+      href = `https://unread.invalid/${organic.length + 1}#${encodeURIComponent(source)}`;
+    }
+    if (!/^https?:/.test(href) || /google\.[a-z.]+\/(search|url|maps|goto)|googleadservices|webcache/.test(href)) continue;
     const u = new URL(href); u.hash = "";
     // One position per result: the same page twice (with and without "?ref=…", or www) counts once.
     const key = u.hostname.replace(/^www\./, "") + u.pathname.replace(/\/$/, "");
@@ -178,6 +185,25 @@ export function readGoogle() {
   const relatedRoot = [...document.querySelectorAll("#botstuff, #bres, [data-abe]")];
   out.related = [...new Set(relatedRoot.flatMap((r) => [...r.querySelectorAll('a[href*="/search?"]')]).map(txt).filter((s) => s && s.length < 90 && s.toLowerCase() !== out.query.toLowerCase()))].slice(0, 12);
   out.business = business(document.querySelector("#rhs [data-attrid], #rhs") ? document.querySelector("#rhs") : null);
+  // Google's AI Overview: the businesses it lists as cards (in order), its text and the sites it links, so a business
+  // named there counts even when its website is lower on the page.
+  const aiRoot = document.querySelector("[data-aioc]") || [...document.querySelectorAll("h1, h2, [role='heading']")].find((h) => /^AI Overview$/i.test(txt(h)))?.closest("[data-hveid], div[jscontroller]");
+  if (aiRoot) {
+    const places = [];
+    for (const e of aiRoot.querySelectorAll("*")) {
+      const r = (e.textContent || "").trim();
+      if (e.children.length || !/^\d[.,]\d$/.test(r)) continue;
+      // The card: the nearest box with the business name before its rating ("Mason-Dixon LED Co.5.0(17)Lighting…").
+      let c = e;
+      for (let i = 0; i < 6 && c.parentElement; i++) { c = c.parentElement; if (/[A-Za-z]{3}/.test(txt(c).split(r)[0])) break; }
+      const name = txt(c).split(r)[0].trim();
+      if (name && name.length <= 80 && !places.some((p) => p.name === name)) places.push({ position: places.length + 1, name, rating: num(r.replace(",", ".")) });
+    }
+    out.ai = { places: places.slice(0, 10), text: txt(aiRoot).slice(0, 4000),
+      sites: [...new Set([...aiRoot.querySelectorAll("a[href^='http']")].map((a) => a.hostname.replace(/^www\./, "")).filter((h) => !/google\./.test(h)))].slice(0, 20) };
+    // Still being written (Google streams it in after the page loads): read the page again shortly.
+    out.aiPending = !places.length && out.ai.text.length < 200;
+  } else out.ai = null;
   out.blocked = !!document.querySelector('form[action*="sorry"], #captcha-form');
   return out;
 }

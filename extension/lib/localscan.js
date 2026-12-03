@@ -182,12 +182,16 @@ export async function scanArea({ biz, keyword, searchMaps, rate = null, maxTowns
       const org = read ? s.organic : [], box = read ? s.local || [] : [];
       const hit = biz.origin ? org.find((o) => sameDomain(o.url, biz.origin)) : null;
       const site = hit ? hit.position : null, pack = box.findIndex((m) => isMe(m, biz)) + 1 || null;
-      const spot = Math.min(site || 99, pack || 99) < 99 ? Math.min(site || 99, pack || 99) : null;
+      // Google's AI Overview at the top of the page: its place among the businesses it lists, or named in its text.
+      const ai = read ? s.ai : null, names = [biz.name, ...(biz.altNames || [])].filter(Boolean);
+      const aiAt = ai ? (ai.places || []).findIndex((m) => isMe(m, biz)) + 1 || null : null;
+      const aiNamed = !!(ai && (aiAt || names.some((n) => namesBusiness(ai.text || "", n)) || (biz.origin && (ai.sites || []).some((h) => sameDomain("https://" + h, biz.origin)))));
+      const spot = Math.min(site || 99, pack || 99, aiAt || 99) < 99 ? Math.min(site || 99, pack || 99, aiAt || 99) : null;
       const w = t.web || (t.web = { results: [], best: null });
-      w.results.push({ q, read, rank: spot, site, pack, count: read ? org.length : null, why: read ? "" : s?.blocked ? "Google asked for a robot check" : "Google couldn't be read",
-        list: org.filter((o, k) => k < 10 || o === hit).map((o) => ({ p: o.position, n: String(o.title || "").slice(0, 100), w: hostOf(o.url), ...(o === hit ? { me: 1 } : {}) })),
+      w.results.push({ q, read, rank: spot, site, pack, ai: aiAt, aiNamed, aiList: ai?.places?.length ? ai.places.map((m) => ({ n: m.name, ...(isMe(m, biz) ? { me: 1 } : {}) })) : null, count: read ? org.length : null, why: read ? "" : s?.blocked ? "Google asked for a robot check" : "Google couldn't be read",
+        list: org.filter((o, k) => k < 10 || o === hit).map((o) => ({ p: o.position, n: String(o.title || "").slice(0, 100), w: /\.invalid$/.test(hostOf(o.url)) ? decodeURIComponent(new URL(o.url).hash.slice(1)) : hostOf(o.url), ...(o === hit ? { me: 1 } : {}) })),
         box: box.map((m) => ({ n: m.name, ...(m.rating != null ? { r: m.rating } : {}), ...(isMe(m, biz) ? { me: 1 } : {}) })) });
-      const r = { q, read, site, pack, spot, box };
+      const r = { q, read, site, pack, ai: aiAt, aiNamed, spot, box };
       if (!w.best || (read && (!w.best.read || (spot && (!w.best.spot || spot < w.best.spot))))) w.best = r;
       t.webQueued = false; t.webPasses = (t.webPasses || 0) + 1;
       if (w.best.spot === 1 || !read || j > 0) t.webDone = true;
@@ -242,7 +246,7 @@ export async function scanArea({ biz, keyword, searchMaps, rate = null, maxTowns
     if (g?.read) {
       t.maps = { rank: t.rank, q: t.q, read: t.read, count: t.count, results: t.results, tried: t.tried };
       t.src = "google";
-      t.q = g.q; t.read = true; t.rank = g.spot; t.site = g.site; t.pack = g.pack;
+      t.q = g.q; t.read = true; t.rank = g.spot; t.site = g.site; t.pack = g.pack; t.ai = g.ai; t.aiNamed = g.aiNamed;
       t.results = t.web.results; t.count = t.results.find((r) => r.q === g.q)?.count ?? null; t.tried = t.results.filter((r) => r.read).map((r) => r.q);
       // Above you: the map box businesses listed before you (all 3 when you're not in it); none when you're #1.
       t.ahead = g.spot === 1 ? [] : g.box.filter((m) => !isMe(m, biz)).slice(0, g.pack ? g.pack - 1 : 3).map((m) => m.name);

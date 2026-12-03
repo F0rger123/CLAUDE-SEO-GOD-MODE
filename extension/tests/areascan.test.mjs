@@ -93,7 +93,9 @@ const googleOne = (q) => {
   const organic = (york ? (govee ? [site("https://mason-dixon-led.example/govee", "Govee installs"), ...others] : [...others.slice(0, 3), site("https://www.mason-dixon-led.example/", "Mason-Dixon LED"), ...others.slice(3)]) : others)
     .map((o, i) => ({ ...o, position: i + 1 }));
   const local = (york ? [{ name: "Rival Lights 1" }, { name: "Mason Dixon LED" }, { name: "Keystone Glow" }] : [{ name: "Rival Lights 1" }, { name: "Keystone Glow" }, { name: "Penn Bright" }]).map((m, i) => ({ ...m, position: i + 1 }));
-  return { kind: "serp", organic, local };
+  // Harrisburg: Google's AI Overview at the top lists this business first, though its website isn't on the page.
+  const ai = /Harrisburg/.test(q) ? { places: [{ name: "Mason-Dixon LED Co.", position: 1 }, { name: "Spark Address", position: 2 }], text: "", sites: [] } : null;
+  return { kind: "serp", organic, local, ai };
 };
 // One window for all the towns, as the app does; stops at a robot check like the app's quick mode.
 const batches = [];
@@ -126,7 +128,7 @@ await test("a town where the site isn't on Google is a miss there, whatever Maps
 });
 await test("one Google window: every town's main search, then your keyword where you aren't #1; one Maps search a town", () => {
   assert.equal(batches[0], web.towns.length);
-  assert.equal(batches[1], web.towns.length - 0); // nobody's #1 on the main search here
+  assert.equal(batches[1], web.towns.length - 1); // Harrisburg is #1 on the main search (the AI Overview)
   assert.ok(web.towns.every((t) => t.maps.tried.length === 1), web.towns.map((t) => t.maps.tried.length).join(","));
 });
 // A robot check at the second search: Google stops at once; the towns it didn't read keep their Maps rank (with more
@@ -142,6 +144,14 @@ await test("robot check: Google stops at once; other towns keep their Maps rank"
   assert.ok(rest.every((t) => !t.src && t.web && t.web.read === false && t.read));
   assert.ok(rest.some((t) => t.tried.length > 1), "Maps tries more where Google couldn't read");
   assert.equal(areaSummary(blocked).mapsOnly, rest.length);
+});
+
+await test("the AI Overview counts: first in its list is #1, with its list kept as proof", () => {
+  const t = web.towns.find((x) => /Harrisburg/.test(x.label));
+  assert.equal(t.rank, 1);
+  assert.equal(t.ai, 1);
+  assert.equal(t.site, null);
+  assert.equal(t.results[0].aiList[0].me, 1);
 });
 
 console.log(`${passed} passed, ${failed} failed`);
