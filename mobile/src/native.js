@@ -115,7 +115,7 @@ function after(ms, fn) { let live = true; nap(ms).then(() => live && fn()); retu
  * load) or "blocked" (a robot check or sign-in: you deal with it in the window). It never tries to get past one.
  * Returns [{ q, value }] for the jobs done; value is null if that page couldn't be read. Closing the window stops it.
  */
-async function browse(jobs, read, { title, accept, blockedText, headers, revealAfter = 0, onProgress = () => {}, onReveal = () => {}, timeout = 120000, stopOnBlock = false }) {
+async function browse(jobs, read, { title, accept, blockedText, headers, revealAfter = 0, onProgress = () => {}, onReveal = () => {}, timeout = 120000, stopOnBlock = false, gap = 2500 }) {
   // The app has no bundler, so there's no registerPlugin(): call the plugin through the native bridge directly.
   const call = (method) => (opts = {}) => cap.nativePromise("InAppBrowser", method, opts);
   const browser = { openWebView: call("openWebView"), setUrl: call("setUrl"), executeScript: call("executeScript"), close: call("close"), show: call("show"), hide: call("hide"),
@@ -154,7 +154,7 @@ async function browse(jobs, read, { title, accept, blockedText, headers, revealA
   const out = [];
   try {
     for (const [i, job] of jobs.entries()) {
-      if (i) await nap(2500 + Math.random() * 1500);
+      if (i) await nap(gap + Math.random() * gap * 0.6);
       if (closed) break;
       onProgress(job.label);
       const value = await one(job.url, i === 0);
@@ -185,15 +185,16 @@ export async function searchGoogle(qs, read, onProgress, onReveal, { quick = fal
   // quick (the area scan, often running with the app closed): a robot check ends the searches at once instead of
   // waiting for you to solve it, and a page that won't load gives up after 30 seconds.
   const got = await browse(jobs, read, { title: "Google: solve the check, then this hides again", onProgress, onReveal, headers: { "User-Agent": DESKTOP_UA }, blockedText: "Google is asking for a robot check. Solve it in the window and the check carries on.",
-    ...(quick ? { timeout: 30000, stopOnBlock: true } : {}),
+    ...(quick ? { timeout: 30000, stopOnBlock: true, gap: 1200 } : {}),
     // An AI Overview still being written is read again (up to 4 times, about 5 seconds), so the businesses it names count.
     accept: (v) => (v.blocked ? (quick ? "done" : "blocked") : v.kind !== "serp" ? "wait" : v.aiPending && (aiReads[v.url] = (aiReads[v.url] || 0) + 1) <= 4 ? "again" : "done") });
   return got.map(({ q, value }) => ({ q, serp: value }));
 }
 
 /** A business on Google Maps (the full profile: hours, photos, claim status). read: readGoogle. Returns its page read. */
-export async function searchMaps(q, read, onProgress, onReveal, { list = false } = {}) {
-  if (globalThis.sgmTestBrowse) return (await globalThis.sgmTestBrowse("maps", [q]))[0]?.value || null;
+/** q may be a list: then all are searched in one window, quickly, and the reads come back in the same order. */
+export async function searchMaps(q, read, onProgress, onReveal, { list = false, quick = false } = {}) {
+  if (globalThis.sgmTestBrowse) { const got = await globalThis.sgmTestBrowse("maps", Array.isArray(q) ? q : [q]); return Array.isArray(q) ? got.map((g) => g?.value || null) : got[0]?.value || null; }
   // Maps fills the place in after the page loads: the page is read again (every 1.3 seconds, timed by the app, so it
   // keeps going with the screen off) until it's there. With list, each read also scrolls the list to load more, until it
   // holds 40, reaches its "end of the list" line, or two scrolls add nothing.
@@ -201,6 +202,8 @@ export async function searchMaps(q, read, onProgress, onReveal, { list = false }
   const once = `function () { const r = (${read})(); const f = document.querySelector('[role="feed"]');
     if (r && r.places?.length && f) { r.end = /end of the list/i.test(f.textContent || ""); f.scrollTop = f.scrollHeight; } return r; }`;
   let reads = 0, n = -1, still = 0;
+  // Each page starts its own count (browse announces each one before opening it).
+  const announce = (text) => { reads = 0; n = -1; still = 0; onProgress?.(text); };
   const settle = (v) => {
     if (v.blocked) return "blocked";
     if (v.kind !== "maps") return "wait";
@@ -212,11 +215,14 @@ export async function searchMaps(q, read, onProgress, onReveal, { list = false }
     return still >= 2 ? "done" : "again";
   };
   // English, United States, not personalised: the same results for everyone (like the extension's searches).
-  const url = /^https?:/.test(q) ? q : "https://www.google.com/maps/search/" + encodeURIComponent(q) + "?hl=en&gl=us";
-  const got = await browse([{ q, url, label: /^https?:/.test(q) ? "Opening your Google profile…" : `Finding “${q}” on Google Maps…` }], once,
-    { title: "Google Maps: solve the check, then this hides again", onProgress, onReveal, headers: { "User-Agent": DESKTOP_UA }, blockedText: "Google is asking for a robot check. Solve it in the window and the check carries on.",
-      accept: settle });
-  return got[0]?.value || null;
+  const qs = Array.isArray(q) ? q : [q];
+  const jobs = qs.map((x, i) => ({ q: x, url: /^https?:/.test(x) ? x : "https://www.google.com/maps/search/" + encodeURIComponent(x) + "?hl=en&gl=us",
+    label: /^https?:/.test(x) ? "Opening your Google profile…" : `Finding “${x}” on Google Maps${qs.length > 1 ? ` (${i + 1} of ${qs.length})` : ""}…` }));
+  const got = await browse(jobs, once,
+    { title: "Google Maps: solve the check, then this hides again", onProgress: announce, onReveal, headers: { "User-Agent": DESKTOP_UA }, blockedText: "Google is asking for a robot check. Solve it in the window and the check carries on.",
+      ...(quick ? { timeout: 30000, stopOnBlock: true, gap: 1200 } : {}), accept: (v) => (quick && v.blocked ? "done" : settle(v)) });
+  if (!Array.isArray(q)) return got[0]?.value || null;
+  return qs.map((x) => got.find((g) => g.q === x)?.value || null);
 }
 
 /** Ask ChatGPT each question in a window on the phone (no account needed; sign in there if it asks). Returns [{ q, answer }]. */

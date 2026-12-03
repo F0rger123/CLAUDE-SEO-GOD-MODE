@@ -105,7 +105,9 @@ const searchGoogle = async (qs, step) => {
   for (const [k, q] of qs.entries()) { step(k); const v = googleOne(q); out.push(v); if (v.blocked) break; }
   return qs.map((q, i) => out[i] || null);
 };
-const web = await scanArea({ biz, keyword: "LED lighting", also: ["govee light installer york pa"], searchMaps, searchGoogle, maxTowns: 6, radiusKm: 50, maxRings: 0 });
+const mapsBatches = [];
+const searchMapsAll = async (qs, step) => { mapsBatches.push(qs.length); const out = []; for (const [k, q] of qs.entries()) { step(k); out.push(await searchMaps(q)); } return out; };
+const web = await scanArea({ biz, keyword: "LED lighting", also: ["govee light installer york pa"], searchMaps, searchGoogle, searchMapsAll, maxTowns: 6, radiusKm: 50, maxRings: 0 });
 await test("Google Search is the main rank; Maps is kept as a second number", () => {
   const home = web.towns[0];
   assert.equal(home.src, "google");
@@ -130,6 +132,7 @@ await test("one Google window: every town's main search, then your keyword where
   assert.equal(batches[0], web.towns.length);
   assert.equal(batches[1], web.towns.length - 1); // Harrisburg is #1 on the main search (the AI Overview)
   assert.ok(web.towns.every((t) => t.maps.tried.length === 1), web.towns.map((t) => t.maps.tried.length).join(","));
+  assert.deepEqual(mapsBatches, [web.towns.length]); // all towns' Maps searches in one window
 });
 // A robot check at the second search: Google stops at once; the towns it didn't read keep their Maps rank (with more
 // Maps searches there), marked so.

@@ -120,7 +120,7 @@ export function sameTrade(category, words) {
  * onProgress(text, { done, total }): steps done and an estimate of all steps (a Maps search is 1, a website rating 3),
  * for a progress bar and the time left. The total grows when the scan goes further out.
  */
-export async function scanArea({ biz, keyword, searchMaps, rate = null, maxTowns = 10, radiusKm = 50, maxRated = 6, tries = 4, also = [], searchGoogle = null, maxRings = 2, ringTowns = 6, onProgress = () => {} }) {
+export async function scanArea({ biz, keyword, searchMaps, rate = null, maxTowns = 10, radiusKm = 50, maxRated = 6, tries = 4, also = [], searchGoogle = null, searchMapsAll = null, maxRings = 2, ringTowns = 6, onProgress = () => {} }) {
   keyword = (keyword || biz.category || "").trim();
   if (!keyword) throw new Error("Add what the business does (for example: roofing contractor) first.");
   const base = (biz.locations || [])[0] || biz.city || "";
@@ -128,11 +128,11 @@ export async function scanArea({ biz, keyword, searchMaps, rate = null, maxTowns
   // Steps: each search (Google or Maps) is 1, each website rated about 3. Still to come: the Google searches queued
   // now, the Google searches each town may still get, a Maps search for each town Maps hasn't (2 where Google
   // couldn't read the town, since Maps then tries more searches), and the websites to rate.
-  let done = 0, ratePlan = rate ? maxRated : 0, rateDone = 0, webQueued = 0, webOff = !searchGoogle;
+  let done = 0, ratePlan = rate ? maxRated : 0, rateDone = 0, webQueued = 0, mapsQueued = 0, webOff = !searchGoogle;
   const say = (text) => {
     // Each town gets up to 2 Google searches (the main one, then your keyword unless you're #1).
     const webTowns = webOff ? 0 : towns.reduce((n, t) => n + (t.webDone ? 0 : Math.max(0, 2 - (t.webPasses || 0) - (t.webQueued ? 1 : 0))), 0);
-    const mapsLeft = towns.filter((t) => !t.mapsDone).reduce((n, t) => n + (t.web?.best?.read ? 1 : webOff || t.webDone ? 2 : 1), 0);
+    const mapsLeft = mapsQueued + towns.filter((t) => !t.mapsDone && !t.mapsQueued).reduce((n, t) => n + (t.web?.best?.read ? 1 : webOff || t.webDone ? 2 : 1), 0);
     const left = webQueued + webTowns + mapsLeft + (ratePlan - rateDone) * 3;
     onProgress(text, { done, total: Math.max(done + 1, Math.round(done + left)) });
   };
@@ -201,15 +201,14 @@ export async function scanArea({ biz, keyword, searchMaps, rate = null, maxTowns
   // Then Google Maps, one search per town: a second number, and who's around (the competitors). Where Google couldn't
   // read the town, Maps tries more searches (your keywords, category, services) and its best spot is the town's rank.
   const seen = new Map();
-  const searchTown = async (t, n) => {
+  const searchTown = async (t, n, pre) => {
     const qs = searchesFor(keyword, biz, t.label, t.web?.best?.read ? 1 : tries, also);
     const quick = !!t.web?.best?.read;
     let best = null;
     t.tried = []; t.results = [];
     for (const [j, q] of qs.entries()) {
-      say(`Searching Google Maps for “${q}” (town ${n} of ${towns.length}${j ? `, search ${j + 1}` : ""})…`);
-      const r = await searchMaps(q, { full: !quick }).catch(() => null);
-      done++;
+      const r = j === 0 && pre !== undefined ? pre : (say(`Searching Google Maps for “${q}” (town ${n} of ${towns.length}${j ? `, search ${j + 1}` : ""})…`), await searchMaps(q, { full: !quick }).catch(() => null));
+      if (!(j === 0 && pre !== undefined)) done++;
       const places = r?.places?.length ? r.places : r?.business ? [{ ...r.business, position: 1 }] : [];
       // Read only when places (or the one place) were really read: a list that couldn't be parsed is unknown, not 0.
       const read = !!(r && !r.blocked && (r.places?.length || r.business));
@@ -257,7 +256,19 @@ export async function scanArea({ biz, keyword, searchMaps, rate = null, maxTowns
     const list = towns.slice(from);
     await webPass(list, 0);
     await webPass(list, 1);
-    for (let i = from; i < towns.length; i++) await searchTown(towns[i], i + 1);
+    // Towns Google read: their one Maps search each, all in one window.
+    const pre = new Map(), quick = searchMapsAll ? list.filter((t) => t.web?.best?.read) : [];
+    if (quick.length) {
+      quick.forEach((t) => (t.mapsQueued = true));
+      mapsQueued = quick.length;
+      const base = done;
+      const step = (k, text) => { done = base + k; mapsQueued = quick.length - k; say(text || `Searching Google Maps (${k + 1} of ${quick.length})…`); };
+      step(0, `Searching Google Maps in ${quick.length} towns…`);
+      const got = await searchMapsAll(quick.map((t) => searchesFor(keyword, biz, t.label, 1, also)[0]), step).catch(() => []);
+      done = base + quick.length; mapsQueued = 0;
+      quick.forEach((t, i) => { t.mapsQueued = false; pre.set(t, got[i] || null); });
+    }
+    for (let i = from; i < towns.length; i++) await searchTown(towns[i], i + 1, pre.has(towns[i]) ? pre.get(towns[i]) : undefined);
   };
   await runTowns(0);
 
@@ -278,7 +289,7 @@ export async function scanArea({ biz, keyword, searchMaps, rate = null, maxTowns
     reach = next;
     if (!towns.slice(from).some((t) => t.rank)) break;
   }
-  for (const t of towns) { delete t.webDone; delete t.webQueued; delete t.webPasses; delete t.mapsDone; }
+  for (const t of towns) { delete t.webDone; delete t.webQueued; delete t.webPasses; delete t.mapsDone; delete t.mapsQueued; }
   const homeCounty = towns[0]?.county;
   towns.forEach((t) => (t.otherCounty = !!(homeCounty && t.county && t.county !== homeCounty)));
 
@@ -307,12 +318,18 @@ export async function scanArea({ biz, keyword, searchMaps, rate = null, maxTowns
   if (rate) {
     const toRate = all.filter((c) => c.origin && !sameDomain(c.origin, biz.origin || "")).slice(0, maxRated);
     ratePlan = toRate.length;
-    for (const [i, c] of toRate.entries()) {
-      say(`Rating ${c.name}'s website (${i + 1} of ${toRate.length})…`);
-      const r = await rate(c.origin).catch(() => null);
-      done += 3; rateDone++;
-      if (r?.scores) { c.scores = { overall: r.scores.overall, seo: r.scores.seo, aeo: r.scores.aeo, geo: r.scores.geo }; c.rated = r; }
-    }
+    // Three at a time: each is a crawl of up to 30 pages, mostly waiting on the network.
+    let next = 0;
+    const worker = async () => {
+      while (next < toRate.length) {
+        const c = toRate[next++];
+        say(`Rating competitors' websites (${rateDone + 1} of ${toRate.length}: ${c.name})…`);
+        const r = await rate(c.origin).catch(() => null);
+        done += 3; rateDone++;
+        if (r?.scores) { c.scores = { overall: r.scores.overall, seo: r.scores.seo, aeo: r.scores.aeo, geo: r.scores.geo }; c.rated = r; }
+      }
+    };
+    await Promise.all([worker(), worker(), worker()]);
   }
   return { t: new Date().toISOString(), keyword, home: { lat: home.lat, lng: home.lng, label: base }, reachKm: reach, towns, competitors: all.slice(0, 20), dropped };
 }

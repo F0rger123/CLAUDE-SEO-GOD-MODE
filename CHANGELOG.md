@@ -1,5 +1,11 @@
 # Changelog
 
+## 2.8.1 (2026-12-03): faster area scan in the background
+
+- Google Maps: the towns Google read get their one Maps search all in one window (it opened and closed a window per town).
+- Shorter pause between searches in the area scan (about 1.2 to 2 seconds, was 2.5 to 4).
+- Competitors' websites are rated three at a time instead of one after another (still up to 30 pages each, same scores).
+
 ## 2.8.0 (2026-12-03): Google's AI Overview counts in town ranks; send or save the map picture
 
 - Cause of "you don't rank" where you do: Google now puts an AI Overview at the top that lists local businesses as cards. For "govee light installer Taneytown, MD" it listed Mason-Dixon LED Co. first, above everything, while the app only read the website results (#3 there) and the map box. Checked live on Google.

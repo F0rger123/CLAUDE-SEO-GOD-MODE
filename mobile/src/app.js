@@ -1131,6 +1131,8 @@ function findCompetitors(o) {
           const full = { ...bizInfo(o), ...biz };
           const res = await stoppable(scanArea({ biz: full, keyword, also: s.keywords || [], onProgress: progress,
             searchMaps: job.guard((q, o = {}) => searchMaps(q, readGoogle, progress, null, { list: o.full !== false })),
+            // The towns Google read: one quick Maps search each, all in one window.
+            searchMapsAll: job.guard(async (qs, step) => { let k = 0; return searchMaps(qs, readGoogle, (x) => step(Math.min(k++, qs.length - 1), x), null, { quick: true }); }),
             // All towns' Google searches in one window; step(k, text) moves the progress bar with each one.
             searchGoogle: job.guard(async (qs, step) => { let k = 0; const got = await searchGoogle(qs, readGoogle, (x) => step(Math.min(k++, qs.length - 1), x), null, { quick: true });
               return qs.map((q) => got.find((g) => g.q === q)?.serp || null); }),
