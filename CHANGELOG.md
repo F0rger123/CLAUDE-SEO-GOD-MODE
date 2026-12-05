@@ -1,5 +1,18 @@
 # Changelog
 
+## 2.11.0 (2026-12-05): area map audit: more searches, stricter matching, clearer labels
+
+- Each town is now searched up to 3 ways on Google (the main search, then tracked keywords, category or services, or the ones you type in "Also search"). Each search gets its own map: pick it above the map, or "Best of all". The town list shows every search's spot in every town, and how many towns each search finds you in.
+- Other businesses with a similar name no longer count as yours: "Mason Dixon Electric" was counted as "Mason-Dixon LED Co.". A name now has to match apart from "Co.", "LLC" and one word like "Lighting". The AI answer counts as naming you only when it says your whole name.
+- Keywords lose a town and state only at the end ("led lighting hanover pa" becomes "led lighting"), never in the middle ("roof repair or replacement" keeps its "or").
+- A Google page that shows a map box but no ordinary results under it now counts: before, those pages were thrown away. On a live scan this moved Gettysburg, PA from Maps #4 to Google #1 (top of the map box for "lighting contractor"). A page read before its results appeared is read again.
+- A Google page whose map box couldn't be read no longer counts as a miss. One page that won't load no longer switches Google off for the rest of the scan: only a robot check, or two failed pages in a row, does. The town says why.
+- Labels say what they measure: "not on page 1" instead of "not in top 8"; "not in Maps' first 12" instead of "not on Maps"; the map key says "Your best spot on Google" when the ranks come from Google Search.
+- The Maps check in each town reads the first 20 places, not just the first screen. The map frames the towns searched, not a competitor pinned far away; a town where you weren't found shows "–".
+- Your home town listed again as an area served is searched once, not twice. Competitors far down the Maps list no longer get a negative score. The progress bar no longer jumps back after a slow page.
+- Scans saved by app 2.6 that marked towns "not read" now show their Google Maps rank.
+- The home screen offers "Rescan all" once, so saved maps get the new searches.
+
 ## 2.10.0 (2026-12-03): six new home-screen widgets
 
 - The old widget was a few lines of plain text. It's replaced by six widgets in the app's own look (black, white type, green / yellow / red only for how good a score or rank is):

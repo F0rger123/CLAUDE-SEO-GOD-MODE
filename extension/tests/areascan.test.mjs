@@ -4,7 +4,7 @@
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import { fileURLToPath } from "node:url";
-import { areaSummary, coreKeyword, scanArea, searchesFor } from "../lib/localscan.js";
+import { areaSummary, coreKeyword, isMe, sameName, scanArea, searchesFor, searchPlan, townFor, townNames, upgradeArea } from "../lib/localscan.js";
 import { distanceKm } from "../lib/business.js";
 
 const TOWNS = fs.readFileSync(fileURLToPath(new URL("../lib/towns.txt", import.meta.url)), "utf8");
@@ -114,7 +114,9 @@ await test("Google Search is the main rank; Maps is kept as a second number", ()
   assert.equal(home.rank, 1);
   assert.equal(home.site, 1);
   assert.match(home.q, /^govee light installer York/);
-  assert.deepEqual(home.results.map((r) => [r.site, r.pack, r.rank]), [[4, 2, 2], [1, 2, 1]]);
+  // Every search in the plan, in every town: the main keyword, the tracked one, the category.
+  assert.deepEqual(home.results.map((r) => [r.site, r.pack, r.rank]), [[4, 2, 2], [1, 2, 1], [4, 2, 2]]);
+  assert.deepEqual(web.searches, ["LED lighting", "govee light installer", "Lighting contractor"]);
   assert.equal(home.results[0].list.find((p) => p.me).p, 4);
   assert.equal(home.results[0].box[1].me, 1);
   assert.equal(home.maps.rank, 2); // one Maps search a town once Google has read it: the main one
@@ -125,12 +127,11 @@ await test("a town where the site isn't on Google is a miss there, whatever Maps
   const t = web.towns.find((x) => x.src && !x.home);
   assert.ok(t, web.towns.map((x) => x.label).join(", "));
   assert.equal(t.rank, null);
-  assert.equal(t.tried.length, 2);
+  assert.equal(t.tried.length, 3);
   assert.ok(t.maps.read);
 });
-await test("one Google window: every town's main search, then your keyword where you aren't #1; one Maps search a town", () => {
-  assert.equal(batches[0], web.towns.length);
-  assert.equal(batches[1], web.towns.length - 1); // Harrisburg is #1 on the main search (the AI Overview)
+await test("one Google window per search, every town in each; one Maps search a town", () => {
+  assert.deepEqual(batches, [web.towns.length, web.towns.length, web.towns.length]);
   assert.ok(web.towns.every((t) => t.maps.tried.length === 1), web.towns.map((t) => t.maps.tried.length).join(","));
   assert.deepEqual(mapsBatches, [web.towns.length]); // all towns' Maps searches in one window
 });
@@ -155,6 +156,54 @@ await test("the AI Overview counts: first in its list is #1, with its list kept 
   assert.equal(t.ai, 1);
   assert.equal(t.site, null);
   assert.equal(t.results[0].aiList[0].me, 1);
+});
+
+await test("same business name: suffixes and one filler word, never another trade's name", () => {
+  assert.ok(sameName("Mason-Dixon LED Co.", "Mason-Dixon LED"));
+  assert.ok(sameName("Mason Dixon LED Lighting", "Mason-Dixon LED"));
+  assert.ok(!sameName("Mason Dixon Electric", "Mason-Dixon LED"));
+  assert.ok(!sameName("Mason Dixon Home Services", "Mason-Dixon LED Co."));
+  assert.ok(!sameName("LED Solutions LLC", "Mason-Dixon LED"));
+  const md = { name: "Mason-Dixon LED", origin: "https://masondixonled.com" };
+  assert.ok(isMe({ name: "Mason-Dixon LED Co.", website: "https://www.google.com/goto?url=abc" }, md));
+  assert.ok(isMe({ name: "ML Co", website: "https://masondixonled.com/" }, md));
+  assert.ok(!isMe({ name: "Mason Dixon Electric", website: "https://mdelectric.com" }, md));
+});
+await test("keywords lose any town and state at the end, nothing in the middle", async () => {
+  const names = await townNames();
+  const b = { city: "Gettysburg, PA" };
+  assert.equal(coreKeyword("led lighting hanover pa", b, names), "led lighting");
+  assert.equal(coreKeyword("roof repair or replacement", b, names), "roof repair or replacement");
+  assert.equal(coreKeyword("new york style pizza", b, names), "new york style pizza");
+  assert.equal(coreKeyword("lighting contractor gettysburg pa", b, names), "lighting contractor");
+  assert.deepEqual(searchPlan("Lighting contractor Gettysburg PA", b, ["led lighting hanover pa"], 3, names), ["lighting contractor", "led lighting"]);
+});
+await test("a map box Google showed but couldn't be read is unknown, not a miss", async () => {
+  const sg = async (qs) => qs.map((q) => ({ kind: "serp", organic: [{ url: "https://other.example/", title: "Other", position: 1 }], local: /York, PA$/.test(q) ? null : [], ai: null }));
+  const r = await scanArea({ biz, keyword: "LED lighting", searchMaps, searchGoogle: sg, maxTowns: 3, radiusKm: 30, maxRings: 0, nSearches: 1 });
+  const home = r.towns[0];
+  assert.notEqual(home.src, "google");
+  assert.equal(home.web.read, false);
+  assert.match(home.web.why, /map box/);
+  assert.ok(r.towns.slice(1).every((t) => t.src === "google"), "one unread page doesn't stop Google");
+});
+await test("each search has its own map; old scans show their Maps rank", () => {
+  const h = web.towns[0];
+  assert.deepEqual([0, 1, 2].map((i) => townFor(web, h, i).rank), [2, 1, 2]);
+  assert.equal(townFor(web, h).rank, 1);
+  const old = { towns: [{ label: "A, PA", src: "google", read: false, rank: null, maps: { read: true, rank: 4, count: 20, q: "x A, PA", results: [], tried: [] } }] };
+  upgradeArea(old);
+  assert.deepEqual([old.towns[0].read, old.towns[0].rank, old.towns[0].src], [true, 4, undefined]);
+});
+await test("the home town listed as an area served is searched once", async () => {
+  const r = await scanArea({ biz: { ...biz, areas: ["York, PA", "York County"] }, keyword: "LED lighting", searchMaps, maxTowns: 4, radiusKm: 30, maxRings: 0 });
+  assert.equal(r.towns.filter((t) => t.label === "York, PA").length, 1);
+});
+
+await test("a page with only a map box still counts: you're #1 in it", async () => {
+  const sg = async (qs) => qs.map(() => ({ kind: "serp", organic: [], local: [{ name: "Mason-Dixon LED Co.", position: 1 }, { name: "Keystone Glow", position: 2 }], ai: null }));
+  const r = await scanArea({ biz, keyword: "LED lighting", searchMaps, searchGoogle: sg, maxTowns: 3, radiusKm: 30, maxRings: 0, nSearches: 2 });
+  assert.ok(r.towns.every((t) => t.src === "google" && t.rank === 1 && t.pack === 1), r.towns.map((t) => `${t.label} ${t.src} ${t.rank}`).join("; "));
 });
 
 console.log(`${passed} passed, ${failed} failed`);

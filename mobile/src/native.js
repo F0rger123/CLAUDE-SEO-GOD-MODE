@@ -187,13 +187,16 @@ export async function searchGoogle(qs, read, onProgress, onReveal, { quick = fal
   const got = await browse(jobs, read, { title: "Google: solve the check, then this hides again", onProgress, onReveal, headers: { "User-Agent": DESKTOP_UA }, blockedText: "Google is asking for a robot check. Solve it in the window and the check carries on.",
     ...(quick ? { timeout: 30000, stopOnBlock: true, gap: 1200 } : {}),
     // An AI Overview still being written is read again (up to 4 times, about 5 seconds), so the businesses it names count.
-    accept: (v) => (v.blocked ? (quick ? "done" : "blocked") : v.kind !== "serp" ? "wait" : v.aiPending && (aiReads[v.url] = (aiReads[v.url] || 0) + 1) <= 4 ? "again" : "done") });
+    // A page read before its results were on screen (no results yet) is read again too, up to 3 times.
+    accept: (v) => (v.blocked ? (quick ? "done" : "blocked") : v.kind !== "serp" ? "wait"
+      : (v.aiPending || !v.organic?.length) && (aiReads[v.url] = (aiReads[v.url] || 0) + 1) <= (v.aiPending ? 4 : 3) ? "again" : "done") });
   return got.map(({ q, value }) => ({ q, serp: value }));
 }
 
 /** A business on Google Maps (the full profile: hours, photos, claim status). read: readGoogle. Returns its page read. */
 /** q may be a list: then all are searched in one window, quickly, and the reads come back in the same order. */
 export async function searchMaps(q, read, onProgress, onReveal, { list = false, quick = false } = {}) {
+  // list: true scrolls the list to 40 places; a number stops at that many.
   if (globalThis.sgmTestBrowse) { const got = await globalThis.sgmTestBrowse("maps", Array.isArray(q) ? q : [q]); return Array.isArray(q) ? got.map((g) => g?.value || null) : got[0]?.value || null; }
   // Maps fills the place in after the page loads: the page is read again (every 1.3 seconds, timed by the app, so it
   // keeps going with the screen off) until it's there. With list, each read also scrolls the list to load more, until it
@@ -210,7 +213,7 @@ export async function searchMaps(q, read, onProgress, onReveal, { list = false, 
     reads++;
     if (v.business || reads >= 34) return "done";
     if (!v.places?.length) return "again";
-    if (!list || v.places.length >= 40 || v.end) return "done";
+    if (!list || v.places.length >= (list === true ? 40 : list) || v.end) return "done";
     still = v.places.length === n ? still + 1 : 0; n = v.places.length;
     return still >= 2 ? "done" : "again";
   };

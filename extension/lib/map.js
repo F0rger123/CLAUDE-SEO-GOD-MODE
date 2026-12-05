@@ -65,7 +65,7 @@ export async function drawMap(el, pins, metric, onOpen, { focusKm = 0, heat = nu
       // Two rings make a glow: wide and faint, then tighter and stronger.
       L.circle([t.lat, t.lng], { radius: 11000, stroke: false, fillColor: c, fillOpacity: 0.2, interactive: false, className: "heatc" }).addTo(map);
       const inner = L.circle([t.lat, t.lng], { radius: 5500, stroke: false, fillColor: c, fillOpacity: 0.32, interactive: !!onTown, className: "heatc" }).addTo(map);
-      const label = !t.read ? "?" : t.rank ? `#${t.rank}` : `${t.count || 20}+`;
+      const label = !t.read ? "?" : t.rank ? `#${t.rank}` : "–";
       const lbl = L.marker([t.lat, t.lng], { icon: L.divIcon({ className: "", iconSize: [0, 0], html: `<span class="heatlbl${onTown ? " tap" : ""}" style="--hc:${c}"><b>${label}</b><i>${t.name.replace(/[<>&]/g, "")}</i></span>` }), interactive: !!onTown, keyboard: !!onTown, title: onTown ? `${t.name}: see the searches` : "" }).addTo(map);
       if (onTown) { inner.on("click", () => onTown(t)); lbl.on("click", () => onTown(t)); }
       layer.push([t.lat, t.lng]);
@@ -93,6 +93,10 @@ export async function drawMap(el, pins, metric, onOpen, { focusKm = 0, heat = nu
   if (me && focusKm) {
     const near = pins.filter((p) => !p.me && Math.hypot((p.lat - me.lat) * 111, (p.lng - me.lng) * 85) <= focusKm).map((p) => [p.lat, p.lng]);
     if (near.length) map.fitBounds([[me.lat, me.lng], ...near], { padding: [40, 40], maxZoom: 13 }); else map.setView([me.lat, me.lng], 11);
+  } else if (heat?.length) {
+    // An area map: frame the towns searched (and you), not a competitor pinned far away.
+    const pts = [...heat.map((t) => [t.lat, t.lng]), ...(me ? [[me.lat, me.lng]] : [])];
+    map.fitBounds(pts, { padding: [28, 28], maxZoom: 12 });
   } else if (layer.length === 1) map.setView(layer[0], 13);
   else if (layer.length) map.fitBounds(layer, { padding: [36, 36], maxZoom: 14 });
   else map.setView([39.8, -98.6], 3);

@@ -77,17 +77,50 @@ export function spread(places, n, picked = []) {
 
 const STATES = "al|ak|az|ar|ca|co|ct|de|dc|fl|ga|hi|id|il|in|ia|ks|ky|la|me|md|ma|mi|mn|ms|mo|mt|ne|nv|nh|nj|nm|ny|nc|nd|oh|ok|or|pa|ri|sc|sd|tn|tx|ut|vt|va|wa|wv|wi|wy|"
   + "pennsylvania|maryland|new jersey|delaware|new york|virginia|west virginia|ohio";
+/** Every town name in the shipped list, lower case, for taking a place off the end of a keyword. */
+let TOWN_NAMES = null;
+export async function townNames() {
+  if (!TOWN_NAMES) TOWN_NAMES = new Set((await townList().catch(() => [])).map((t) => t.name.toLowerCase()));
+  return TOWN_NAMES;
+}
 /**
  * A tracked keyword without its place, so it can be searched in any town: "govee light installer york pa" becomes
- * "govee light installer". Drops "near me", "in <place>", zip codes, state names and the business's own town.
+ * "govee light installer". Drops "near me", "in <place>", zip codes, and a town and state at the end: the business's
+ * own towns, or any town in the shipped list (towns). A state code is only dropped at the end, so "roof repair or
+ * replacement" keeps its "or".
  */
-export function coreKeyword(k, biz = {}) {
-  let s = ` ${String(k || "").toLowerCase().replace(/[^\p{L}\p{N}&' -]+/gu, " ")} `;
-  const towns = [biz.city, ...(biz.locations || []), ...(biz.areas || [])].map((x) => String(x || "").split(",")[0].trim().toLowerCase()).filter((x) => x.length > 2);
-  s = s.replace(/\s(near me|near|nearby|close to me|in my area)\s/g, " ").replace(/\s(in|around)\s.*$/, " ").replace(/\s\d{5}\s/g, " ");
-  for (const t of towns) s = s.split(` ${t} `).join(" ");
-  s = s.replace(new RegExp(`\\s(${STATES})(?=\\s)`, "g"), " ");
+export function coreKeyword(k, biz = {}, towns = null) {
+  let s = ` ${String(k || "").toLowerCase().replace(/[^\p{L}\p{N}&' -]+/gu, " ").replace(/\s+/g, " ")} `;
+  const own = new Set([biz.city, ...(biz.locations || []), ...(biz.areas || [])].map((x) => String(x || "").split(",")[0].trim().toLowerCase()).filter((x) => x.length > 2));
+  s = s.replace(/\s(near me|nearby|close to me|in my area)\s/g, " ").replace(/\s(in|around|near)\s.*$/, " ").replace(/\s\d{5}\s/g, " ");
+  const state = new RegExp(`\\s(${STATES})\\s*$`);
+  for (let i = 0; i < 3; i++) {
+    const before = s;
+    s = s.replace(state, " ").replace(/\s+$/, " ");
+    // A town at the end: one to three words, if it's one of the business's own towns or any town in the list.
+    const w = s.trim().split(" ");
+    for (let n = Math.min(3, w.length - 1); n >= 1; n--) {
+      const tail = w.slice(-n).join(" ");
+      if (own.has(tail) || towns?.has(tail)) { s = ` ${w.slice(0, -n).join(" ")} `; break; }
+    }
+    if (s === before) break;
+  }
   return s.replace(/\s+/g, " ").trim();
+}
+
+/**
+ * The searches the area scan makes in every town (without the town): the main keyword, then the business's tracked
+ * keywords, its Google category and main services, each different, up to n. Each one gets its own map.
+ */
+export function searchPlan(keyword, biz = {}, also = [], n = 3, towns = null) {
+  const seen = new Set(), out = [];
+  // Cleaned, but in the words' own case when nothing was taken off ("LED lighting" stays "LED lighting").
+  const clean = (k) => { const c = coreKeyword(k, biz, towns), t = String(k || "").trim().replace(/\s+/g, " "); return c === t.toLowerCase() ? t : c; };
+  for (const x of [clean(keyword) || keyword, ...also.map(clean), biz.category, ...(biz.services || [])]) {
+    const v = String(x || "").trim();
+    if (v && v.length >= 3 && v.length <= 50 && !seen.has(v.toLowerCase())) { seen.add(v.toLowerCase()); out.push(v); }
+  }
+  return out.slice(0, n);
 }
 
 /**
@@ -95,18 +128,34 @@ export function coreKeyword(k, biz = {}) {
  * own tracked keywords (without their place), its Google category and main services, then "<keyword> near <town>".
  * Each different, up to max.
  */
-export function searchesFor(keyword, biz, label, max = 8, also = []) {
-  const seen = new Set([keyword.toLowerCase()]), out = [];
-  for (const x of [...also.map((k) => coreKeyword(k, biz)), biz.category, ...(biz.services || [])]) {
-    const v = String(x || "").trim();
-    if (v && v.length >= 3 && v.length <= 50 && !seen.has(v.toLowerCase())) { seen.add(v.toLowerCase()); out.push(`${v} ${label}`); }
-  }
-  return [`${keyword} ${label}`, ...out.slice(0, Math.max(0, max - 2)), `${keyword} near ${label}`].slice(0, max);
+export function searchesFor(keyword, biz, label, max = 8, also = [], towns = null) {
+  const plan = searchPlan(keyword, biz, also, 20, towns), main = plan[0] || keyword;
+  return [...plan.slice(0, Math.max(1, max - 1)).map((v) => `${v} ${label}`), `${main} near ${label}`].slice(0, max);
 }
 
-/** Is a Maps entry this business? Its name, or its website. */
-const isMe = (p, biz) => (p.website && biz.origin && sameDomain(p.website, biz.origin))
-  || [biz.name, ...(biz.altNames || [])].filter(Boolean).some((n) => namesBusiness(p.name, n) || namesBusiness(n, p.name));
+// Words that only say what kind of company it is: "Mason-Dixon LED Co." is "Mason-Dixon LED".
+const SUFFIX = new Set("co company llc inc incorporated ltd corp corporation the and of pllc lp llp".split(" "));
+const words = (s) => String(s || "").toLowerCase().replace(/&/g, " and ").replace(/[^a-z0-9]+/g, " ").trim().split(" ").filter((w) => w && !SUFFIX.has(w));
+// Words that can be added to a name without making it another business ("Mason-Dixon LED Lighting").
+const FILLER = new Set("lighting lights light services service solutions pros pro group home contractor contractors installation installers".split(" "));
+/**
+ * Same business name? One name's words all in the other, and the other adds at most one filler word. So "Mason-Dixon
+ * LED Co." is "Mason-Dixon LED", but "Mason Dixon Electric" and "Mason Dixon Home Services" are not.
+ */
+export function sameName(a, b) {
+  const x = words(a), y = words(b);
+  if (!x.length || !y.length) return false;
+  const [s, l] = x.length <= y.length ? [x, y] : [y, x];
+  if (!s.every((w) => l.includes(w))) return false;
+  const extra = l.filter((w) => !s.includes(w));
+  return extra.length === 0 || (s.length >= 2 && extra.length === 1 && FILLER.has(extra[0]));
+}
+/** Does text (an AI answer) name the business? Its whole name, in order. */
+const namedIn = (text, name) => { const n = words(name).join(" "); return n.length > 3 && ` ${words(text).join(" ")} `.includes(` ${n} `); };
+
+/** Is a listing this business? Its website, or the same name (or one of its other names), by sameName's strict rule. */
+export const isMe = (p, biz) => !!((p.website && biz.origin && sameDomain(p.website, biz.origin))
+  || [biz.name, ...(biz.altNames || [])].filter(Boolean).some((n) => sameName(p.name, n)));
 
 /** Do two Google categories (or a category and what the business sells) name the same line of work? */
 export function sameTrade(category, words) {
@@ -120,19 +169,25 @@ export function sameTrade(category, words) {
  * onProgress(text, { done, total }): steps done and an estimate of all steps (a Maps search is 1, a website rating 3),
  * for a progress bar and the time left. The total grows when the scan goes further out.
  */
-export async function scanArea({ biz, keyword, searchMaps, rate = null, maxTowns = 10, radiusKm = 50, maxRated = 6, tries = 4, also = [], searchGoogle = null, searchMapsAll = null, maxRings = 2, ringTowns = 6, onProgress = () => {} }) {
+export async function scanArea({ biz, keyword, searchMaps, rate = null, maxTowns = 10, radiusKm = 50, maxRated = 6, tries = 4, also = [], searches = null, nSearches = 3, searchGoogle = null, searchMapsAll = null, maxRings = 2, ringTowns = 6, onProgress = () => {} }) {
   keyword = (keyword || biz.category || "").trim();
   if (!keyword) throw new Error("Add what the business does (for example: roofing contractor) first.");
   const base = (biz.locations || [])[0] || biz.city || "";
   if (!base) throw new Error("Add the town the business is in first.");
+  const names = await townNames();
+  // The searches made in every town, each with its own map: the ones asked for, else the main keyword, tracked
+  // keywords, category and services.
+  const plan = searches?.length ? searchPlan(searches[0], {}, searches.slice(1), nSearches, names) : searchPlan(keyword, biz, also, nSearches, names);
+  keyword = plan[0];
+  const forTown = (label, max) => searchesFor(keyword, biz, label, max, [...plan.slice(1), ...also], names);
   // Steps: each search (Google or Maps) is 1, each website rated about 3. Still to come: the Google searches queued
   // now, the Google searches each town may still get, a Maps search for each town Maps hasn't (2 where Google
   // couldn't read the town, since Maps then tries more searches), and the websites to rate.
-  let done = 0, ratePlan = rate ? maxRated : 0, rateDone = 0, webQueued = 0, mapsQueued = 0, webOff = !searchGoogle;
+  let done = 0, ratePlan = rate ? maxRated : 0, rateDone = 0, webQueued = 0, mapsQueued = 0, webOff = !searchGoogle, unread = 0;
   const say = (text) => {
-    // Each town gets up to 2 Google searches (the main one, then your keyword unless you're #1).
-    const webTowns = webOff ? 0 : towns.reduce((n, t) => n + (t.webDone ? 0 : Math.max(0, 2 - (t.webPasses || 0) - (t.webQueued ? 1 : 0))), 0);
-    const mapsLeft = mapsQueued + towns.filter((t) => !t.mapsDone && !t.mapsQueued).reduce((n, t) => n + (t.web?.best?.read ? 1 : webOff || t.webDone ? 2 : 1), 0);
+    // Each town gets one Google search for each search in the plan.
+    const webTowns = webOff ? 0 : towns.reduce((n, t) => n + (t.webDone ? 0 : Math.max(0, plan.length - (t.webPasses || 0) - (t.webQueued ? 1 : 0))), 0);
+    const mapsLeft = mapsQueued + towns.filter((t) => !t.mapsDone && !t.mapsQueued && !t.mapsPre).reduce((n, t) => n + (t.web?.best?.read ? 1 : webOff || t.webDone ? 2 : 1), 0);
     const left = webQueued + webTowns + mapsLeft + (ratePlan - rateDone) * 3;
     onProgress(text, { done, total: Math.max(done + 1, Math.round(done + left)) });
   };
@@ -147,7 +202,8 @@ export async function scanArea({ biz, keyword, searchMaps, rate = null, maxTowns
   const served = [];
   for (const a of (biz.areas || []).filter((x) => !/county|region|state|^[A-Z]{2}$/i.test(x)).slice(0, 3)) {
     const g = await geocode(/,\s*[A-Z]{2}\b/.test(a) || !state ? a : `${a}, ${state}`).catch(() => null);
-    if (g && distanceKm(home, g) <= radiusKm * 1.5) served.push({ name: a.split(",")[0].trim(), lat: g.lat, lng: g.lng, km: distanceKm(home, g), pop: 1e6, served: true });
+    // The home town (or a town already in) listed again as an area served is searched once.
+    if (g && distanceKm(home, g) <= radiusKm * 1.5 && distanceKm(home, g) >= 6 && !served.some((s) => distanceKm(s, g) < 6)) served.push({ name: a.split(",")[0].trim(), lat: g.lat, lng: g.lng, km: distanceKm(home, g), pop: 1e6, served: true });
   }
   const around = await townsAround(home, radiusKm).catch(() => []);
   const picked = spread(around, maxTowns, [{ name: base.split(",")[0].trim(), lat: home.lat, lng: home.lng, km: 0, pop: 1e7, home: true }, ...served]);
@@ -162,39 +218,51 @@ export async function scanArea({ biz, keyword, searchMaps, rate = null, maxTowns
   await addTowns(picked, 0);
 
   // Google Search first, the way most customers look. All towns go through one Google window (much faster than a
-  // window per search): the main search in every town, then the next search (your own keyword) where you aren't #1.
-  // A town's spot is the best of its website's place in the results and its place in the map box. A robot check stops
-  // Google for the rest of the scan: those towns use their Maps rank instead.
+  // window per search): each search in the plan, in every town, so each search has a full map. A town's spot is the
+  // best of its website's place in the results, its place in the map box and its place in the AI answer. A robot check
+  // (or two pages in a row that won't load) stops Google for the rest of the scan: those towns use their Maps rank.
   const webPass = async (list, j) => {
-    const jobs = list.map((t) => ({ t, q: searchesFor(keyword, biz, t.label, tries, also)[j] })).filter((x) => x.q && !x.t.webDone);
+    const jobs = list.map((t) => ({ t, q: plan[j] && `${plan[j]} ${t.label}` })).filter((x) => x.q && !x.t.webDone);
     if (webOff || !jobs.length) return;
     jobs.forEach((x) => (x.t.webQueued = true));
     webQueued = jobs.length;
     const base = done;
-    const step = (k, text) => { done = base + k; webQueued = jobs.length - k; say(text || `Searching Google (${k + 1} of ${jobs.length})…`); };
-    step(0, `Searching Google in ${jobs.length} towns${j ? " for your keyword" : ""}…`);
+    const step = (k, text) => { done = base + k; webQueued = jobs.length - k; say(text || `Searching Google for “${plan[j]}” (${k + 1} of ${jobs.length})…`); };
+    step(0, `Searching Google for “${plan[j]}” in ${jobs.length} towns…`);
     const got = await searchGoogle(jobs.map((x) => x.q), step).catch(() => []);
     done = base + jobs.length; webQueued = 0;
+    const blockedAt = got.findIndex((s) => s?.blocked);
     jobs.forEach(({ t, q }, i) => {
       const s = got[i] || null;
-      const read = !!(s && !s.blocked && Array.isArray(s.organic) && s.organic.length);
-      if (!read) webOff = true; // a robot check (or Google not loading): no more Google this scan
-      const org = read ? s.organic : [], box = read ? s.local || [] : [];
+      const blocked = !!s?.blocked || (blockedAt >= 0 && i > blockedAt);
+      const org = s && !blocked && Array.isArray(s.organic) ? s.organic : [];
       const hit = biz.origin ? org.find((o) => sameDomain(o.url, biz.origin)) : null;
-      const site = hit ? hit.position : null, pack = box.findIndex((m) => isMe(m, biz)) + 1 || null;
+      // A map box on the page that couldn't be read (local: null) is unknown, not empty.
+      const boxKnown = !!s && s.local !== null;
+      const box = boxKnown ? s?.local || [] : [];
+      const pack = box.findIndex((m) => isMe(m, biz)) + 1 || null;
       // Google's AI Overview at the top of the page: its place among the businesses it lists, or named in its text.
-      const ai = read ? s.ai : null, names = [biz.name, ...(biz.altNames || [])].filter(Boolean);
+      const ai = s && !blocked ? s.ai : null, names = [biz.name, ...(biz.altNames || [])].filter(Boolean);
       const aiAt = ai ? (ai.places || []).findIndex((m) => isMe(m, biz)) + 1 || null : null;
-      const aiNamed = !!(ai && (aiAt || names.some((n) => namesBusiness(ai.text || "", n)) || (biz.origin && (ai.sites || []).some((h) => sameDomain("https://" + h, biz.origin)))));
-      const spot = Math.min(site || 99, pack || 99, aiAt || 99) < 99 ? Math.min(site || 99, pack || 99, aiAt || 99) : null;
+      const aiNamed = !!(ai && (aiAt || names.some((n) => namedIn(ai.text || "", n)) || (biz.origin && (ai.sites || []).some((h) => sameDomain("https://" + h, biz.origin)))));
+      // Read: the page showed results, a map box or an AI answer listing businesses, and the map box (when there was one)
+      // was read, or this business was found on the page anyway. Local searches often show a map box with no ordinary
+      // results under it that can be read: the map box still counts.
+      const shown = org.length || box.length || ai?.places?.length;
+      const read = !!(s && !blocked && shown && (boxKnown || hit || aiAt || pack));
+      unread = read ? 0 : unread + 1;
+      if (blocked || unread >= 3) webOff = true; // no more Google this scan
+      const site = hit ? hit.position : null;
+      const spot = read && Math.min(site || 99, pack || 99, aiAt || 99) < 99 ? Math.min(site || 99, pack || 99, aiAt || 99) : null;
       const w = t.web || (t.web = { results: [], best: null });
-      w.results.push({ q, read, rank: spot, site, pack, ai: aiAt, aiNamed, aiList: ai?.places?.length ? ai.places.map((m) => ({ n: m.name, ...(isMe(m, biz) ? { me: 1 } : {}) })) : null, count: read ? org.length : null, why: read ? "" : s?.blocked ? "Google asked for a robot check" : "Google couldn't be read",
+      w.results.push({ q, read, rank: spot, site, pack, ai: aiAt, aiNamed, aiList: ai?.places?.length ? ai.places.map((m) => ({ n: m.name, ...(isMe(m, biz) ? { me: 1 } : {}) })) : null, count: read ? org.length : null,
+        why: read ? "" : blocked ? "Google asked for a robot check" : shown ? "Google's map box couldn't be read" : s ? "Google's page couldn't be read" : "Google didn't load",
         list: org.filter((o, k) => k < 10 || o === hit).map((o) => ({ p: o.position, n: String(o.title || "").slice(0, 100), w: /\.invalid$/.test(hostOf(o.url)) ? decodeURIComponent(new URL(o.url).hash.slice(1)) : hostOf(o.url), ...(o === hit ? { me: 1 } : {}) })),
         box: box.map((m) => ({ n: m.name, ...(m.rating != null ? { r: m.rating } : {}), ...(isMe(m, biz) ? { me: 1 } : {}) })) });
       const r = { q, read, site, pack, ai: aiAt, aiNamed, spot, box };
       if (!w.best || (read && (!w.best.read || (spot && (!w.best.spot || spot < w.best.spot))))) w.best = r;
       t.webQueued = false; t.webPasses = (t.webPasses || 0) + 1;
-      if (w.best.spot === 1 || !read || j > 0) t.webDone = true;
+      if (j >= plan.length - 1) t.webDone = true;
     });
   };
 
@@ -202,7 +270,7 @@ export async function scanArea({ biz, keyword, searchMaps, rate = null, maxTowns
   // read the town, Maps tries more searches (your keywords, category, services) and its best spot is the town's rank.
   const seen = new Map();
   const searchTown = async (t, n, pre) => {
-    const qs = searchesFor(keyword, biz, t.label, t.web?.best?.read ? 1 : tries, also);
+    const qs = forTown(t.label, t.web?.best?.read ? 1 : tries);
     const quick = !!t.web?.best?.read;
     let best = null;
     t.tried = []; t.results = [];
@@ -250,12 +318,11 @@ export async function scanArea({ biz, keyword, searchMaps, rate = null, maxTowns
       // Above you: the map box businesses listed before you (all 3 when you're not in it); none when you're #1.
       t.ahead = g.spot === 1 ? [] : g.box.filter((m) => !isMe(m, biz)).slice(0, g.pack ? g.pack - 1 : 3).map((m) => m.name);
       delete t.web;
-    } else if (searchGoogle) t.web = { read: false, why: t.web?.results?.[0]?.why || "Google couldn't be read (it asked for a robot check earlier)" };
+    } else if (searchGoogle) t.web = { read: false, why: t.web?.results?.find((r) => r.why)?.why || "Google had stopped earlier in the scan" };
   };
   const runTowns = async (from) => {
     const list = towns.slice(from);
-    await webPass(list, 0);
-    await webPass(list, 1);
+    for (let j = 0; j < plan.length; j++) await webPass(list, j);
     // Towns Google read: their one Maps search each, all in one window.
     const pre = new Map(), quick = searchMapsAll ? list.filter((t) => t.web?.best?.read) : [];
     if (quick.length) {
@@ -264,9 +331,9 @@ export async function scanArea({ biz, keyword, searchMaps, rate = null, maxTowns
       const base = done;
       const step = (k, text) => { done = base + k; mapsQueued = quick.length - k; say(text || `Searching Google Maps (${k + 1} of ${quick.length})…`); };
       step(0, `Searching Google Maps in ${quick.length} towns…`);
-      const got = await searchMapsAll(quick.map((t) => searchesFor(keyword, biz, t.label, 1, also)[0]), step).catch(() => []);
+      const got = await searchMapsAll(quick.map((t) => forTown(t.label, 1)[0]), step).catch(() => []);
       done = base + quick.length; mapsQueued = 0;
-      quick.forEach((t, i) => { t.mapsQueued = false; pre.set(t, got[i] || null); });
+      quick.forEach((t, i) => { t.mapsQueued = false; t.mapsPre = true; pre.set(t, got[i] || null); });
     }
     for (let i = from; i < towns.length; i++) await searchTown(towns[i], i + 1, pre.has(towns[i]) ? pre.get(towns[i]) : undefined);
   };
@@ -289,7 +356,7 @@ export async function scanArea({ biz, keyword, searchMaps, rate = null, maxTowns
     reach = next;
     if (!towns.slice(from).some((t) => t.rank)) break;
   }
-  for (const t of towns) { delete t.webDone; delete t.webQueued; delete t.webPasses; delete t.mapsDone; delete t.mapsQueued; }
+  for (const t of towns) { delete t.webDone; delete t.webQueued; delete t.webPasses; delete t.mapsDone; delete t.mapsQueued; delete t.mapsPre; }
   const homeCounty = towns[0]?.county;
   towns.forEach((t) => (t.otherCounty = !!(homeCounty && t.county && t.county !== homeCounty)));
 
@@ -309,7 +376,7 @@ export async function scanArea({ biz, keyword, searchMaps, rate = null, maxTowns
   for (const c of all) {
     c.towns = new Set(c.hits.map((h) => h.town)).size;  // a business listed twice in one town is one town
     c.best = Math.min(...c.hits.map((h) => h.pos));
-    c.score = c.hits.reduce((s, h) => s + (21 - h.pos), 0) + Math.log10((c.reviews || 0) + 1);
+    c.score = c.hits.reduce((s, h) => s + Math.max(1, 41 - h.pos), 0) + Math.log10((c.reviews || 0) + 1);
     c.km = c.lat != null ? Math.round(distanceKm(home, c)) : null;
   }
   all.sort((a, b) => b.score - a.score);
@@ -331,11 +398,34 @@ export async function scanArea({ biz, keyword, searchMaps, rate = null, maxTowns
     };
     await Promise.all([worker(), worker(), worker()]);
   }
-  return { t: new Date().toISOString(), keyword, home: { lat: home.lat, lng: home.lng, label: base }, reachKm: reach, towns, competitors: all.slice(0, 20), dropped };
+  return { t: new Date().toISOString(), keyword, searches: plan, home: { lat: home.lat, lng: home.lng, label: base }, reachKm: reach, towns, competitors: all.slice(0, 20), dropped };
+}
+
+/**
+ * Scans saved by app 2.6 marked a town "Google" even where Google wasn't read, with the Maps rank set aside: show
+ * that Maps rank, like newer scans do. Safe to run more than once.
+ */
+export function upgradeArea(a) {
+  for (const t of a?.towns || []) if (t.src && !t.read && t.maps?.read) {
+    Object.assign(t, { rank: t.maps.rank, read: true, count: t.maps.count, q: t.maps.q, results: t.maps.results || [], tried: t.maps.tried || [], web: { read: false, why: "Google couldn't be read" } });
+    delete t.src; delete t.maps;
+  }
+  return a;
+}
+
+/**
+ * A town's result for one of the scan's searches (i: its place in a.searches), or its best spot (i < 0 or no list).
+ * { rank, read, count, google }: read false means that search wasn't made or couldn't be read there.
+ */
+export function townFor(a, t, i = -1) {
+  if (!(i >= 0 && a.searches?.[i])) return { rank: t.rank, read: t.read, count: t.count, google: !!t.src };
+  const r = (t.results || []).find((x) => x.q === `${a.searches[i]} ${t.label}`);
+  return r ? { rank: r.rank, read: !!r.read, count: r.count, google: !!t.src } : { rank: null, read: false, count: null, google: !!t.src };
 }
 
 /** Plain-English lines about where a business shows up, for the list under the map. */
 export function areaSummary(a) {
+  upgradeArea(a);
   const read = a.towns.filter((t) => t.read), shown = read.filter((t) => t.rank);
   const top3 = shown.filter((t) => t.rank <= 3);
   const far = shown.filter((t) => t.otherState || t.otherCounty);

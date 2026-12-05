@@ -105,7 +105,7 @@ export async function reportImage({ kind, name, host, first, last, fixes = [], a
       const fixed = first.failing - last.failing;
       wrap(g, fixed > 0 ? `${fixed} problem${fixed === 1 ? "" : "s"} fixed: ${first.failing} checks failing before, ${last.failing} now.` : `${last.failing} checks still failing (${first.failing} before).`, 72, y + 10, W - 144, 42, 2);
     }
-    footer(g, F, `Rated with SEO God Mode on ${day(first.t)} and ${day(last.t)}: the same checks of the whole website each time.${areaLine ? ` Google Maps: ${areaLine}.` : ""}`);
+    footer(g, F, `Rated with SEO God Mode on ${day(first.t)} and ${day(last.t)}: the same checks of the whole website each time.${areaLine ? ` Area: ${areaLine}.` : ""}`);
   } else {
     let y = frame(g, F, "Website report", name, host);
     y += 30;
@@ -131,7 +131,7 @@ export async function reportImage({ kind, name, host, first, last, fixes = [], a
         y += 112;
       }
     } else { g.fillStyle = C.muted; g.font = `500 32px ${F}`; g.fillText("No failing checks in this scan.", 72, y); }
-    footer(g, F, `Rated with SEO God Mode on ${day(last.t)}: the whole website, scored out of 100.${areaLine ? ` Google Maps: ${areaLine}.` : ""}`);
+    footer(g, F, `Rated with SEO God Mode on ${day(last.t)}: the whole website, scored out of 100.${areaLine ? ` Area: ${areaLine}.` : ""}`);
   }
   return cv.toDataURL("image/png");
 }
