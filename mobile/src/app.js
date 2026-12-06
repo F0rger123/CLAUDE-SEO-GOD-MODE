@@ -1149,7 +1149,7 @@ async function areaScanRun(o, biz, keyword, job, progress, searches = null) {
  * When an update makes scores or rankings more accurate, the home screen offers to rescan every business and client
  * once. To offer it again after a later update, give UPDATE a new id and say what changed.
  */
-const UPDATE = { id: "2.11-map", title: "The area map is more accurate", text: "Each town is now searched 3 ways, with a map for each, and other businesses with a similar name no longer count as you. Rescan your businesses and clients to update their maps." };
+const UPDATE = { id: "2.11.1-map", title: "Area map fix: each town gets its own results", text: "Some towns on the area map were showing the Google results of the town scanned just before them, so you looked lower than you are. Rescan your businesses and clients to fix their maps." };
 const updateDue = () => owned().length && localStorage.getItem("sgm.updateSeen") !== UPDATE.id;
 function updateCard() {
   if (S.rescan) return scanBox("Rescanning after the update", "rescanprog", S.rescan.text || "Starting…", `${S.rescan.i} of ${S.rescan.n}: each site's score, then its area map where it has one. Keeps going with the app closed.`, false) + jobBar("rescanprog");

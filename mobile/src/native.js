@@ -110,6 +110,26 @@ export function nap(ms) {
 function after(ms, fn) { let live = true; nap(ms).then(() => live && fn()); return () => { live = false; }; }
 
 /**
+ * The search a page read belongs to: Google's q, or the words of a Google Maps search address. null when the page
+ * doesn't say (a Maps place page, ChatGPT). Lower case, spaces tidied, so it compares with the search that was asked.
+ */
+export function pageSearch(v) {
+  try {
+    const u = new URL(v?.url || "");
+    if (!/(^|\.)google\.[a-z.]+$/.test(u.hostname)) return null;
+    const m = u.pathname.match(/^\/maps\/search\/([^/]+)/);
+    const q = u.pathname === "/search" ? u.searchParams.get("q") : m ? decodeURIComponent(m[1].replace(/\+/g, " ")) : null;
+    return q ? norm(q) : null;
+  } catch { return null; }
+}
+const norm = (q) => String(q || "").toLowerCase().replace(/\s+/g, " ").trim();
+/**
+ * Whether a page read is for search q. A read whose page is another search of the same batch is the last page, read
+ * late (the window was still on it): not this one. Anything else counts, so a search Google reworded still reads.
+ */
+export const readFor = (v, q, batch = []) => { const p = pageSearch(v); return !p || p === norm(q) || !batch.some((b) => b !== q && norm(b) === p); };
+
+/**
  * Open each job's page in a browser window shown on screen, one at a time a few seconds apart, and read it with
  * `read` (run inside the page; may be async). accept(value) says "done", "wait" (keep the page, read again on the next
  * load) or "blocked" (a robot check or sign-in: you deal with it in the window). It never tries to get past one.
@@ -135,13 +155,17 @@ async function browse(jobs, read, { title, accept, blockedText, headers, revealA
   let shown = false;
   const reveal = (why) => { if (shown || closed) return; shown = true; browser.show().catch(() => {}); onReveal(why); };
   const conceal = () => { if (!shown) return; shown = false; browser.hide().catch(() => {}); onReveal(null); };
-  const one = (url, first) => new Promise((resolve) => {
-    let over = false;
+  const batch = jobs.map((j) => j.q);
+  const one = (url, first, q) => new Promise((resolve) => {
+    let over = false, stale = 0;
     const done = (v) => { if (over) return; over = true; timer(); slow(); wake = null; conceal(); resolve(v); };
     const timer = after(timeout, () => done(null));
     const slow = revealAfter ? after(revealAfter, () => reveal(blockedText)) : () => {};
     wake = (v) => {
       if (closed || !v) return done(null);
+      // A late read of the page before (the window was still on it): not this search's page. Read again shortly;
+      // this page's own load reads it too.
+      if (!readFor(v, q, batch)) { if (++stale <= 6) after(900, run); return; }
       const a = accept(v);
       if (a === "blocked") { onProgress(blockedText); reveal(blockedText); }
       else if (a === "done") done(v);
@@ -157,7 +181,7 @@ async function browse(jobs, read, { title, accept, blockedText, headers, revealA
       if (i) await nap(gap + Math.random() * gap * 0.6);
       if (closed) break;
       onProgress(job.label);
-      const value = await one(job.url, i === 0);
+      const value = await one(job.url, i === 0, job.q);
       if (closed) break;
       out.push({ q: job.q, value });
       if (stopOnBlock && value?.blocked) break; // a robot check: the next searches would be blocked too

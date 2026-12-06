@@ -1,5 +1,11 @@
 # Changelog
 
+## 2.11.1 (2026-12-06): area map: each town gets its own Google results
+
+- The phone app searches Google town after town in one window. A read of the page before could arrive late and be taken as the next town's page, so towns showed the results of the town scanned just before them. On a scan for Mason-Dixon LED Co., "lighting contractor Hanover, PA" held Hershey's results (where the business isn't listed) and Gettysburg held Hanover's. Each read is now checked against the search it's for; a late one is skipped and the page read again.
+- Correction to 2.11.0: the Gettysburg #1 quoted there came from Hanover's page. Rescan to get Gettysburg's own result.
+- The home screen offers "Rescan all" again, so saved maps are redone with the fix.
+
 ## 2.11.0 (2026-12-05): area map audit: more searches, stricter matching, clearer labels
 
 - Each town is now searched up to 3 ways on Google (the main search, then tracked keywords, category or services, or the ones you type in "Also search"). Each search gets its own map: pick it above the map, or "Best of all". The town list shows every search's spot in every town, and how many towns each search finds you in.
