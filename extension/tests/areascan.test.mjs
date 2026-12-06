@@ -4,8 +4,8 @@
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import { fileURLToPath } from "node:url";
-import { areaSummary, coreKeyword, isMe, sameName, scanArea, searchesFor, searchPlan, townFor, townNames, upgradeArea } from "../lib/localscan.js";
-import { distanceKm } from "../lib/business.js";
+import { areaSummary, spread, suggestSearches, coreKeyword, isMe, sameName, scanArea, searchesFor, searchPlan, townFor, townNames, upgradeArea } from "../lib/localscan.js";
+import { distanceKm, hoursOf } from "../lib/business.js";
 
 const TOWNS = fs.readFileSync(fileURLToPath(new URL("../lib/towns.txt", import.meta.url)), "utf8");
 const YORK = { lat: 39.9626, lng: -76.7277 };
@@ -35,7 +35,8 @@ const queries = [];
 const searchMaps = async (q) => {
   queries.push(q);
   const town = q.replace(/^(LED lighting near |LED lighting |Lighting contractor |Commercial LED lighting |govee light installer )/, "");
-  const m = TOWNS.split("\n").map((l) => l.split("|")).find(([n, st]) => town.startsWith(`${n}, ${st}`) || town.startsWith(`${n}, `));
+  const rows = TOWNS.split("\n").map((l) => l.split("|"));
+  const m = rows.find(([n, st]) => town.startsWith(`${n}, ${st}`)) || rows.find(([n]) => town.startsWith(`${n}, `));
   const km = m ? distanceKm(YORK, { lat: +m[2], lng: +m[3] }) : 999;
   if (/^Harrisburg/.test(town)) return { kind: "maps", places: list(4, /^Lighting contractor /.test(q)) };
   // Home: #2 on the main search, #1 for a tracked keyword.
@@ -114,8 +115,9 @@ await test("Google Search is the main rank; Maps is kept as a second number", ()
   assert.equal(home.rank, 1);
   assert.equal(home.site, 1);
   assert.match(home.q, /^govee light installer York/);
-  // Every search in the plan, in every town: the main keyword, the tracked one, the category.
-  assert.deepEqual(home.results.map((r) => [r.site, r.pack, r.rank]), [[4, 2, 2], [1, 2, 1], [4, 2, 2]]);
+  // The searches in the plan in turn: the main keyword, then the tracked one, which puts it at #1, so the
+  // category search is skipped there.
+  assert.deepEqual(home.results.map((r) => [r.site, r.pack, r.rank]), [[4, 2, 2], [1, 2, 1]]);
   assert.deepEqual(web.searches, ["LED lighting", "govee light installer", "Lighting contractor"]);
   assert.equal(home.results[0].list.find((p) => p.me).p, 4);
   assert.equal(home.results[0].box[1].me, 1);
@@ -123,15 +125,22 @@ await test("Google Search is the main rank; Maps is kept as a second number", ()
   assert.equal(home.maps.results.length, 1);
   assert.deepEqual(home.above, []);
 });
-await test("a town where the site isn't on Google is a miss there, whatever Maps says", () => {
+await test("a town where the site isn't on Google's first page shows its Google Maps spot", () => {
   const t = web.towns.find((x) => x.src && !x.home);
   assert.ok(t, web.towns.map((x) => x.label).join(", "));
-  assert.equal(t.rank, null);
+  assert.equal(t.site, null);
+  assert.equal(t.pack, null);
+  assert.equal(t.rank, t.maps.rank);
+  assert.equal(t.viaMaps, !!t.maps.rank);
   assert.equal(t.tried.length, 3);
   assert.ok(t.maps.read);
 });
 await test("one Google window per search, every town in each; one Maps search a town", () => {
-  assert.deepEqual(batches, [web.towns.length, web.towns.length, web.towns.length]);
+  // Every town gets the first search; a town already #1 gets no more.
+  assert.equal(batches[0], web.towns.length);
+  assert.equal(batches.length, 3);
+  const ones = (k) => web.towns.filter((t) => t.results.slice(0, k).some((r) => r.rank === 1)).length;
+  assert.deepEqual(batches.slice(1), [web.towns.length - ones(1), web.towns.length - ones(2)]);
   assert.ok(web.towns.every((t) => t.maps.tried.length === 1), web.towns.map((t) => t.maps.tried.length).join(","));
   assert.deepEqual(mapsBatches, [web.towns.length]); // all towns' Maps searches in one window
 });
@@ -189,7 +198,8 @@ await test("a map box Google showed but couldn't be read is unknown, not a miss"
 });
 await test("each search has its own map; old scans show their Maps rank", () => {
   const h = web.towns[0];
-  assert.deepEqual([0, 1, 2].map((i) => townFor(web, h, i).rank), [2, 1, 2]);
+  assert.deepEqual([0, 1].map((i) => townFor(web, h, i).rank), [2, 1]);
+  assert.equal(townFor(web, h, 2).read, false); // not searched: already #1
   assert.equal(townFor(web, h).rank, 1);
   const old = { towns: [{ label: "A, PA", src: "google", read: false, rank: null, maps: { read: true, rank: 4, count: 20, q: "x A, PA", results: [], tried: [] } }] };
   upgradeArea(old);
@@ -204,6 +214,27 @@ await test("a page with only a map box still counts: you're #1 in it", async () 
   const sg = async (qs) => qs.map(() => ({ kind: "serp", organic: [], local: [{ name: "Mason-Dixon LED Co.", position: 1 }, { name: "Keystone Glow", position: 2 }], ai: null }));
   const r = await scanArea({ biz, keyword: "LED lighting", searchMaps, searchGoogle: sg, maxTowns: 3, radiusKm: 30, maxRings: 0, nSearches: 2 });
   assert.ok(r.towns.every((t) => t.src === "google" && t.rank === 1 && t.pack === 1), r.towns.map((t) => `${t.label} ${t.src} ${t.rank}`).join("; "));
+});
+
+await test("towns: a big town next door beats a bigger one an hour away", () => {
+  const home = { name: "Thomasville", lat: 39.92, lng: -76.87, pop: 1e7 };
+  const york = { name: "York", lat: 39.9626, lng: -76.7277, pop: 43992 }, lancaster = { name: "Lancaster", lat: 40.0379, lng: -76.3055, pop: 58039 };
+  assert.equal(spread([lancaster, york], 2, [home], home)[1].name, "York");
+  assert.equal(spread([lancaster, york], 2, [home])[1].name, "Lancaster"); // without the business's spot: the old way
+});
+
+await test("suggested searches: from the website's services and category, no near-repeats", async () => {
+  const names = await townNames();
+  const md = { category: "lighting contractor", services: ["permanent lighting", "permanent christmas lights", "govee permanent lighting", "govee light installation"] };
+  assert.deepEqual(suggestSearches(md, [], 3, names), ["permanent lighting", "lighting contractor", "permanent christmas lights"]);
+  // A tracked keyword leads, without its town.
+  assert.deepEqual(suggestSearches(md, ["govee light installer york pa"], 3, names), ["govee light installer", "lighting contractor", "permanent lighting"]);
+  assert.deepEqual(suggestSearches({}, [], 3, names), []);
+});
+await test("opening hours from the schema, as one line", () => {
+  assert.equal(hoursOf({ openingHoursSpecification: [{ dayOfWeek: ["https://schema.org/Monday", "Tuesday", "Wednesday", "Thursday", "Friday"], opens: "09:00", closes: "17:00" }, { dayOfWeek: "Saturday", opens: "10:00", closes: "14:30" }] }), "Mon–Fri 9 AM–5 PM, Sat 10 AM–2:30 PM");
+  assert.equal(hoursOf({ openingHours: ["Mo-Fr 08:00-18:00", "Sa 09:00-12:00"] }), "Mon–Fri 8 AM–6 PM, Sat 9 AM–12 PM");
+  assert.equal(hoursOf({}), null);
 });
 
 console.log(`${passed} passed, ${failed} failed`);

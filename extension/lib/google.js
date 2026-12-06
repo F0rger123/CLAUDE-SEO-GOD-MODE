@@ -51,6 +51,8 @@ export function readGoogle() {
     const phone = (item("phone:tel:")?.getAttribute("data-item-id") || "").replace("phone:tel:", "") || unlabel(txt(attr("phone")));
     const site = root.querySelector('a[data-item-id="authority"]')?.href || [...root.querySelectorAll("a")].find((a) => /^website$/i.test(txt(a)) || /website/i.test(a.getAttribute("aria-label") || ""))?.href || null;
     const hours = !!(item("oh") || attr("hours") || label(/hours/i));
+    // The week's hours as Google lists them ("Monday, 9 AM to 5 PM; Tuesday, …"), when the panel spells them out.
+    const hoursText = (label(/(monday|sunday)[^;]*(am|pm|closed|open 24)/i) || "").replace(/\.?\s*(Hide|Show) (open )?hours.*$/i, "").replace(/\s+/g, " ").trim().slice(0, 300) || null;
     // Photos of the business, not the reviewers' small profile pictures (googleusercontent.com/a/… or /a-/…, or
     // inside a review).
     const photos = [...root.querySelectorAll('button[aria-label^="Photo of"], [data-photo-index], img[src*="googleusercontent"]')]
@@ -58,7 +60,7 @@ export function readGoogle() {
     const all = txt(root);
     const description = txt(root.querySelector('[data-attrid*="merchant_description"], .PYvSYb')).replace(/^From\s.+?\s"/, "").replace(/"$/, "") || null;
     return {
-      name, rating, reviews, category, address, phone, website: site, hasHours: hours, photos, description,
+      name, rating, reviews, category, address, phone, website: site, hasHours: hours, hoursText, photos, description,
       // "Claim this business" means unclaimed. "Own this business?" also shows on claimed profiles, so it proves nothing.
       claimed: /claim this business/i.test(all) ? false : null,
       hasUpdates: !!attr("local:posts") || /from the owner|updates from/i.test(all), hasQA: /questions?\s*(&|and)\s*answers?/i.test(all),

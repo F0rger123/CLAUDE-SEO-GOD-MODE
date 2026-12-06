@@ -17,11 +17,10 @@ const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "
 export function scoreMapHtml(id, name, { metric = "overall", view = "all", area = null, tall = false, search = -1 } = {}) {
   view = area && VIEWS[view] ? view : "all";
   upgradeArea(area);
-  const qs = area?.searches?.length > 1 ? area.searches : [];
-  if (!(search >= 0 && search < qs.length)) search = -1;
+  // One map: each town's best spot over all the searches.
+  search = -1;
   const google = area?.towns?.some((t) => t.src);
   return `<div class="mapctl" data-mapfor="${id}">
-      ${qs.length ? `<div class="mapsearch" role="group" aria-label="Which search the towns show"${view === "rivals" ? " hidden" : ""}><button data-ssearch="-1" aria-pressed="${search < 0}">Best of all</button>${qs.map((q, i) => `<button data-ssearch="${i}" aria-pressed="${i === search}">${esc(q)}</button>`).join("")}</div>` : ""}
       ${area ? `<div class="mapview" role="group" aria-label="Show on the map">${Object.entries(VIEWS).map(([k, l]) => `<button data-sview="${k}" aria-pressed="${k === view}">${l}</button>`).join("")}</div>` : ""}
       <div class="metrics" role="group" aria-label="Colour pins by"${view === "rank" ? " hidden" : ""}>${Object.entries(METRICS).map(([k, l]) => `<button data-smetric="${k}" aria-pressed="${k === metric}">${l}</button>`).join("")}</div></div>
     <div id="${id}" class="map${tall ? " tall" : ""}" role="region" aria-label="Map of ${esc(name)} and its competitors"></div>
@@ -71,7 +70,7 @@ export function showScoreMap(root, id, { pins, area = null, metric = "overall", 
     missingNote && missing.length ? `Not placed (no address found): ${missing.join(", ")}.` : "",
     !pins.some((p) => !p.me) ? "Add competitors to see them here." : "",
   ].filter(Boolean).join(" ");
-  let k = METRICS[metric] ? metric : "overall", v = area && VIEWS[view] ? view : "all", q = search >= 0 && search < (area?.searches?.length || 0) ? search : -1;
+  let k = METRICS[metric] ? metric : "overall", v = area && VIEWS[view] ? view : "all", q = -1;
   // The towns, coloured by the chosen search (or the best spot of all of them).
   const heat = () => (area?.towns || []).map((t) => ({ ...t, ...townFor(area, t, q), name: t.name }));
   const draw = () => drawMap(el, v === "rank" ? pins.filter((p) => p.me) : pins, k, (o) => o && onOpen?.(o),

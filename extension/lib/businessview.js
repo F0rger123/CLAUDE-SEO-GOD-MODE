@@ -166,6 +166,7 @@ export function bizEditor(b, p, { canLookup = false } = {}) {
     <div class="be-tools"><button type="button" id="${p}detect">Fill in from my website</button>${canLookup ? `<button type="button" id="${p}google">Look it up on Google</button>` : ""}<small id="${p}dstat" class="be-stat"></small></div>
     <div class="field"><label for="${p}name">Business name</label><input id="${p}name" class="search" value="${esc(b.name || "")}"></div>
     <div class="field"><label for="${p}cat">What it does</label><input id="${p}cat" class="search" placeholder="roofing contractor" value="${esc(b.category || "")}"></div>
+    <div class="field"><label for="${p}hours">Open hours</label><input id="${p}hours" class="search" placeholder="Mon–Fri 9 AM–5 PM" value="${esc(b.hours || "")}"></div>
     ${Object.entries(LISTS).map(([k, [label, eg]]) => `<div class="field be-list"><label for="${p}-${k}">${label} <small>${k === "locations" ? "where you're based; the first is the main one" : k === "services" ? "what you sell" : "towns you also work in"}</small></label>
       ${chipList(k)}<div class="row"><input id="${p}-${k}" class="search" placeholder="${eg}" data-add="${k}"><button type="button" data-addbtn="${k}">Add</button></div></div>`).join("")}
   </div>`;
@@ -184,8 +185,8 @@ export function bindBizEditor(root, p, b, { onDetect, onGoogle } = {}) {
     box.querySelector(`[data-addbtn="${k}"]`).onclick = () => add(k);
     box.querySelector(`[data-add="${k}"]`).onkeydown = (e) => { if (e.key === "Enter") { e.preventDefault(); add(k); } };
   }
-  const get = () => ({ ...state, name: box.querySelector(`#${p}name`).value.trim(), category: box.querySelector(`#${p}cat`).value.trim() });
-  const set = (next) => { Object.assign(state, next); box.querySelector(`#${p}name`).value = state.name || ""; box.querySelector(`#${p}cat`).value = state.category || ""; Object.keys(LISTS).forEach(draw); };
+  const get = () => ({ ...state, name: box.querySelector(`#${p}name`).value.trim(), category: box.querySelector(`#${p}cat`).value.trim(), hours: box.querySelector(`#${p}hours`).value.trim() || null });
+  const set = (next) => { Object.assign(state, next); box.querySelector(`#${p}name`).value = state.name || ""; box.querySelector(`#${p}cat`).value = state.category || ""; box.querySelector(`#${p}hours`).value = state.hours || ""; Object.keys(LISTS).forEach(draw); };
   const stat = (msg) => { const el = box.querySelector(`#${p}dstat`); if (el) el.textContent = msg; };
   const run = async (btn, fn, busyText) => {
     if (!fn) return;

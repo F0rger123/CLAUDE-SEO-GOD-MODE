@@ -143,8 +143,10 @@ async function browse(jobs, read, { title, accept, blockedText, headers, revealA
   let wake = null, closed = false;
   // Stop (the app's Stop button): close the window and end the job with what it has so far.
   cancelNow = () => { closed = true; wake?.(null); browser.close().catch(() => {}); };
-  const code = `Promise.resolve((${typeof read === "string" ? read : String(read)})()).then((v) => window.mobileApp.postMessage({ detail: { value: v } }))`;
-  const run = () => browser.executeScript({ code }).catch(() => {});
+  // read gets the search it's reading for (the ChatGPT reader types it in when the page didn't take it from the address).
+  let curQ = null;
+  const code = () => `Promise.resolve((${typeof read === "string" ? read : String(read)})(${JSON.stringify(curQ)})).then((v) => window.mobileApp.postMessage({ detail: { value: v } }))`;
+  const run = () => browser.executeScript({ code: code() }).catch(() => {});
   const handles = await Promise.all([
     browser.addListener("browserPageLoaded", () => after(700, run)),
     browser.addListener("messageFromWebview", (e) => wake?.(e.detail?.value)),
@@ -157,6 +159,7 @@ async function browse(jobs, read, { title, accept, blockedText, headers, revealA
   const conceal = () => { if (!shown) return; shown = false; browser.hide().catch(() => {}); onReveal(null); };
   const batch = jobs.map((j) => j.q);
   const one = (url, first, q) => new Promise((resolve) => {
+    curQ = q;
     let over = false, stale = 0;
     const done = (v) => { if (over) return; over = true; timer(); slow(); wake = null; conceal(); resolve(v); };
     const timer = after(timeout, () => done(null));
@@ -253,12 +256,16 @@ export async function searchMaps(q, read, onProgress, onReveal, { list = false, 
 }
 
 /** Ask ChatGPT each question in a window on the phone (no account needed; sign in there if it asks). Returns [{ q, answer }]. */
-export async function askChatGPT(qs, read, onProgress, onReveal) {
+export async function askChatGPT(qs, read, onProgress, onReveal, { quiet = false } = {}) {
   if (globalThis.sgmTestBrowse) return (await globalThis.sgmTestBrowse("chatgpt", qs)).map(({ q, value }) => ({ q, answer: value }));
   const jobs = qs.map((q, i) => ({ q, url: "https://chatgpt.com/?q=" + encodeURIComponent(q), label: `Asking ChatGPT “${q}” (${i + 1} of ${qs.length})…` }));
-  const got = await browse(jobs, read, { title: "ChatGPT: sign in or verify if asked, then this hides again", onProgress, onReveal, timeout: 180000, revealAfter: 25000,
+  // quiet (asked on its own, after a scan): ChatGPT only answers in a window that's on screen, so it shows at once
+  // and closes itself; nothing to tap. An answer that takes over 2½ minutes is skipped.
+  const got = await browse(jobs, read, { title: quiet ? "Asking ChatGPT for you: this closes on its own" : "ChatGPT: sign in or verify if asked, then this hides again", onProgress, onReveal, timeout: quiet ? 150000 : 180000, revealAfter: quiet ? 1500 : 25000,
     blockedText: "ChatGPT is taking a while: it may be asking you to sign in or verify. Do that in the window.",
-    accept: (v) => (v.kind === "chat" && v.text ? "done" : "wait") });
+    // Read again every few seconds until the answer is in: the page moves to its chat address after the question is
+    // sent, which drops a read already waiting on the first one.
+    accept: (v) => (v.kind === "chat" && v.text ? "done" : "again") });
   return got.map(({ q, value }) => ({ q, answer: value }));
 }
 

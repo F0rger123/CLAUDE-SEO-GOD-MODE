@@ -1,5 +1,18 @@
 # Changelog
 
+## 2.12.0 (2026-12-06): the area scan fills itself in
+
+- Scan the area reads the website first when details are missing: the town, the towns it serves, what it does and its services. It suggests the searches (a tracked keyword or the main service, then what it does, then the next service) and shows them in the form to check or change. The last scan's searches are one tap away.
+- The towns you serve are all searched (up to 8, not 3), and the scan prefers big towns near you over bigger ones an hour away. Before, York, PA was never searched for a business 12 km from it, while Lancaster and Harrisburg were.
+- A town already #1 isn't searched again with the other searches: fewer Google pages, so fewer robot checks.
+- The map shows one ranking: your best spot in each town over all the searches. The per-search switch and summary are gone; tap a town to see each search.
+- Opening hours are read from the website's schema (and Google's business panel when it lists them) and can be edited with the business details.
+- ChatGPT is asked on its own: after each area scan, after Rescan all, and when its answers are a week old. ChatGPT only answers in a window that's on screen, so the window opens by itself for about a minute a question and closes itself: nothing to tap. An answer that doesn't come is skipped. "Ask again now" still asks by hand.
+- ChatGPT's signed-out page changed how it marks answers, so none were being read. Both layouts are read now, and a question the page dropped is typed in and sent.
+- A town where you're not on Google's first page but are on Google Maps shows the Maps spot ("#5 on Maps") instead of "not on page 1".
+- Once Google stops answering in a scan, it doesn't search further-out towns (they'd be Maps only).
+- Rescan all fills missing details from the website and uses the suggested searches for maps made before this version.
+
 ## 2.11.1 (2026-12-06): area map: each town gets its own Google results
 
 - The phone app searches Google town after town in one window. A read of the page before could arrive late and be taken as the next town's page, so towns showed the results of the town scanned just before them. On a scan for Mason-Dixon LED Co., "lighting contractor Hanover, PA" held Hershey's results (where the business isn't listed) and Gettysburg held Hanover's. Each read is now checked against the search it's for; a late one is skipped and the page read again.

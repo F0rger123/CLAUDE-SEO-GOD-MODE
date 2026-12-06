@@ -533,6 +533,39 @@ const cityOf = (a) => {
   const last = parts[parts.length - 1].replace(/\b\d{5}(-\d{4})?\b/, "").trim(), prev = parts[parts.length - 2];
   return /^[A-Z]{2}$/.test(last) ? `${prev}, ${last}` : parts.length >= 3 ? `${parts[parts.length - 2]}, ${last}` : null;
 };
+const DAYS = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
+const clock = (t) => { const m = String(t || "").match(/^(\d{1,2}):(\d{2})/); if (!m) return null; const h = +m[1] % 24, ap = h < 12 ? "AM" : "PM", h12 = h % 12 || 12; return `${h12}${m[2] !== "00" ? ":" + m[2] : ""} ${ap}`; };
+/**
+ * A business's opening hours from its schema, as one line: "Mon–Fri 9 AM–5 PM, Sat 10 AM–2 PM". Reads
+ * openingHoursSpecification (dayOfWeek, opens, closes) or openingHours ("Mo-Fr 09:00-17:00"). null when it has neither.
+ */
+export function hoursOf(ent) {
+  if (!ent) return null;
+  const day = (d) => DAYS.findIndex((x) => String(d).replace(/^.*\//, "").toLowerCase().startsWith(x.toLowerCase()));
+  const per = new Array(7).fill(null);
+  for (const sp of [].concat(ent.openingHoursSpecification || [])) {
+    if (!sp || typeof sp !== "object") continue;
+    const span = sp.opens && sp.closes ? (/^00:00/.test(sp.opens) && /^(23:59|00:00|24:00)/.test(sp.closes) ? "open 24 hours" : `${clock(sp.opens)}–${clock(sp.closes)}`) : null;
+    for (const d of [].concat(sp.dayOfWeek || [])) { const i = day(d); if (i >= 0 && span) per[i] = per[i] && per[i] !== span ? `${per[i]}, ${span}` : span; }
+  }
+  if (!per.some(Boolean)) {
+    const AB = { mo: 0, tu: 1, we: 2, th: 3, fr: 4, sa: 5, su: 6 };
+    for (const line of [].concat(ent.openingHours || []).flatMap((x) => String(x).split(/,(?=\s*[A-Za-z])/))) {
+      const m = line.trim().match(/^([A-Za-z]{2})(?:\s*-\s*([A-Za-z]{2}))?\s+(\d{1,2}:\d{2})\s*-\s*(\d{1,2}:\d{2})$/);
+      if (!m || !(m[1].toLowerCase() in AB)) continue;
+      const a = AB[m[1].toLowerCase()], b = m[2] && m[2].toLowerCase() in AB ? AB[m[2].toLowerCase()] : a;
+      for (let i = a; i <= b; i++) per[i] = `${clock(m[3])}–${clock(m[4])}`;
+    }
+  }
+  if (!per.some(Boolean)) return null;
+  const out = [];
+  for (let i = 0; i < 7; i++) {
+    if (!per[i]) continue;
+    let j = i; while (j + 1 < 7 && per[j + 1] === per[i]) j++;
+    out.push(`${DAYS[i]}${j > i ? "–" + DAYS[j] : ""} ${per[i]}`); i = j;
+  }
+  return out.join(", ");
+}
 const flatPlace = (s) => String(s || "").toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
 const names = (v) => [].concat(v || []).map((x) => (typeof x === "string" ? x : x?.name || x?.address?.addressLocality)).filter((x) => typeof x === "string" && x.trim()).map((x) => x.trim());
 
@@ -621,8 +654,9 @@ export async function detectBusiness(origin) {
   const areas = [...new Set([...ents.flatMap((e) => names(e.areaServed)), ...(t?.places || []).map((x) => (typeof x === "string" ? x : x.place || x.name)).filter(Boolean)])]
     .filter((a) => !/^(us|usa|united states)$/i.test(a) && !locations.some((l) => flatPlace(l).startsWith(flatPlace(a)))).slice(0, 10);
   const tel = [].concat(ent?.telephone || [])[0] || null;
+  const hours = ents.map(hoursOf).find(Boolean) || null;
   return {
-    name, category, locations, areas, services, phone: typeof tel === "string" ? tel : null,
+    name, category, locations, areas, services, phone: typeof tel === "string" ? tel : null, hours,
     from: { name: ent?.name ? "your schema" : "your page title", category: best ? `your website (${best.hits.slice(0, 3).map((x) => `“${x}”`).join(", ")})` : specific ? "your schema type" : null, locations: locations.length ? "your schema address" : null },
   };
 }
@@ -646,7 +680,7 @@ export async function lookupOnGoogle(biz, search) {
     const cands = [s?.business, ...(s?.local || []), ...(s?.places || [])].filter((b) => b && named(b.name));
     // Its own website first; a match with no website listed next; never one that links to a different website.
     const b = cands.find((c) => site(c) === true) || cands.find((c) => site(c) === null);
-    if (b) return { name: b.name, category: b.category ? b.category.toLowerCase() : null, locations: [cityOf(b.address)].filter(Boolean), phone: b.phone || null, website: b.website || null, matchedSite: site(b) === true };
+    if (b) return { name: b.name, category: b.category ? b.category.toLowerCase() : null, locations: [cityOf(b.address)].filter(Boolean), phone: b.phone || null, hours: b.hoursText || null, website: b.website || null, matchedSite: site(b) === true };
     other = other || cands[0] || null;
   }
   return { none: other ? `Google shows “${other.name}”, but it links to ${hostOf(other.website)}, not your website. Check the business name matches your Google profile exactly.`
@@ -662,7 +696,8 @@ export function mergeBiz(have, found, { prefer = [] } = {}) {
   const list = (a, b) => { const seen = new Set(); return [...(a || []), ...(b || [])].map((x) => String(x).trim()).filter((x) => x && !seen.has(flatPlace(x)) && seen.add(flatPlace(x))); };
   const pick = (k) => (prefer.includes(k) ? found[k] || have[k] : have[k] || found[k]) || "";
   return { ...have, name: pick("name"), category: pick("category"), locations: list(locationsOf(have), found.locations), areas: list(have.areas, found.areas),
-    services: (prefer.includes("services") && found.services?.length ? list(found.services, []) : list(have.services, found.services)).slice(0, 16), phone: have.phone || found.phone || null };
+    services: (prefer.includes("services") && found.services?.length ? list(found.services, []) : list(have.services, found.services)).slice(0, 16), phone: have.phone || found.phone || null,
+    hours: have.hours || found.hours || null };
 }
 
 // ---------------------------------------------------------------- finding competitors, carefully

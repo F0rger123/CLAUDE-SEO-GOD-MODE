@@ -40,7 +40,7 @@ import { detectBusiness, locationsOf, marketsOf, lookupOnGoogle, mergeBiz, names
 import { sameDomain } from "./lib/compete.js";
 import { auditHtml, auditPrompt, bindAudit, bindBizEditor, bizEditor } from "./lib/businessview.js";
 import { drawMap, geocode } from "./lib/map.js";
-import { areaSummary, scanArea, townFor } from "./lib/localscan.js";
+import { areaSummary, scanArea, suggestSearches, townNames } from "./lib/localscan.js";
 import { placeFromEntity, scoreMapHtml, showScoreMap, withArea } from "./lib/scoremap.js";
 
 installNativeFetch([SB_URL]);
@@ -940,10 +940,10 @@ function bindSite(s, o) {
 function bizInfo(o) {
   const s = S.sites.get(o), saved = S.data.get("binfo:" + o) || S.data.get("baudit:" + o)?.biz || {}, ent = scanOf(o)?.entity || {};
   return { name: saved.name || ent.name || s?.name || hostOf(o), category: saved.category || "", locations: locationsOf(saved).length ? locationsOf(saved) : [ent.city].filter(Boolean),
-    services: saved.services || [], areas: saved.areas || [], phone: saved.phone || null, origin: o };
+    services: saved.services || [], areas: saved.areas || [], phone: saved.phone || null, hours: saved.hours || null, origin: o };
 }
 async function saveBizInfo(o, info) {
-  S.data.set("binfo:" + o, { name: info.name, category: info.category, locations: locationsOf(info), services: info.services || [], areas: info.areas || [], phone: info.phone || null });
+  S.data.set("binfo:" + o, { name: info.name, category: info.category, locations: locationsOf(info), services: info.services || [], areas: info.areas || [], phone: info.phone || null, hours: info.hours || null });
   await putData(["binfo:" + o]);
 }
 const bizFields = (b, p) => `<div class="field"><label for="${p}name">Business name</label><input id="${p}name" class="search" value="${esc(b.name)}"></div>
@@ -1045,7 +1045,7 @@ async function trackRival(of, origin, name) {
 }
 
 /** A town's rank on Google Maps, as a badge: #1–3 green, #4–10 amber, lower or not in the list red. */
-const rankBadge = (t) => !t.read ? `<span class="rankb s-none">not read</span>` : t.rank ? `<span class="rankb ${t.rank <= 3 ? "s-pass" : t.rank <= 10 ? "s-part" : "s-fail"}">#${t.rank}</span>` : `<span class="rankb s-fail">${t.src ? "not on page 1" : `not in top ${t.count || 40}`}</span>`;
+const rankBadge = (t) => !t.read ? `<span class="rankb s-none">not read</span>` : t.rank ? `<span class="rankb ${t.rank <= 3 ? "s-pass" : t.rank <= 10 ? "s-part" : "s-fail"}">#${t.rank}${t.viaMaps ? " on Maps" : ""}</span>` : `<span class="rankb s-fail">${t.src ? "not on page 1" : `not in top ${t.count || 40}`}</span>`;
 const townTag = (t) => t.home ? "your town" : t.otherState ? `${t.state}, another state` : t.otherCounty && t.county ? t.county : t.km ? `${t.km} km` : "";
 /** Which search found it, when it wasn't the main one; or how many searches were tried when none did. */
 const townFound = (t, kw) => {
@@ -1104,17 +1104,11 @@ document.addEventListener("keydown", (e) => { const r = e.key === "Enter" && !e.
 /** Where a business shows up, town by town: its own county first, then the towns across a county or state line. */
 function areaTowns(a) {
   const sum = areaSummary(a), qs = a.searches?.length > 1 ? a.searches : [];
-  // Each search's spot in this town, so a town found by one search and missed by another shows both.
-  const each = (t) => !qs.length ? "" : `<span class="qranks">${qs.map((q, i) => { const r = townFor(a, t, i); return `<span class="${!r.read ? "s-none" : r.rank ? (r.rank <= 3 ? "s-pass" : r.rank <= 10 ? "s-part" : "s-fail") : "s-fail"}">${esc(q)} <b>${!r.read ? "?" : r.rank ? "#" + r.rank : "–"}</b></span>`; }).join("")}</span>`;
-  const row = (t) => `<div class="ba-row town" role="button" tabindex="0" data-town="${esc(t.label)}"><span class="nm"><b>${esc(t.label)}</b><small>${esc(townTag(t))}${t.ring ? " · further out" : ""}${esc(townFound(t, a.keyword))}${t.above?.length ? ` · ${t.rank ? "above you" : "top"}: ${t.above.map(esc).join(", ")}` : ""}</small>${each(t)}</span>${rankBadge(t)}</div>`;
+  const row = (t) => `<div class="ba-row town" role="button" tabindex="0" data-town="${esc(t.label)}"><span class="nm"><b>${esc(t.label)}</b><small>${esc(townTag(t))}${t.ring ? " · further out" : ""}${esc(townFound(t, a.keyword))}${t.above?.length ? ` · ${t.rank ? "above you" : "top"}: ${t.above.map(esc).join(", ")}` : ""}</small></span>${rankBadge(t)}</div>`;
   const sort = (xs) => [...xs].sort((x, y) => (x.rank || 99) - (y.rank || 99) || x.km - y.km);
   const near = a.towns.filter((t) => t.home || (!t.otherCounty && !t.otherState)), far = a.towns.filter((t) => !near.includes(t));
-  // How each search does across the area: where customers find you, and which words they don't.
-  const bySearch = qs.map((q, i) => { const rs = a.towns.map((t) => townFor(a, t, i)).filter((r) => r.read); const shown = rs.filter((r) => r.rank); return { q, read: rs.length, shown: shown.length, top3: shown.filter((r) => r.rank <= 3).length }; });
   const google = a.towns.some((t) => t.src);
   return `<p class="lede"><b>${esc(sum.headline)}</b> on ${google ? "Google Search" : "Google Maps"}${qs.length ? `, best of ${qs.length} searches` : ` for “${esc(a.keyword)}”`}. Each town is searched the way customers there search, with the town in the search. ${google ? "Your spot is your best place on the page: the AI answer at the top, the map box, or your website in the results." : ""}</p>
-    ${qs.length ? `<div class="ba-list qsum">${bySearch.map((x) => `<div class="ba-row"><span class="nm"><b>“${esc(x.q)}”</b><small>${x.read ? `shows you in ${x.shown} of ${x.read} towns${x.top3 ? `, top 3 in ${x.top3}` : ""}` : "couldn't be checked"}</small></span><span class="rankb ${!x.read ? "s-none" : x.shown / x.read >= 0.6 ? "s-pass" : x.shown ? "s-part" : "s-fail"}">${x.shown}/${x.read}</span></div>`).join("")}</div>
-      <p class="unknowns">The map can show each search on its own: pick it above the map.</p>` : ""}
     ${sum.beyond ? `<p class="verdict">${esc(sum.beyond)}.</p>` : ""}
     ${sum.mapsOnly ? `<p class="unknowns">Google Search couldn't be read in ${sum.mapsOnly} of ${a.towns.length} towns, so those show the Google Maps rank. Tap a town to see why. Running the scan again usually gets them.</p>` : ""}
     <h2 class="sec">Your area <small>${esc(near[0]?.county || "your county")}</small></h2><div class="ba-list">${sort(near).map(row).join("")}</div>
@@ -1126,7 +1120,7 @@ function areaTowns(a) {
  * An area scan of one business, saved with it. job: the withBrowser job; progress(text, { done, total }).
  * The competitors' full website ratings stay on the phone (S.areaScans) until one is tracked.
  */
-async function areaScanRun(o, biz, keyword, job, progress, searches = null) {
+async function areaScanRun(o, biz, keyword, job, progress, searches = null, confirmed = false) {
   const s = S.sites.get(o), full = { ...bizInfo(o), ...biz };
   const res = await stoppable(scanArea({ biz: full, keyword, also: s?.keywords || [], searches, onProgress: progress,
     searchMaps: job.guard((q, x = {}) => searchMaps(q, readGoogle, progress, null, { list: x.full !== false })),
@@ -1138,6 +1132,7 @@ async function areaScanRun(o, biz, keyword, job, progress, searches = null) {
     rate: job.guard((x) => rateSite(x + "/")), maxRated: 10 }), job);
   S.areaScans = new Map(res.competitors.filter((c) => c.rated).map((c) => [c.origin, c.rated]));
   res.competitors.forEach((c) => delete c.rated);
+  if (confirmed) res.confirmed = true; // the searches were checked in the scan form: a rescan keeps them
   S.data.set("area:" + o, res);
   await putData(["area:" + o]);
   updateWidget();
@@ -1149,7 +1144,7 @@ async function areaScanRun(o, biz, keyword, job, progress, searches = null) {
  * When an update makes scores or rankings more accurate, the home screen offers to rescan every business and client
  * once. To offer it again after a later update, give UPDATE a new id and say what changed.
  */
-const UPDATE = { id: "2.11.1-map", title: "Area map fix: each town gets its own results", text: "Some towns on the area map were showing the Google results of the town scanned just before them, so you looked lower than you are. Rescan your businesses and clients to fix their maps." };
+const UPDATE = { id: "2.12-area", title: "The area scan now fills itself in", text: "It reads each website for the towns it serves, what it sells and its hours, suggests the searches, and searches the towns you serve first. The map shows your overall spot in each town. ChatGPT is asked on its own after each scan. Rescan to update your maps." };
 const updateDue = () => owned().length && localStorage.getItem("sgm.updateSeen") !== UPDATE.id;
 function updateCard() {
   if (S.rescan) return scanBox("Rescanning after the update", "rescanprog", S.rescan.text || "Starting…", `${S.rescan.i} of ${S.rescan.n}: each site's score, then its area map where it has one. Keeps going with the app closed.`, false) + jobBar("rescanprog");
@@ -1186,7 +1181,13 @@ async function rescanAll() {
         base += 1;
         const area = S.data.get("area:" + s.origin);
         if (area) {
-          await areaScanRun(s.origin, bizInfo(s.origin), area.keyword, job, (t, p) => progress(`${s.name}: ${t}`, p), area.searches || null).catch((e) => { if (e?.stopped) throw e; });
+          // Details still missing (the towns it serves, what it sells): read them off the website first. Searches you
+          // checked in the scan form are kept; older scans get the ones worked out from the website.
+          let b = bizInfo(s.origin);
+          if (!b.services.length || !b.areas.length || !b.locations.length) { try { b = mergeBiz(b, await detectBusiness(s.origin)); await saveBizInfo(s.origin, b); } catch {} }
+          const sugg = area.confirmed ? [] : suggestSearches(b, s.keywords || [], 3, await townNames().catch(() => null));
+          const qs = sugg.length ? sugg : area.searches || null;
+          await areaScanRun(s.origin, b, qs?.[0] || area.keyword, job, (t, p) => progress(`${s.name}: ${t}`, p), qs, area.confirmed && !sugg.length).catch((e) => { if (e?.stopped) throw e; });
           base += 10;
         }
         done++;
@@ -1197,6 +1198,8 @@ async function rescanAll() {
   notify("Rescan done", `${done} of ${list.length} sites updated`);
   toast(`Rescan done: ${done} of ${list.length} updated`);
   updateWidget(); render();
+  // Then ChatGPT for each business with an area map, one after another, on its own.
+  for (const x of list) if (S.data.get("area:" + x.origin)) await autoAsk(x.origin, { after: true });
 }
 
 /**
@@ -1211,20 +1214,39 @@ function findCompetitors(o) {
   // This sheet is still the one showing (not closed, not replaced by another).
   const mine = () => S.sheetOwner === me && !sheet.hidden;
   sheet.onclick = (e) => { if (e.target === sheet) close(); };
-  const ask = () => {
+  const head = (t) => `<div class="sheethead"><h2 id="sheettitle" class="q">${t}</h2><button id="fclose" class="linkish">Not now</button></div>`;
+  const ask = async () => {
     const prev = S.data.get("area:" + o);
-    box.innerHTML = `<div class="sheethead"><h2 id="sheettitle" class="q">Scan ${esc(s.name)}'s area?</h2><button id="fclose" class="linkish">Not now</button></div>
-      <p class="lede">Searches Google in about 10 towns around you, including across county and state lines, the way customers there search. Each search gets its own map, so you see which words customers find you by. Where you show up at the edge, it keeps going further out. Rates the competitors that show up.</p>
-      <form id="fform">${bizFields(b, "f")}<div class="field"><label for="fkw">Main search</label><input id="fkw" class="search" placeholder="roofing contractor" value="${esc(prev?.keyword || b.category || "")}"></div>
-      <div class="field"><label for="fkw2">Also search (up to 2, comma between)</label><input id="fkw2" class="search" placeholder="roof repair, roof replacement" value="${esc((prev?.searches || []).slice(1).join(", ") || [...(s.keywords || []), b.category, ...(b.services || [])].filter((x) => x && x.toLowerCase() !== String(prev?.keyword || b.category || "").toLowerCase()).slice(0, 2).join(", "))}"><small class="unknowns">Without the town: it's added for each town. Leave empty for one search.</small></div>
+    let b = bizInfo(o), found = false;
+    // Not known yet (where it is, the towns it serves, what it sells): read the website first, then ask you to check.
+    if (!S.data.get("binfo:" + o) || !b.locations.length || !b.services.length || !b.areas.length) {
+      box.innerHTML = `${head(`Scan ${esc(s.name)}'s area?`)}<p class="qd-note"><span class="sweep mini"></span>Reading ${esc(hostOf(o))} to fill this in…</p>`;
+      $("fclose").onclick = close;
+      try { b = mergeBiz(b, await detectBusiness(o)); await saveBizInfo(o, b); found = true; } catch {}
+      if (!mine()) return;
+    }
+    // The searches: worked out from the website and the keywords you track. The last scan's are one tap away.
+    const sugg = suggestSearches(b, s.keywords || [], 3, await townNames().catch(() => null));
+    const last = prev?.searches?.length ? prev.searches : prev?.keyword ? [prev.keyword] : [];
+    const main = sugg[0] || b.category || "", also = sugg.slice(1);
+    const differs = last.length && last.join("|").toLowerCase() !== [main, ...also].join("|").toLowerCase();
+    box.innerHTML = `${head(`Scan ${esc(s.name)}'s area?`)}
+      <p class="lede">Searches Google in the towns you serve and the biggest towns around you, the way customers there search, and shows where you come up. Where you show up at the edge, it keeps going further out. Rates the competitors that show up.</p>
+      <p class="qd-note">${found ? `Filled in from ${esc(hostOf(o))}` : "Filled in from what's saved for this business"}${(s.keywords || []).length ? " and the keywords you track" : ""}. Check it and change anything that's wrong.</p>
+      <form id="fform">${bizFields(b, "f")}
+      <div class="field"><label for="fareas">Towns you serve <small>each one is searched; comma between</small></label><input id="fareas" class="search" placeholder="York PA, Hanover PA" value="${esc((b.areas || []).filter((x) => !/county|township|region/i.test(x)).join(", "))}"></div>
+      <div class="field"><label for="fkw">Main search</label><input id="fkw" class="search" placeholder="roofing contractor" value="${esc(main)}"></div>
+      <div class="field"><label for="fkw2">Also search (up to 2, comma between)</label><input id="fkw2" class="search" placeholder="roof repair, roof replacement" value="${esc(also.join(", "))}"><small class="unknowns">Without the town: it's added for each town. Each town shows your best spot over these searches.</small></div>
+      ${differs ? `<p class="unknowns">Last scan searched “${last.map(esc).join("”, “")}”. <button type="button" id="flast" class="linkish">Use those</button></p>` : ""}
       <div class="btns stack"><button id="fgo" class="primary needsweb">Scan the area</button></div></form>`;
+    if ($("flast")) $("flast").onclick = () => { $("fkw").value = last[0] || ""; $("fkw2").value = last.slice(1).join(", "); $("flast").closest("p").remove(); };
     $("fclose").onclick = close;
     $("fform").onsubmit = async (e) => {
       e.preventDefault();
-      const biz = readBiz(o, "f"), keyword = $("fkw").value.trim() || biz.category;
+      const biz = { ...readBiz(o, "f"), areas: $("fareas").value.split(/[,;]/).map((x) => x.trim()).filter(Boolean) }, keyword = $("fkw").value.trim() || biz.category;
       const searches = [keyword, ...$("fkw2").value.split(",").map((x) => x.trim()).filter(Boolean)].slice(0, 3);
       await saveBizInfo(o, biz);
-      box.innerHTML = `<div class="sheethead"><h2 id="sheettitle" class="q">Scanning the area…</h2><button class="stopjob linkish">Stop</button></div>${scanBox("Searching Google town by town", "fprog", "Starting…", "About 10 towns (more if you show up at the edge). Google Search first (each of your searches in every town), then one Google Maps search a town (more where Google couldn't be read), then rates the top competitors' websites. Keeps going with the screen off or the app closed: the notification shows how far along it is, and the results are saved with the site.", false)}${jobBar("fprog")}`;
+      box.innerHTML = `<div class="sheethead"><h2 id="sheettitle" class="q">Scanning the area…</h2><button class="stopjob linkish">Stop</button></div>${scanBox("Searching Google town by town", "fprog", "Starting…", "The towns you serve and the biggest towns around you (more if you show up at the edge). Google Search first (your searches in every town, until you're #1 there), then one Google Maps search a town (more where Google couldn't be read), then rates the top competitors' websites. Keeps going with the screen off or the app closed: the notification shows how far along it is, and the results are saved with the site.", false)}${jobBar("fprog")}`;
       const t0 = Date.now();
       let lastP = null;
       const progress = (t, p = lastP) => {
@@ -1238,7 +1260,7 @@ function findCompetitors(o) {
       await keepRunning(`Scanning ${biz.name}'s area`, "Keeps going in the background. This goes away when it's done.");
       try {
         await withBrowser(`The area scan of ${biz.name}`, async (job) => {
-          const res = await areaScanRun(o, biz, keyword, job, progress, searches);
+          const res = await areaScanRun(o, biz, keyword, job, progress, searches, true);
           // Closed meanwhile: the results wait in the site's Competitors section.
           if (mine()) areaPicker(o, res, me); else toast(`Area scan done: ${areaSummary(res).headline}. Pick competitors in ${s.name}'s Competitors.`);
         });
@@ -1247,6 +1269,8 @@ function findCompetitors(o) {
         else if (mine()) { box.innerHTML = `<div class="sheethead"><h2 id="sheettitle" class="q">Couldn't scan the area</h2><button id="fclose" class="linkish">Close</button></div><p class="lede">${esc(err.message || err)}</p>`; $("fclose").onclick = close; }
         else fail(err);
       } finally { S.areaRunning = null; stopKeepRunning(); lastScreen = null; render(); }
+      // Then what ChatGPT says for the same searches, on its own.
+      autoAsk(o, { after: true });
     };
   };
   ask();
@@ -1522,13 +1546,28 @@ async function rateAll(s, all) {
 
 /** AI answers: who ChatGPT recommends for this business's searches. */
 const aiKey = (o) => "ai:" + o;
-const aiQuestions = (s) => s.keywords.slice(0, 5);
+// The questions: the keywords you track, else the searches worked out from the website, in your main town.
+const aiQuestions = (s) => {
+  if (s.keywords?.length) return s.keywords.slice(0, 5);
+  const b = bizInfo(s.origin), town = (marketsOf(b)[0] || b.locations[0] || "").trim();
+  return town ? suggestSearches(b, [], 3).map((q) => `${q} ${town}`) : [];
+};
+const aiGroup = (o) => [S.sites.get(o), ...competitorsOf(o), ...autoRivals(o)].filter(Boolean);
+/** Ask ChatGPT on its own (no button): when its answers are missing or a week old and the phone's window is free. */
+// after: right after an area scan or a rescan, whatever the answers' age.
+function autoAsk(o, { after = false } = {}) {
+  const s = S.sites.get(o), rep = S.data.get(aiKey(o));
+  if (!s || !canSearch() || S.job || S.asking || !aiQuestions(s).length) return null;
+  if (!after && ((S.autoAsked ||= new Set()).has(o) || (rep?.t && Date.now() - Date.parse(rep.t) < WEEK))) return null;
+  (S.autoAsked ||= new Set()).add(o);
+  return askAI(s, aiGroup(o), { quiet: true });
+}
 function cmpAI(s, all) {
   const rep = S.data.get(aiKey(s.origin)), qs = aiQuestions(s), rows = rep?.rows || [];
   const share = all.map((x) => ({ x, n: rows.filter((r) => r.mentioned.some((m) => m.origin === x.origin)).length })).sort((a, b) => b.n - a.n);
-  return `<p class="lede">Ask ChatGPT this business's searches, the way a customer would, and see who it recommends. ${qs.length ? "" : "Add keywords to the business first: they're the questions asked."}</p>
+  return `<p class="lede">Who ChatGPT recommends when a customer asks for this business's searches. ${qs.length ? `It's asked on its own after each area scan and when this is a week old: a ChatGPT window opens for about a minute a question and closes itself.` : "Add the business's town, or keywords to track, first: they're the questions asked."}</p>
     ${S.asking?.origin === s.origin ? scanBox("Asking ChatGPT…", "askprog", S.asking.text, "Opens ChatGPT on this phone. If it asks you to sign in or verify, do that there.")
-      : qs.length ? canSearch() ? `<div class="btns stack"><button id="askai" class="primary needsweb">Ask ChatGPT ${qs.length} question${qs.length === 1 ? "" : "s"}</button></div>` : `<p class="unknowns">Asking ChatGPT needs the Android app.</p>` : ""}
+      : qs.length ? canSearch() ? `<div class="btns stack"><button id="askai" class="${rows.length ? "" : "primary "}needsweb">${rows.length ? "Ask again now" : `Ask ChatGPT ${qs.length} question${qs.length === 1 ? "" : "s"}`}</button></div>` : `<p class="unknowns">Asking ChatGPT needs the Android app.</p>` : ""}
     ${rows.length ? `<h2 class="sec">Recommended most <small>${when(rep.t)}</small></h2>
       <div class="board">${share.map(({ x, n }) => `<div class="brow ${x.origin === s.origin ? "me" : ""}"><span class="nm"><b>${esc(x.name)}</b><small>${x.origin === s.origin ? "You" : "Competitor"}</small></span><span class="share ${n === 0 ? "s-fail" : n >= rows.length / 2 ? "s-pass" : "s-part"}"><b>${n}</b> of ${rows.length}</span></div>`).join("")}</div>
       <h2 class="sec">Each question</h2>
@@ -1538,8 +1577,9 @@ function cmpAI(s, all) {
 }
 function bindAI(s, all) {
   if ($("askai")) $("askai").onclick = () => askAI(s, all);
+  autoAsk(s.origin);
 }
-async function askAI(s, all) {
+async function askAI(s, all, { quiet = false } = {}) {
   if (S.asking) return;
   const progress = (text) => { if (!text) return; S.asking.text = text; jobNotice({ text }); const el = $("askprog"); if (el) el.textContent = text; };
   if (S.job) return notice(`${esc(S.job.label)} is still running. Wait for it to finish, or press Stop.`);
@@ -1547,7 +1587,7 @@ async function askAI(s, all) {
   render();
   await keepRunning("Asking ChatGPT", "Keeps going in the background. This goes away when it's done.");
   try {
-    const got = await withBrowser("Asking ChatGPT", (job) => stoppable(askChatGPT(aiQuestions(s), readChat, progress), job));
+    const got = await withBrowser("Asking ChatGPT", (job) => stoppable(askChatGPT(aiQuestions(s), readChat, progress, undefined, { quiet }), job));
     if (!got) return;
     const old = new Map((S.data.get(aiKey(s.origin))?.rows || []).map((r) => [r.q, r]));
     let done = 0;
@@ -1561,8 +1601,8 @@ async function askAI(s, all) {
       done++;
     }
     if (done) { S.data.set(aiKey(s.origin), { t: new Date().toISOString(), engine: "ChatGPT", rows: [...old.values()] }); await putData([aiKey(s.origin)]); toast(`Got ${done} answer${done === 1 ? "" : "s"} from ChatGPT`); }
-    if (done < got.length || !got.length) notice(`Couldn't read ${got.length ? got.length - done : "any"} of ChatGPT's answers. Nothing was recorded for ${got.length - done === 1 ? "it" : "them"}.`);
-  } catch (e) { fail(e); }
+    if (!quiet && (done < got.length || !got.length)) notice(`Couldn't read ${got.length ? got.length - done : "any"} of ChatGPT's answers. Nothing was recorded for ${got.length - done === 1 ? "it" : "them"}.`);
+  } catch (e) { if (!quiet) fail(e); }
   finally { S.asking = null; stopKeepRunning(); lastScreen = null; render(); }
 }
 
@@ -1763,7 +1803,7 @@ function quickAdd(pre = {}) {
       try {
         const f = await detectBusiness(o);
         if (w.foundFor !== o) return;
-        w.found = { name: f.name || "", category: f.category || "", locations: f.locations, services: f.services, areas: f.areas, phone: f.phone };
+        w.found = { name: f.name || "", category: f.category || "", locations: f.locations, services: f.services, areas: f.areas, phone: f.phone, hours: f.hours || null };
         w.foundNote = `Found on ${hostOf(o)}${f.category ? "" : ". Add what it does (for example: roofing contractor)"}. Change anything that's wrong.`;
         // Searches to track: the main services in the main town, unless you've typed your own.
         // The main market: the first town served, else the base.

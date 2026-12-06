@@ -62,12 +62,13 @@ export async function townsAround(center, radiusKm = 45) {
 }
 
 /** Pick up to n places spread out over the area: each next one is the farthest from those already picked (bigger towns first on ties). */
-export function spread(places, n, picked = []) {
+export function spread(places, n, picked = [], near = null) {
   const out = [...picked], pool = places.filter((p) => !out.some((o) => distanceKm(o, p) < 6));
   while (out.length < n && pool.length) {
     let best = 0, bestD = -1;
-    // Room around it counts up to 20 km; past that, the bigger town (more people searching) wins.
-    pool.forEach((p, i) => { const d = Math.min(...out.map((o) => distanceKm(o, p)), 20) + 8 * Math.log10(p.pop || 1000); if (d > bestD) { bestD = d; best = i; } });
+    // Room around it counts up to 20 km; past that, the bigger town (more people searching) wins. With near (the
+    // business), each km from it costs a little: a big town next door (York) beats a bigger one an hour away.
+    pool.forEach((p, i) => { const d = Math.min(...out.map((o) => distanceKm(o, p)), 20) + 8 * Math.log10(p.pop || 1000) - (near ? 0.35 * distanceKm(near, p) : 0); if (d > bestD) { bestD = d; best = i; } });
     const [p] = pool.splice(best, 1);
     out.push(p);
     for (let i = pool.length - 1; i >= 0; i--) if (distanceKm(p, pool[i]) < 6) pool.splice(i, 1);
@@ -124,6 +125,27 @@ export function searchPlan(keyword, biz = {}, also = [], n = 3, towns = null) {
 }
 
 /**
+ * What a business most wants to be found for, worked out from what's known about it, for the area scan to suggest:
+ * a keyword it tracks (without its town), else its first service, then what it does (its Google category), then
+ * the next service or keyword. Never two where one holds the other ("permanent lighting" and "govee permanent
+ * lighting"). Up to n, lower case.
+ */
+export function suggestSearches(biz = {}, keywords = [], n = 3, towns = null) {
+  const kws = keywords.map((k) => coreKeyword(k, biz, towns)).filter(Boolean), svc = (biz.services || []).map((x) => String(x).toLowerCase().trim());
+  const out = [];
+  const add = (x) => {
+    const v = String(x || "").toLowerCase().replace(/\s+/g, " ").trim();
+    if (!v || v.length < 3 || v.length > 50 || out.length >= n) return;
+    if (out.some((o) => o === v || o.includes(v) || v.includes(o))) return;
+    out.push(v);
+  };
+  add(kws[0] || svc[0]);
+  add(biz.category);
+  for (const x of [...kws.slice(1), ...svc, ...kws]) add(x);
+  return out;
+}
+
+/**
  * The searches customers in a town make for this business, best guesses first: "<keyword> <town>", the business's
  * own tracked keywords (without their place), its Google category and main services, then "<keyword> near <town>".
  * Each different, up to max.
@@ -169,7 +191,7 @@ export function sameTrade(category, words) {
  * onProgress(text, { done, total }): steps done and an estimate of all steps (a Maps search is 1, a website rating 3),
  * for a progress bar and the time left. The total grows when the scan goes further out.
  */
-export async function scanArea({ biz, keyword, searchMaps, rate = null, maxTowns = 10, radiusKm = 50, maxRated = 6, tries = 4, also = [], searches = null, nSearches = 3, searchGoogle = null, searchMapsAll = null, maxRings = 2, ringTowns = 6, onProgress = () => {} }) {
+export async function scanArea({ biz, keyword, searchMaps, rate = null, maxTowns = 14, radiusKm = 50, maxRated = 6, tries = 4, also = [], searches = null, nSearches = 3, searchGoogle = null, searchMapsAll = null, maxRings = 2, ringTowns = 6, onProgress = () => {} }) {
   keyword = (keyword || biz.category || "").trim();
   if (!keyword) throw new Error("Add what the business does (for example: roofing contractor) first.");
   const base = (biz.locations || [])[0] || biz.city || "";
@@ -200,13 +222,14 @@ export async function scanArea({ biz, keyword, searchMaps, rate = null, maxTowns
   // The towns: home, the areas it serves, then the biggest towns around, spread out.
   onProgress("Finding the towns around you…", { done: 0, total: 0 });
   const served = [];
-  for (const a of (biz.areas || []).filter((x) => !/county|region|state|^[A-Z]{2}$/i.test(x)).slice(0, 3)) {
+  // Every town the business says it serves (up to 8): where its customers are, so where it most needs to show up.
+  for (const a of (biz.areas || []).filter((x) => !/county|region|state|township|^[A-Z]{2}$/i.test(x)).slice(0, 8)) {
     const g = await geocode(/,\s*[A-Z]{2}\b/.test(a) || !state ? a : `${a}, ${state}`).catch(() => null);
     // The home town (or a town already in) listed again as an area served is searched once.
     if (g && distanceKm(home, g) <= radiusKm * 1.5 && distanceKm(home, g) >= 6 && !served.some((s) => distanceKm(s, g) < 6)) served.push({ name: a.split(",")[0].trim(), lat: g.lat, lng: g.lng, km: distanceKm(home, g), pop: 1e6, served: true });
   }
   const around = await townsAround(home, radiusKm).catch(() => []);
-  const picked = spread(around, maxTowns, [{ name: base.split(",")[0].trim(), lat: home.lat, lng: home.lng, km: 0, pop: 1e7, home: true }, ...served]);
+  const picked = spread(around, Math.max(maxTowns, served.length + 5), [{ name: base.split(",")[0].trim(), lat: home.lat, lng: home.lng, km: 0, pop: 1e7, home: true }, ...served], home);
   // Each town's county and state, so a result across a line stands out.
   const addTowns = async (list, ring) => {
     for (const t of list) {
@@ -222,6 +245,9 @@ export async function scanArea({ biz, keyword, searchMaps, rate = null, maxTowns
   // best of its website's place in the results, its place in the map box and its place in the AI answer. A robot check
   // (or two pages in a row that won't load) stops Google for the rest of the scan: those towns use their Maps rank.
   const webPass = async (list, j) => {
+    // A town already #1 needs no more searches: its overall spot can't get better (and fewer pages keep Google
+    // from asking for a robot check).
+    list.forEach((t) => { if (j && t.web?.best?.spot === 1) t.webDone = true; });
     const jobs = list.map((t) => ({ t, q: plan[j] && `${plan[j]} ${t.label}` })).filter((x) => x.q && !x.t.webDone);
     if (webOff || !jobs.length) return;
     jobs.forEach((x) => (x.t.webQueued = true));
@@ -314,6 +340,8 @@ export async function scanArea({ biz, keyword, searchMaps, rate = null, maxTowns
       t.maps = { rank: t.rank, q: t.q, read: t.read, count: t.count, results: t.results, tried: t.tried };
       t.src = "google";
       t.q = g.q; t.read = true; t.rank = g.spot; t.site = g.site; t.pack = g.pack; t.ai = g.ai; t.aiNamed = g.aiNamed;
+      // Not on Google's first page there, but on Google Maps: that's still where customers find you (viaMaps).
+      if (!g.spot && t.maps.rank) { t.rank = t.maps.rank; t.viaMaps = true; }
       t.results = t.web.results; t.count = t.results.find((r) => r.q === g.q)?.count ?? null; t.tried = t.results.filter((r) => r.read).map((r) => r.q);
       // Above you: the map box businesses listed before you (all 3 when you're not in it); none when you're #1.
       t.ahead = g.spot === 1 ? [] : g.box.filter((m) => !isMe(m, biz)).slice(0, g.pack ? g.pack - 1 : 3).map((m) => m.name);
@@ -342,6 +370,8 @@ export async function scanArea({ biz, keyword, searchMaps, rate = null, maxTowns
   // Past the edge: while it shows up in the outer towns, search a ring of towns further out, toward where it showed up.
   let reach = radiusKm;
   for (let ring = 1; ring <= maxRings; ring++) {
+    // Google stopped (a robot check, or pages that won't load): further towns would be Maps only. Stop here.
+    if (searchGoogle && webOff) break;
     const edge = towns.filter((t) => t.rank && t.km >= reach * 0.6);
     if (!edge.length) break;
     const next = Math.round(reach * 1.6);
@@ -410,6 +440,8 @@ export function upgradeArea(a) {
     Object.assign(t, { rank: t.maps.rank, read: true, count: t.maps.count, q: t.maps.q, results: t.maps.results || [], tried: t.maps.tried || [], web: { read: false, why: "Google couldn't be read" } });
     delete t.src; delete t.maps;
   }
+  // Read on Google, not on its first page, but on Google Maps: the Maps spot.
+  for (const t of a?.towns || []) if (t.src && t.read && !t.rank && t.maps?.rank) { t.rank = t.maps.rank; t.viaMaps = true; }
   return a;
 }
 
