@@ -16,6 +16,12 @@ Opportunity types (each scored by impressions x gap x what this site has learned
   decline        a page's clicks or impressions fell sharply vs the previous period -> check what changed
   competitor_gap a topic or customer question 2+ rivals cover and you don't (from compete.py scan) -> section/FAQ/new page
   trend          a phrase people search around your services that no page answers (from compete.py trends) -> section/FAQ
+  (ctr_gap leaves out brand searches listed in "brand_terms": on those the homepage takes the click.)
+  question_cluster  many small question searches (how/can/where...) land on one page, each too small to flag alone, with
+                 few or no clicks -> add a section or FAQs that answer the top questions in their own words
+Also reported, never actioned: AI-assistant follow-ups (Search Console queries such as "can you show me a picture" or "how
+much would this cost?" that read like a follow-up typed into Google's AI Mode, not a search). They show which pages an AI
+answer is using; make sure those pages carry captioned real photos and a plain answer. INFERRED from the wording only.
 
 Files in state_dir (commit them so every session and machine shares the memory):
   latest.md / latest.json   the current opportunity list
@@ -41,7 +47,28 @@ sys.path.insert(0, str(ROOT))
 
 # Rough organic CTR by position (INFERRED; varies by query and SERP features). Used only to spot pages that underperform.
 EXPECTED_CTR = {1: 0.28, 2: 0.15, 3: 0.10, 4: 0.07, 5: 0.05, 6: 0.04, 7: 0.03, 8: 0.025, 9: 0.02, 10: 0.02}
-TYPES = ["ctr_gap", "striking", "unanswered", "cannibal", "decline", "competitor_gap", "trend"]
+TYPES = ["ctr_gap", "striking", "unanswered", "cannibal", "decline", "competitor_gap", "trend", "question_cluster"]
+
+# Question-style searches (INFERRED from the first words). Bing and AI search send many long, one-off questions.
+QUESTION_START = ("how ", "what ", "where ", "when ", "why ", "which ", "who ", "can ", "could ", "do ", "does ", "is ", "are ",
+                  "should ", "will ", "best way ", "tips ")
+# Follow-ups typed into an AI chat (Google AI Mode) rather than a search: they point back at something already shown.
+AI_FOLLOWUP = ("show me", "can you show", "can you give me", "any pictures", "any pics", "more pics", "a picture", "a photo",
+               "a real image", "how much would this", "how much would that", "how much do they charge", "can i see",
+               "what about", "for the ", "and the ")
+
+
+def is_question(q: str) -> bool:
+    q = q.lower().strip()
+    return q.endswith("?") or q.startswith(QUESTION_START)
+
+
+def is_ai_followup(q: str, brand_terms: list[str]) -> bool:
+    """A short query that refers back to something ("this", "a picture") and names no service or brand term."""
+    q = q.lower().strip()
+    if len(q.split()) > 8 or any(t in q for t in brand_terms):
+        return False
+    return q.startswith(AI_FOLLOWUP) or any(f" {w}" in f" {q}" for w in ("show me a", "a picture", "a photo", "more pics"))
 DEFAULTS = {
     "min_impressions": 20,
     "max_changes_per_run": 3,
@@ -140,13 +167,22 @@ def find_opportunities(qp: list[dict], pages_now: list[dict], pages_prev: list[d
     skip = [s.lower() for s in cfg.get("ignore_queries_containing", [])]
     keep = lambda q: not any(s in q.lower() for s in skip)
 
-    # Page-level CTR gap (title/description).
+    # Page-level CTR gap (title/description). Brand searches are left out: when someone searches the business name, the
+    # homepage takes the click and other pages show as extra links under it, so their low CTR there is expected.
+    brand = [b.lower() for b in cfg.get("brand_terms", [])]
+    is_brand = lambda q: any(b in q.lower() for b in brand)
     for r in pages_now:
+        if brand:
+            br = [x for x in qp if x["page"] == r["page"] and is_brand(x["query"])]
+            imp_b, clk_b = sum(x["impressions"] for x in br), sum(x["clicks"] for x in br)
+            if imp_b:
+                rest = r["impressions"] - imp_b
+                r = dict(r, impressions=rest, clicks=r["clicks"] - clk_b, ctr=(r["clicks"] - clk_b) / rest if rest > 0 else 0)
         pos = round(r["position"])
         if 1 <= pos <= 10 and r["impressions"] >= mi:
             exp = EXPECTED_CTR.get(pos, 0.02)
             if r["ctr"] < exp * 0.6:
-                top = sorted([x for x in qp if x["page"] == r["page"] and keep(x["query"])], key=lambda x: -x["impressions"])[:5]
+                top = sorted([x for x in qp if x["page"] == r["page"] and keep(x["query"]) and not is_brand(x["query"])], key=lambda x: -x["impressions"])[:5]
                 gap = exp - r["ctr"]
                 ops.append({"type": "ctr_gap", "page": path_of(r["page"]), "query": top[0]["query"] if top else "",
                             "queries": [x["query"] for x in top], "impressions": r["impressions"], "clicks": r["clicks"],
@@ -173,6 +209,21 @@ def find_opportunities(qp: list[dict], pages_now: list[dict], pages_prev: list[d
             ops.append({"type": "unanswered", "page": path_of(best["page"]), "query": q, "impressions": imp,
                         "position": round(best["position"], 1), "score": imp * 0.3,
                         "suggest": "People search this but no page answers it well. Add a focused section or FAQ to the closest page, or plan a new page if it is a distinct topic you really serve."})
+
+    # Question clusters: a page that many small questions land on, none big enough to be flagged on its own.
+    clusters: dict[str, list[dict]] = {}
+    for r in qp:
+        if keep(r["query"]) and is_question(r["query"]) and r["impressions"] < mi and not is_ai_followup(r["query"], cfg.get("service_terms", [])):
+            clusters.setdefault(r["page"], []).append(r)
+    for page, rows in clusters.items():
+        imp = sum(x["impressions"] for x in rows)
+        clicks = sum(x["clicks"] for x in rows)
+        if len(rows) >= 5 and imp >= mi and clicks / imp < 0.03:
+            top = sorted(rows, key=lambda x: (-x["impressions"], x["position"]))[:8]
+            ops.append({"type": "question_cluster", "page": path_of(page), "query": top[0]["query"], "queries": [x["query"] for x in top],
+                        "impressions": imp, "clicks": clicks, "position": round(sum(x["position"] * x["impressions"] for x in rows) / imp, 1),
+                        "score": imp * 0.4,
+                        "suggest": f"{len(rows)} different questions land here with {clicks} click(s). Add a section or FAQs that answer the top ones in their own words: " + "; ".join(x["query"] for x in top[:5]) + "."})
 
     # Declines.
     prev = {r["page"]: r for r in pages_prev}
@@ -220,6 +271,7 @@ def cmd_scan(a):
     prev_tot = {"clicks": sum(r["clicks"] for r in pages_prev), "impressions": sum(r["impressions"] for r in pages_prev)}
     out = {"date": date.today().isoformat(), "window": [cs, ce], "previous": [ps, pe], "totals": totals, "previous_totals": prev_tot,
            "actionable": actionable, "watch": [o for o in ops if o["type"] == "decline"], "all": ops[:60],
+           "ai_followups": ai_followups(qp, cfg),
            "weights": {t: weight(learn, t) for t in TYPES}}
     (cfg["_state"] / "latest.json").write_text(json.dumps(out, indent=2, ensure_ascii=False), encoding="utf-8")
     lines = [f"# SEO loop scan {out['date']}", "",
@@ -238,10 +290,25 @@ def cmd_scan(a):
         lines.append("Nothing worth changing this week. Stop here.")
     if out["watch"]:
         lines += ["", "## Watch (investigate, don't rewrite)", ""] + [f"- `{o['page']}`: impressions {o['prev_impressions']} -> {o['impressions']}, clicks {o['prev_clicks']} -> {o['clicks']}" for o in out["watch"]]
+    if out["ai_followups"]:
+        lines += ["", "## AI answer follow-ups (INFERRED: queries that read like follow-ups typed into Google AI Mode)", "",
+                  "These pages are being used in AI answers. Check they show captioned real photos and a plain answer near the top.", ""]
+        lines += [f"- `{f['page']}`: " + ", ".join(f'"{q}"' for q in f["queries"][:6]) + f" ({f['impressions']} impressions)" for f in out["ai_followups"]]
     lines += ["", "Weights learned from past changes (1.0 = no evidence yet): " + ", ".join(f"{k} {v}" for k, v in out["weights"].items())]
     (cfg["_state"] / "latest.md").write_text("\n".join(lines) + "\n", encoding="utf-8")
     print("\n".join(lines))
     print(f"\nACTIONABLE: {len(actionable)}")
+
+
+def ai_followups(qp: list[dict], cfg: dict) -> list[dict]:
+    """Group AI-chat-style follow-up queries by page (report only; never drives a change)."""
+    by_page: dict[str, list[dict]] = {}
+    for r in qp:
+        if is_ai_followup(r["query"], cfg.get("service_terms", [])):
+            by_page.setdefault(path_of(r["page"]), []).append(r)
+    out = [{"page": p, "queries": [x["query"] for x in sorted(rows, key=lambda x: -x["impressions"])],
+            "impressions": sum(x["impressions"] for x in rows)} for p, rows in by_page.items()]
+    return sorted(out, key=lambda f: -f["impressions"])
 
 
 # ---------------------------------------------------------------- record and evaluate

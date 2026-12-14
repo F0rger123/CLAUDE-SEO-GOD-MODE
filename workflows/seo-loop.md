@@ -25,12 +25,18 @@ Built to be cheap: the scan is a deterministic script with no AI calls. The agen
   "allowed_changes": ["title", "meta_description", "answer_paragraph", "faq", "internal_links", "section"],
   "never_change": ["prices", "legal/contract wording", "guarantees, reviews, years in business"],
   "ignore_queries_containing": ["towns you don't serve"],
+  "brand_terms": ["acme roofing", "acmeroofing"],
+  "service_terms": ["roof", "roofing", "shingle", "gutter"],
   "market": { "services": ["roof replacement", "roof repair"], "areas": ["York PA", "Hanover PA"], "niche": "residential roofing" },
   "competitors": [],
   "page_sources": { "/": "src/app/page.tsx" },
   "commands": { "test": "npm test", "build": "npm run build", "deploy": "npm run deploy", "push": "git push", "notify": "node scripts/indexnow.mjs {paths}" }
 }
 ```
+
+`brand_terms`: searches for the business name. The homepage takes those clicks and other pages appear as extra links under it, so `ctr_gap` leaves them out (otherwise every page looks like it has a CTR problem on brand searches). `service_terms`: words that make a query a real search for your service; a short query without them that reads like "show me a picture" or "how much would this cost?" is reported as an AI-answer follow-up instead (see below).
+
+The scan also reports, without acting on them, **AI answer follow-ups**: Search Console queries that read like a follow-up typed into Google AI Mode. They show which pages an AI answer is drawing on; make sure those pages carry captioned real photos and a plain answer near the top. And it finds **question clusters**: five or more small question searches (how/can/where/do...) landing on one page with almost no clicks, each too small to flag on its own. Answer the top ones in a section or FAQs.
 
 ## Each run (the agent's whole job)
 

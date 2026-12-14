@@ -1,5 +1,15 @@
 # Changelog
 
+## 2.12.1 (2026-12-14): the SEO loop finds question clusters and AI follow-ups, and stops flagging brand sitelinks
+
+Found while auditing masondixonled.com (self-improvement loop):
+
+- **False positive fixed:** `ctr_gap` flagged pages such as /govee-permanent-lighting and /privacy for "mason dixon led" at 0% CTR. On a brand search the homepage takes the click and the other pages show as extra links under it, so their low CTR is expected. New config `brand_terms`: those searches are left out of the page's CTR before it is judged, and out of the suggested queries.
+- **False negative fixed:** the install guide had 145 impressions from dozens of different question searches ("how do govee lights attach to house", "how to install on slanted soffit", "what ladder for a second story"), each below `min_impressions`, with almost no clicks. The loop never saw them. New opportunity type `question_cluster`: 5+ small question searches on one page, combined impressions over the minimum and CTR under 3%. It is learned and weighted like the other types.
+- **New report (never actioned):** AI answer follow-ups. Queries like "can you show me a picture", "how much would this cost?" or "for the garage door" read like follow-ups typed into Google AI Mode, not searches. They are grouped by page in `latest.md` so you can check those pages show captioned real photos and a plain answer. New config `service_terms` keeps real service searches out of this list. INFERRED from wording only.
+- Tests: `tests/test_loop.py` (8 tests) locks in all three.
+- `geo_citability` failed with "Required packages not installed" when the MCP server's Python lacked `requests` and `beautifulsoup4`; install them with `pip install requests beautifulsoup4`.
+
 ## 2.12.0 (2026-12-06): the area scan fills itself in
 
 - Scan the area reads the website first when details are missing: the town, the towns it serves, what it does and its services. It suggests the searches (a tracked keyword or the main service, then what it does, then the next service) and shows them in the form to check or change. The last scan's searches are one tap away.
