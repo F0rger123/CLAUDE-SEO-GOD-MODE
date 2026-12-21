@@ -327,9 +327,13 @@ def main():
           f"{len(idx) - len(bad)}/{len(idx)} indexable pages{eg(bad)}", tag="INFERRED",
           tip="Expand thin pages with specifics customers need (process, pricing factors, proof, FAQs) or merge them.", impact="Medium", pages=bad)
     others = [p for p in idx if p["url"] != site]
-    bad = failing(others, lambda p: p.get("inlinks", 0) >= 2)
-    c.add("content", "Pages are internally linked (2+ inlinks)", 1.0 if not others else share(others, lambda p: p.get("inlinks", 0) >= 2), 4,
-          f"{len(others) - len(bad)}/{len(others)} pages{eg(bad)}",
+    # With only a few pages crawled, most links point at pages that were never fetched, so a page's inlink count
+    # is mostly missing data, not a site problem: report it as unknown instead of failing it.
+    few = len(idx) < 5
+    bad = [] if few else failing(others, lambda p: p.get("inlinks", 0) >= 2)
+    c.add("content", "Pages are internally linked (2+ inlinks)",
+          None if few else 1.0 if not others else share(others, lambda p: p.get("inlinks", 0) >= 2), 4,
+          f"only {len(idx)} page(s) crawled: too few to count links between pages" if few else f"{len(others) - len(bad)}/{len(others)} pages{eg(bad)}",
           "Link every important page from the nav or 2–3 related pages with descriptive anchors.", impact="Medium", pages=bad)
     # Server speed: time to first byte, one request at a time (not the crawl's parallel downloads), the middle of
     # 3 tries, on the homepage and up to 4 more pages.

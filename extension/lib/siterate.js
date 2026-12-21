@@ -500,8 +500,12 @@ export async function rateSite(siteUrl, { maxPages = 30, onProgress = () => {}, 
   add("site-words", "content", "Pages have substantial text (250+ words)", share(idx, (p) => p.word_count >= 250), 8, `${idx.length - bad.length}/${idx.length} indexable pages${eg(bad)}`,
     "Expand thin pages with specifics customers need (process, pricing factors, proof, FAQs) or merge them.", "INFERRED", "Medium", bad);
   const others = idx.filter((p) => p.url !== site);
-  bad = failing(others, (p) => p.inlinks >= 2);
-  add("site-inlinks", "content", "Pages are internally linked (2+ inlinks)", others.length ? share(others, (p) => p.inlinks >= 2) : 1, 4, `${others.length - bad.length}/${others.length} pages${eg(bad)}`,
+  // With only a few pages crawled, most links point at pages that were never fetched, so a page's inlink count is
+  // mostly missing data, not a site problem: report it as unknown instead of failing it (rate_site.py does the same).
+  const fewPages = idx.length < 5;
+  bad = fewPages ? [] : failing(others, (p) => p.inlinks >= 2);
+  add("site-inlinks", "content", "Pages are internally linked (2+ inlinks)", fewPages ? null : others.length ? share(others, (p) => p.inlinks >= 2) : 1, 4,
+    fewPages ? `only ${idx.length} page(s) crawled: too few to count links between pages` : `${others.length - bad.length}/${others.length} pages${eg(bad)}`,
     "Link every important page from the nav or 2–3 related pages with descriptive anchors.", "OBSERVED", "Medium", bad);
   // Server speed: time to first byte, one request at a time (not the crawl's parallel downloads), the middle of
   // 3 tries, on the homepage and up to 4 more pages (rate_site.py does the same).
