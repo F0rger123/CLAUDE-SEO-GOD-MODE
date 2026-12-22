@@ -1,21 +1,26 @@
 <p align="center">
-  <img src="assets/banner.svg" alt="CLAUDE SEO GOD MODE" width="100%">
+  <img src="assets/hero.webp" alt="A demo site is rated 35 out of 100, grade F. Four fixes are ticked off one by one and the score climbs to 96, grade A, with search, answer engine and AI search scores rising too." width="100%">
 </p>
 
 <p align="center">
+  <a href="https://github.com/F0rger123/CLAUDE-SEO-GOD-MODE/stargazers"><img src="https://img.shields.io/github/stars/F0rger123/CLAUDE-SEO-GOD-MODE?style=flat-square&labelColor=000000&color=15803d&logo=github&logoColor=white" alt="GitHub stars"></a>
   <a href="https://github.com/F0rger123/CLAUDE-SEO-GOD-MODE/actions/workflows/ci.yml"><img src="https://github.com/F0rger123/CLAUDE-SEO-GOD-MODE/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
-  <img src="https://img.shields.io/badge/Claude%20Code-plugin%20%2B%20skill-ff7a45" alt="Claude Code plugin + skill">
-  <img src="https://img.shields.io/badge/MCP-32%20tools-5c4ee5" alt="MCP server: 32 tools">
-  <img src="https://img.shields.io/badge/python-3.10%2B-3776ab" alt="Python 3.10+">
-  <img src="https://img.shields.io/badge/data-never%20fabricated-2ea44f" alt="Data never fabricated">
+  <img src="https://img.shields.io/badge/Claude%20Code-plugin%20%2B%20skill-000000?style=flat-square&labelColor=000000" alt="Claude Code plugin and skill">
+  <img src="https://img.shields.io/badge/MCP-32%20tools-000000?style=flat-square&labelColor=000000" alt="MCP server with 32 tools">
+  <img src="https://img.shields.io/badge/data-never%20made%20up-15803d?style=flat-square&labelColor=000000" alt="Data is never made up">
+  <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-000000?style=flat-square&labelColor=000000" alt="MIT license"></a>
 </p>
 
-<p align="center"><a href="https://github.com/F0rger123/CLAUDE-SEO-GOD-MODE/releases/latest/download/seo-god-mode-extension.zip"><img src="https://img.shields.io/badge/Download-Chrome%20extension-2f3fbf?logo=googlechrome&logoColor=white" alt="Download the Chrome extension"></a> <a href="https://github.com/F0rger123/CLAUDE-SEO-GOD-MODE/releases/download/android-app/SEO-God-Mode.apk"><img src="https://img.shields.io/badge/Download-Android%20app-000000?logo=android&logoColor=white" alt="Download the Android app"></a></p>
+<h3 align="center">Paste a website into Claude. Get a score out of 100, the fixes ranked by points, and the work done for you.<br>Covers Google, Bing and AI search like ChatGPT. No API keys needed to start.</h3>
 
-<p align="center"><b>The all-in-one SEO operating system for Claude.</b><br>
-One prompt starts a client. Claude onboards, audits, pulls real Search Console and Bing data, fixes what it safely can, tells you exactly what to approve, and remembers everything for next time.</p>
+<p align="center">
+  <a href="#-rate-any-website-in-one-prompt"><b>Rate a site now</b></a> ·
+  <a href="https://github.com/F0rger123/CLAUDE-SEO-GOD-MODE/releases/latest/download/seo-god-mode-extension.zip"><b>Get the Chrome extension</b></a> ·
+  <a href="https://github.com/F0rger123/CLAUDE-SEO-GOD-MODE/releases/download/android-app/SEO-God-Mode.apk"><b>Get the Android app</b></a> ·
+  <a href="#quick-start-people"><b>Install in Claude</b></a>
+</p>
 
-<p align="center"><a href="https://github.com/F0rger123/claude-business-god-mode"><img src="https://img.shields.io/badge/part%20of-Claude%20Business%20God%20Mode-f59e0b?style=for-the-badge" alt="Part of Claude Business God Mode"></a></p>
+<p align="center"><sub>⭐ If it finds something your last audit missed, a star helps the next person find it.</sub></p>
 
 ---
 
@@ -80,7 +85,7 @@ From a terminal: `python scripts/rate_site.py example.com`. From MCP: `seo_rate_
   <img src="assets/extension-tracknew.png" alt="Extension: track a new site step by step" width="240">
 </p>
 
-<p><a href="https://github.com/F0rger123/CLAUDE-SEO-GOD-MODE/releases/latest/download/seo-god-mode-extension.zip"><img src="https://img.shields.io/badge/Download-Chrome%20extension%20(.zip)-2f3fbf?style=for-the-badge&logo=googlechrome&logoColor=white" alt="Download the Chrome extension"></a></p>
+<p><a href="https://github.com/F0rger123/CLAUDE-SEO-GOD-MODE/releases/latest/download/seo-god-mode-extension.zip"><img src="https://img.shields.io/badge/Download-Chrome%20extension%20(.zip)-000000?style=for-the-badge&logo=googlechrome&logoColor=white" alt="Download the Chrome extension"></a></p>
 
 Install in four clicks: download the zip and unzip it, open `chrome://extensions`, turn on **Developer mode**, click **Load unpacked** and pick the unzipped folder. Details: [extension/README.md](extension/README.md). Chrome Web Store kit: [store/LISTING.md](store/LISTING.md).
 
