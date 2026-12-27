@@ -8,6 +8,7 @@ export async function readChat(q = null) {
   window.__sgmChat = true;
   const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
   let last = "", same = 0, retries = 0;
+  const plain = (s) => String(s || "").toLowerCase().replace(/\s+/g, " ").trim();
   try {
     for (let i = 0; i < 150; i++) {
       await sleep(1000);
@@ -28,6 +29,9 @@ export async function readChat(q = null) {
         const retry = [...document.querySelectorAll("button")].find((b) => /^(retry|regenerate|try again)$/i.test((b.innerText || b.getAttribute("aria-label") || "").trim()));
         if (retry) { retry.click(); retries++; same = 0; last = ""; await sleep(2000); continue; }
       }
+      // Still the page of the question before: its answer isn't this one's. Wait for the new page.
+      const asked = [...document.querySelectorAll('[data-message-author-role="user"], [data-message-role="user"]')].pop();
+      if (q && asked && !plain(asked.innerText).includes(plain(q).slice(0, 60))) { last = ""; same = 0; continue; }
       // The signed-in page marks answers data-message-author-role; the signed-out phone page data-message-role.
       const msgs = document.querySelectorAll('[data-message-author-role="assistant"], [data-message-role="assistant"]');
       const m = msgs[msgs.length - 1];

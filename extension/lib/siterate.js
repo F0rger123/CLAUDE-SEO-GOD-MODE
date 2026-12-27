@@ -5,7 +5,7 @@
  * tests/e2e.mjs runs both on the same fixture sites and fails if any score or check ratio differs.
  * Changing a check: change rate_site.py and this file together.
  */
-import { botChallenge, isNoindex, isNosnippet, normalizeUrl, parseJsonld, parsePage, sameSite, schemaTypes } from "./pyparse.js";
+import { botChallenge, isNoindex, isNosnippet, LOCAL_TYPES, normalizeUrl, parseJsonld, parsePage, sameSite, schemaTypes } from "./pyparse.js";
 import { parseRobots, robotsAllows } from "./site.js";
 
 export const RUBRIC_VERSION = "2.1";
@@ -47,9 +47,7 @@ export function localityOf(addr) {
   if (a && typeof a === "object") return a.addressLocality || a.streetAddress || "";
   return typeof a === "string" ? a.trim() : "";
 }
-const ENTITY_TYPES = new Set(["Organization", "LocalBusiness", "Corporation", "ProfessionalService", "Store", "Restaurant",
-  "MedicalBusiness", "LegalService", "HomeAndConstructionBusiness", "GeneralContractor", "Plumber", "Electrician", "RoofingContractor",
-  "HVACBusiness", "AutoRepair", "Dentist", "Person", "NGO", "EducationalOrganization", "SoftwareApplication", "OnlineStore", "OnlineBusiness"]);
+const ENTITY_TYPES = new Set([...LOCAL_TYPES, "Organization", "Corporation", "Person", "NGO", "EducationalOrganization", "SoftwareApplication", "OnlineStore", "OnlineBusiness"]);
 const NON_LOCAL = new Set(["Organization", "Corporation", "Person", "NGO", "SoftwareApplication", "OnlineBusiness", "EducationalOrganization"]);
 const SKIP_EXT = [".jpg", ".jpeg", ".png", ".gif", ".webp", ".avif", ".svg", ".pdf", ".zip", ".mp4", ".mp3", ".css", ".js", ".ico",
   ".woff", ".woff2", ".ttf", ".xml", ".txt", ".doc", ".docx", ".xls", ".xlsx"];
@@ -118,6 +116,8 @@ const share = (items, pred) => (items.length ? items.filter(pred).length / items
 const pathOf = (url) => { try { return new URL(url).pathname || "/"; } catch { return "/"; } };
 const failing = (items, pred, key = "url") => items.filter((p) => !pred(p)).map((p) => pathOf(p[key]));
 const eg = (paths, n = 3) => (paths.length ? `; e.g. ${paths.slice(0, n).join(", ")}` + (paths.length > n ? ` (+${paths.length - n} more)` : "") : "");
+/** Text for comparing a question with the page: one kind of quote mark, no space before punctuation. */
+const plainText = (s) => ws(String(s ?? "").toLowerCase().replace(/[\u2018\u2019\u02bc]/g, "'").replace(/[\u201c\u201d]/g, '"')).replace(/ ([?!.,;:])/g, "$1");
 const clen = (s) => [...(s || "")].length;  // Python len(): code points
 const ws = (s) => String(s ?? "").split(/\s+/).filter(Boolean).join(" ");
 const skippedLevels = (levels) => { const seq = [1, ...levels]; return seq.slice(1).map((b, i) => [seq[i], b, i]).filter(([a, b]) => b - a > 1).map(([a, b, i]) => `${i === 0 ? "start" : "H" + a}→H${b}`); };
@@ -132,7 +132,12 @@ async function pyFetch(url, { timeout = 20000, headers: send, signal = null } = 
   try {
     const r = await fetch(url, { cache: "no-store", credentials: "omit", redirect: "follow", signal: stopper(timeout, signal), ...(send ? { headers: send } : {}) });
     const ttfb_ms = Math.round(performance.now() - t0);  // headers are in
-    const body = await r.text();
+    let body = "";
+    if (/\.gz$/i.test(new URL(r.url || url).pathname) && typeof DecompressionStream === "function") {
+      // A gzipped sitemap sent as a file (crawlers unpack these; the browser only unpacks a compressed transfer).
+      const buf = new Uint8Array(await r.arrayBuffer());
+      body = buf[0] === 0x1f && buf[1] === 0x8b ? await new Response(new Blob([buf]).stream().pipeThrough(new DecompressionStream("gzip"))).text() : new TextDecoder().decode(buf);
+    } else body = await r.text();
     const headers = {}; r.headers.forEach((v, k) => (headers[k.toLowerCase()] = v));
     return { url, final_url: r.url || url, status: r.status, chain: r.redirected ? [[url, 301], [r.url, r.status]] : [[url, r.status]],
       headers, body, elapsed_ms: Math.round(performance.now() - t0), ttfb_ms, error: null };
@@ -162,8 +167,10 @@ async function sitemapUrls(url, fetcher, limit = 5000) {
     if (r.status !== 200) continue;
     const doc = parseXml(r.body);
     if (!doc) continue;
-    const locs = Array.from(doc.getElementsByTagName("*")).filter((e) => e.localName.endsWith("loc") && e.textContent).map((e) => e.textContent.trim());
-    (doc.documentElement.localName.endsWith("sitemapindex") ? queue : out).push(...locs);
+    // The address of each page (or child sitemap), not its pictures' addresses (<image:loc>).
+    const index = doc.documentElement.localName.endsWith("sitemapindex");
+    const locs = Array.from(doc.documentElement.children).map((u) => Array.from(u.children).find((e) => e.localName === "loc" && e.textContent)?.textContent.trim()).filter(Boolean);
+    index ? queue.push(...locs) : out.push(...locs.filter((l) => !SKIP_EXT.some((e) => pathOf(l).toLowerCase().endsWith(e))));
   }
   return out.slice(0, limit);
 }
@@ -245,11 +252,11 @@ function checkPage(url, r) {
   row.stat_mentions = stats.length;
   row.external_links = meta.links.filter((l) => l.href.startsWith("http") && !sameSite(l.href, url)).length;
   const { items } = parseJsonld(meta.jsonld);
-  const visible = meta.text.toLowerCase();
+  const visible = plainText(meta.text);
   for (const it of items) {
     if (!schemaTypes(it).includes("FAQPage") || !Array.isArray(it.mainEntity)) continue;
     for (const q of it.mainEntity) {
-      const qn = ws(String(q?.name ?? "")).toLowerCase();
+      const qn = plainText(q?.name);
       if (qn && !visible.includes(qn)) fs.push({ tag: "OBSERVED", area: "schema", finding: `FAQPage question not in visible text: '${qn.slice(0, 70)}'`, url });
     }
   }
@@ -446,7 +453,7 @@ export async function rateSite(siteUrl, { maxPages = 30, onProgress = () => {}, 
   add("site-indexable", "crawl", "Pages are indexable", share(ok, (p) => p.indexable), 6, `${idx.length}/${ok.length} HTML pages indexable${eg(notidx)}`,
     "Remove unintended noindex tags and make canonicals self-referencing.", "OBSERVED", "High", notidx);
   const bogus = await pyFetchS(normalizeUrl(`/zz-${Math.random().toString(16).slice(2, 12)}-not-a-page`, site), { timeout: 15000 });
-  add("site-404", "crawl", "Missing pages return a real 404", [404, 410].includes(bogus.status) ? 1 : 0, 3, `random URL returned HTTP ${bogus.status}` + (bogus.status === 200 ? " (soft 404)" : ""),
+  add("site-404", "crawl", "Missing pages return a real 404", bogus.status == null ? null : [404, 410].includes(bogus.status) ? 1 : 0, 3, bogus.status == null ? "the test address didn't answer, so unknown" : `random URL returned HTTP ${bogus.status}` + (bogus.status === 200 ? " (soft 404)" : ""),
     "Make unknown URLs return HTTP 404/410 instead of 200, so junk URLs don't get indexed.", "OBSERVED", "Medium");
   const nocanon = failing(ok, (p) => p.canonical);
   add("site-canonical", "crawl", "Canonical tag on every page", share(ok, (p) => p.canonical), 2, `${ok.length - nocanon.length}/${ok.length} pages${eg(nocanon)}`,
@@ -502,10 +509,12 @@ export async function rateSite(siteUrl, { maxPages = 30, onProgress = () => {}, 
   const others = idx.filter((p) => p.url !== site);
   // With only a few pages crawled, most links point at pages that were never fetched, so a page's inlink count is
   // mostly missing data, not a site problem: report it as unknown instead of failing it (rate_site.py does the same).
-  const fewPages = idx.length < 5;
-  bad = fewPages ? [] : failing(others, (p) => p.inlinks >= 2);
+  // When pages were left uncrawled, their links weren't counted either: a page short of 2 is unknown, not a problem.
+  bad = failing(others, (p) => p.inlinks >= 2);
+  const partial = hitLimit && bad.length > 0, fewPages = idx.length < 5 || partial;
+  if (fewPages) bad = [];
   add("site-inlinks", "content", "Pages are internally linked (2+ inlinks)", fewPages ? null : others.length ? share(others, (p) => p.inlinks >= 2) : 1, 4,
-    fewPages ? `only ${idx.length} page(s) crawled: too few to count links between pages` : `${others.length - bad.length}/${others.length} pages${eg(bad)}`,
+    fewPages ? (partial ? `${idx.length} pages crawled and more left: links from the rest weren't counted` : `only ${idx.length} page(s) crawled: too few to count links between pages`) : `${others.length - bad.length}/${others.length} pages${eg(bad)}`,
     "Link every important page from the nav or 2–3 related pages with descriptive anchors.", "OBSERVED", "Medium", bad);
   // Server speed: time to first byte, one request at a time (not the crawl's parallel downloads), the middle of
   // 3 tries, on the homepage and up to 4 more pages (rate_site.py does the same).
@@ -595,9 +604,12 @@ export async function rateSite(siteUrl, { maxPages = 30, onProgress = () => {}, 
   // Same phone in the schema and on the page (NAP), and opening hours declared.
   let tel = entity?.telephone;
   tel = Array.isArray(tel) ? tel[0] : tel;
+  // Outside the US and Canada: the same number is written +44 20 7946 0958 and 020 7946 0958, so its last 9 digits decide.
+  const abroad = typeof tel === "string" && /^\s*(\+|00)(?!1\b|1[\s.(-]|1\d{10}\b)/.test(tel) ? tel.replace(/\D/g, "").slice(-9) : "";
   tel = typeof tel === "string" && tel.replace(/\D/g, "").length >= 10 ? tel.replace(/\D/g, "").slice(-10) : "";
-  const shown = new Set((homeMeta.text.match(PHONE_RE) || []).map((m) => m.replace(/\D/g, "").slice(-10)));
-  add("site-nap", "geo", "Phone in business schema matches the homepage", tel ? (shown.has(tel) ? 1 : 0) : null, 10,
+  const shown = new Set((homeMeta.text.match(PHONE_RE) || []).concat(homeMeta.links.filter((l) => l.href.startsWith("tel:")).map((l) => l.href)).map((m) => m.replace(/\D/g, "").slice(-10)).filter((d) => d.length === 10));
+  const telOk = shown.has(tel) || (abroad.length === 9 && [...(homeMeta.text.match(/\+?\d[\d\s().-]{7,}\d/g) || []), ...shown].some((m) => m.replace(/\D/g, "").endsWith(abroad)));
+  add("site-nap", "geo", "Phone in business schema matches the homepage", tel ? (telOk ? 1 : 0) : null, 10,
     tel ? `schema ${tel}; homepage shows ${[...shown].sort().join(", ") || "no phone"}` : "no telephone in business schema",
     "Show the same phone number on the homepage as in your LocalBusiness schema, and on Google and every listing.", "OBSERVED", "Medium");
   const hours = !!(entity?.openingHours || entity?.openingHoursSpecification);

@@ -50,7 +50,7 @@ def main():
             sys.exit("--client or --url required")
         url, out = a.url, Path(a.out or f"audit-{common.today()}")
     out.mkdir(parents=True, exist_ok=True)
-    url = common.normalize_url(url)
+    url = common.site_arg(url)
 
     robots_txt = run([str(S / "crawling/robots_check.py"), url, "--json", str(out / "robots.json")])
     robots = common.read_json(out / "robots.json")

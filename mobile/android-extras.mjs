@@ -4,6 +4,7 @@
 //  - Notifications (Android 13+ asks first), and a small status-bar icon for them.
 //  - Share into the app: a link from Chrome or a place from Google Maps opens here and gets rated.
 //  - Home-screen widgets (android-src/SgmWidgets.java), filled in by the app (SgmNative plugin); a tap opens the right page.
+//  - Site watch (android-src/SgmWatch.java): looks at each business's homepage every few hours, with the app closed.
 //  - No cloud backup of the app's data (it holds the sync code), and the share menu can only reach the app's cache.
 // Safe to run more than once.
 import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, unlinkSync, writeFileSync } from "node:fs";
@@ -16,14 +17,17 @@ const manifestPath = join(res, "AndroidManifest.xml");
 if (!existsSync(manifestPath)) throw new Error("Run `npx cap add android` first.");
 let m = readFileSync(manifestPath, "utf8");
 
-const permissions = ["FOREGROUND_SERVICE", "FOREGROUND_SERVICE_DATA_SYNC", "WAKE_LOCK", "POST_NOTIFICATIONS"];
+const permissions = ["FOREGROUND_SERVICE", "FOREGROUND_SERVICE_DATA_SYNC", "WAKE_LOCK", "POST_NOTIFICATIONS", "ACCESS_NETWORK_STATE"];
 for (const p of permissions) {
   const line = `<uses-permission android:name="android.permission.${p}" />`;
   if (!m.includes(`android.permission.${p}"`)) m = m.replace("</manifest>", `    ${line}\n</manifest>`);
 }
+// Saving pictures to Documents needs this on Android 10 and older only.
+if (!m.includes("WRITE_EXTERNAL_STORAGE")) m = m.replace("</manifest>", `    <uses-permission android:name="android.permission.WRITE_EXTERNAL_STORAGE" android:maxSdkVersion="29" />\n</manifest>`);
 const inApp = [
   '<meta-data android:name="com.google.mlkit.vision.DEPENDENCIES" android:value="barcode_ui" />',
   '<receiver android:name="io.capawesome.capacitorjs.plugins.foregroundservice.NotificationActionBroadcastReceiver" />',
+  '<service android:name=".SgmWatch" android:permission="android.permission.BIND_JOB_SERVICE" android:exported="false" />',
   '<service android:name="io.capawesome.capacitorjs.plugins.foregroundservice.AndroidForegroundService" android:foregroundServiceType="dataSync" />',
 ];
 for (const tag of inApp) {
@@ -187,7 +191,8 @@ public class MainActivity extends BridgeActivity {
     public void onCreate(Bundle savedInstanceState) {
         long shown = System.currentTimeMillis();
         registerPlugin(SgmNativePlugin.class);
-        keepShared(getIntent());
+        // Reopened from the recent apps: Android hands over the first request again. It was already dealt with.
+        if (savedInstanceState == null && (getIntent().getFlags() & Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY) == 0) keepShared(getIntent());
         SplashScreen splash = SplashScreen.installSplashScreen(this);
         super.onCreate(savedInstanceState);
         // Let the launch animation finish on fast phones.
@@ -310,6 +315,21 @@ public class SgmNativePlugin extends Plugin {
         JSObject r = new JSObject();
         r.put("action", MainActivity.action);
         MainActivity.action = null;
+        call.resolve(r);
+    }
+
+    /** Site watch (SgmWatch.java): which homepages to look at every few hours, with the app closed. */
+    @PluginMethod
+    public void setWatch(PluginCall call) {
+        SgmWatch.set(getContext(), call.getString("sites", "[]"));
+        call.resolve();
+    }
+
+    /** What the site watch found: { "https://site": { at, problem?, text?, since? } }, as JSON text. */
+    @PluginMethod
+    public void getWatch(PluginCall call) {
+        JSObject r = new JSObject();
+        r.put("state", getContext().getSharedPreferences(SgmWatch.PREFS, Context.MODE_PRIVATE).getString("state", "{}"));
         call.resolve(r);
     }
 

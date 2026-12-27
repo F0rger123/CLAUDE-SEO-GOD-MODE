@@ -25,7 +25,7 @@ Humans and agents follow the same rules. Read `RULES.md` first: no invented data
 
 ## Add an MCP tool
 
-Add a function with `@mcp.tool()` in `mcp/server.py`. It should wrap an existing script, not reimplement logic. Write tools must call `_write_guard`. Add the tool to `docs/MCP.md`, then extend `tests/test_mcp_server.py`.
+Add a function with `@mcp.tool()` in `mcp-server/server.py`. It should wrap an existing script, not reimplement logic. Write tools must call `_write_guard`. Add the tool to `docs/MCP.md`, then extend `tests/test_mcp_server.py`.
 
 ## Vendor a third-party skill
 

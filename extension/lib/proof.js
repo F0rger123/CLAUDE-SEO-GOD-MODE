@@ -4,22 +4,44 @@ import { checkById, grade } from "./rubric.js";
 const keyFor = (url, mode) => { const u = new URL(url); return mode === "site" ? "sitescans:" + u.origin : "scans:" + u.origin + u.pathname; };
 const MAX = 25;
 
+/**
+ * Where a site's scans are kept, and where older ones may be: example.com that redirects to www.example.com is one
+ * site. A tracked address wins, so Track, sync and the business audit find what the scan saved.
+ */
+async function keysFor(url, mode) {
+  const k = keyFor(url, mode);
+  if (mode !== "site") return { k, all: [k] };
+  const o = new URL(url).origin, other = o.includes("//www.") ? o.replace("//www.", "//") : o.replace("//", "//www.");
+  const tracked = ((await chrome.storage.local.get("tracked")).tracked || []).map((s) => s.origin);
+  if (tracked.includes(o) && tracked.includes(other)) return { k, all: [k] };
+  const alt = "sitescans:" + other;
+  return tracked.includes(other) ? { k: alt, all: [alt, k] } : { k, all: [k, alt] };
+}
+const read = async (all) => {
+  const d = await chrome.storage.local.get(all.flatMap((k) => [k, "baseline:" + k])), seen = new Map();
+  for (const k of all) for (const s of d[k] || []) if (!seen.has(s.id)) seen.set(s.id, s);
+  return { list: [...seen.values()].sort((a, b) => String(b.id).localeCompare(String(a.id))), baselineId: all.map((k) => d["baseline:" + k]).find(Boolean) || null };
+};
+
 export async function saveScan(scan) {
-  const k = keyFor(scan.page.url, scan.mode);
-  const { [k]: list = [] } = await chrome.storage.local.get(k);
+  const { k, all } = await keysFor(scan.page.url, scan.mode);
+  const { list, baselineId } = await read(all);
   const entry = { id: scan.page.scannedAt, ...scan };
-  await chrome.storage.local.set({ [k]: [entry, ...list].slice(0, MAX) });
+  // The newest ones, and always the scan marked "before": the proof report needs it however old it is.
+  const kept = [entry, ...list].filter((s, i) => i < MAX || s.id === baselineId);
+  await chrome.storage.local.set({ [k]: kept, ...(baselineId ? { ["baseline:" + k]: baselineId } : {}) });
+  const old = all.filter((x) => x !== k);
+  if (old.length) await chrome.storage.local.remove(old.flatMap((x) => [x, "baseline:" + x]));
   return entry;
 }
 
 export async function history(url, mode) {
-  const k = keyFor(url, mode);
-  const { [k]: list = [], ["baseline:" + k]: baselineId = null } = await chrome.storage.local.get([k, "baseline:" + k]);
+  const { list, baselineId } = await read((await keysFor(url, mode)).all);
   return { list, baseline: list.find((s) => s.id === baselineId) || null };
 }
 
 export async function setBaseline(url, id, mode) {
-  await chrome.storage.local.set({ ["baseline:" + keyFor(url, mode)]: id });
+  await chrome.storage.local.set({ ["baseline:" + (await keysFor(url, mode)).k]: id });
 }
 
 export function compare(before, after) {

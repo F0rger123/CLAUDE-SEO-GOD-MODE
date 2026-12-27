@@ -261,8 +261,11 @@ def cmd_scan(a):
     ops = find_opportunities(qp, pages_now, pages_prev, cfg, learn, cooling)
     # Competitor gaps and search demand from compete.py (if it has run in the last 5 weeks).
     import compete
+    done = {(h.get("query") or "").strip().lower() for h in hist if h.get("date", "") >= since}
     for o in compete.loop_opportunities(cfg["_state"]):
-        o.update(page="(closest page)", id=oid(o["type"], "", o["query"]), weight=weight(learn, o["type"]), cooling=False)
+        # Dealt with in the last few weeks: the monthly competitor file doesn't know yet, so it isn't proposed again.
+        o.update(page="(closest page)", id=oid(o["type"], "", o["query"]), weight=weight(learn, o["type"]),
+                 cooling=o["query"].strip().lower() in done)
         o["score"] = round(o["score"] * o["weight"], 2)
         ops.append(o)
     ops.sort(key=lambda o: (o["cooling"], -o["score"]))
@@ -344,6 +347,12 @@ def judge(before: dict, after: dict) -> str:
     ctr_up = after["ctr"] - before["ctr"]
     clicks_ratio = (after["clicks"] + 1) / (before["clicks"] + 1)
     pos_gain = (before["position"] or 99) - (after["position"] or 99)
+    # One click more or less is chance, not a result: the click change must be 5 or more, and the click rate needs 100+
+    # impressions on both sides.
+    if abs(after["clicks"] - before["clicks"]) < 5:
+        clicks_ratio = 1.0
+    if min(after["impressions"], before["impressions"]) < 100:
+        ctr_up = 0.0
     if clicks_ratio >= 1.25 or ctr_up >= 0.01 or pos_gain >= 2:
         return "win"
     if clicks_ratio <= 0.75 or ctr_up <= -0.01 or pos_gain <= -3:

@@ -12,7 +12,7 @@ import urllib.request
 from datetime import date
 from html.parser import HTMLParser
 from pathlib import Path
-from urllib.parse import urldefrag, urljoin, urlparse, urlunparse
+from urllib.parse import quote, urldefrag, urljoin, urlparse, urlunparse
 
 USER_AGENT = "AgencyZeroSEO/1.0 (+site audit; contact site owner)"
 SKILL_ROOT = Path(__file__).resolve().parents[1]
@@ -47,16 +47,69 @@ def read_json(path: Path):
 
 def normalize_url(url: str, base: str | None = None) -> str:
     """Absolute URL, no fragment, lowercase scheme/host, empty path becomes '/'."""
-    if base:
-        url = urljoin(base, url)
-    url, _ = urldefrag(url.strip())
-    p = urlparse(url)
+    try:
+        if base:
+            url = urljoin(base, url)
+        url, _ = urldefrag(url.strip())
+        p = urlparse(url)
+    except ValueError:  # a broken link such as http://[your-site]/x: no address, not a crash
+        return ""
     path = p.path or "/"
     return urlunparse((p.scheme.lower(), p.netloc.lower(), path, p.params, p.query, ""))
 
 
+# Schema.org's LocalBusiness and every type under it (plus the non-standard but common CleaningService). Any of them is
+# the business itself. extension/lib/pyparse.js has the same list.
+LOCAL_TYPES = {
+    "LocalBusiness", "AnimalShelter", "ArchiveOrganization", "AutomotiveBusiness", "AutoBodyShop",
+    "AutoDealer", "AutoPartsStore", "AutoRental", "AutoRepair", "AutoWash", "GasStation", "MotorcycleDealer",
+    "MotorcycleRepair", "ChildCare", "Dentist", "DryCleaningOrLaundry", "EmergencyService", "FireStation",
+    "Hospital", "PoliceStation", "EmploymentAgency", "EntertainmentBusiness", "AdultEntertainment",
+    "AmusementPark", "ArtGallery", "Casino", "ComedyClub", "MovieTheater", "NightClub", "FinancialService",
+    "AccountingService", "AutomatedTeller", "BankOrCreditUnion", "InsuranceAgency", "FoodEstablishment",
+    "Bakery", "BarOrPub", "Brewery", "CafeOrCoffeeShop", "Distillery", "FastFoodRestaurant", "IceCreamShop",
+    "Restaurant", "Winery", "GovernmentOffice", "PostOffice", "HealthAndBeautyBusiness", "BeautySalon",
+    "DaySpa", "HairSalon", "HealthClub", "NailSalon", "TattooParlor", "HomeAndConstructionBusiness",
+    "Electrician", "GeneralContractor", "HVACBusiness", "HousePainter", "Locksmith", "MovingCompany",
+    "Plumber", "RoofingContractor", "InternetCafe", "LegalService", "Attorney", "Notary", "Library",
+    "LodgingBusiness", "BedAndBreakfast", "Campground", "Hostel", "Hotel", "Motel", "Resort", "SkiResort",
+    "VacationRental", "MedicalBusiness", "CommunityHealth", "Dermatology", "DietNutrition", "Emergency",
+    "Geriatric", "Gynecologic", "MedicalClinic", "CovidTestingFacility", "Midwifery", "Nursing", "Obstetric",
+    "Oncologic", "Optician", "Optometric", "Otolaryngologic", "Pediatric", "Pharmacy", "Physician",
+    "IndividualPhysician", "PhysiciansOffice", "Physiotherapy", "PlasticSurgery", "Podiatric", "PrimaryCare",
+    "Psychiatric", "PublicHealth", "ProfessionalService", "RadioStation", "RealEstateAgent", "RecyclingCenter",
+    "SelfStorage", "ShoppingCenter", "SportsActivityLocation", "BowlingAlley", "ExerciseGym", "GolfCourse",
+    "PublicSwimmingPool", "SportsClub", "StadiumOrArena", "TennisComplex", "Store", "BikeStore", "BookStore",
+    "ClothingStore", "ComputerStore", "ConvenienceStore", "DepartmentStore", "ElectronicsStore", "Florist",
+    "FurnitureStore", "GardenStore", "GroceryStore", "HardwareStore", "HobbyShop", "HomeGoodsStore",
+    "JewelryStore", "LiquorStore", "MensClothingStore", "MobilePhoneStore", "MovieRentalStore", "MusicStore",
+    "OfficeEquipmentStore", "OutletStore", "PawnShop", "PetStore", "ShoeStore", "SportingGoodsStore",
+    "TireShop", "ToyStore", "WholesaleStore", "TelevisionStation", "TouristInformationCenter", "TravelAgency",
+    "VeterinaryCare", "CleaningService",
+}
+
+
+def site_arg(url: str) -> str:
+    """A site typed by a person: "example.com" gets https://; an address that has http(s):// is left as it is."""
+    url = url.strip()
+    return normalize_url(url if re.match(r"https?://", url, re.I) else "https://" + url)
+
+
+def ascii_url(url: str) -> str:
+    """The address as it goes over the wire: /café becomes /caf%C3%A9; what is already encoded stays."""
+    p = urlparse(url)
+    try:
+        host = p.netloc if p.netloc.isascii() else p.netloc.encode("idna").decode()
+    except UnicodeError:
+        host = p.netloc
+    return quote(urlunparse(p._replace(netloc=host)), safe="%/:=&?~#+!$,;'@()*[]")
+
+
 def same_site(url: str, root: str) -> bool:
-    a, b = urlparse(url).netloc.lower(), urlparse(root).netloc.lower()
+    try:
+        a, b = urlparse(url).netloc.lower(), urlparse(root).netloc.lower()
+    except ValueError:
+        return False
     strip = lambda h: h[4:] if h.startswith("www.") else h
     return strip(a) == strip(b)
 
@@ -77,7 +130,11 @@ def fetch(url: str, method: str = "GET", timeout: int = 20, max_redirects: int =
     """
     chain, current, start = [], url, time.time()
     for _ in range(max_redirects + 1):
-        req = urllib.request.Request(current, method=method, headers={
+        # Only web addresses, on every hop: a site can't redirect this to a file on the computer or network.
+        if not re.match(r"https?://", current, re.I):
+            return {"url": url, "final_url": current, "status": None, "chain": chain, "headers": {}, "body": "",
+                    "elapsed_ms": int((time.time() - start) * 1000), "error": "not a web address (http or https)"}
+        req = urllib.request.Request(ascii_url(current), method=method, headers={
             "User-Agent": user_agent or USER_AGENT, "Accept-Encoding": "gzip", "Accept": "text/html,application/xml;q=0.9,*/*;q=0.8"})
         try:
             resp = _opener.open(req, timeout=timeout)
@@ -93,7 +150,11 @@ def fetch(url: str, method: str = "GET", timeout: int = 20, max_redirects: int =
                     "body": "", "elapsed_ms": int((time.time() - start) * 1000), "error": f"{type(e).__name__}: {e}"}
         chain.append((current, status))
         if status in (301, 302, 303, 307, 308) and headers.get("Location"):
-            current = urljoin(current, headers["Location"])
+            try:
+                current = urljoin(current, headers["Location"])
+            except ValueError as e:
+                return {"url": url, "final_url": current, "status": None, "chain": chain, "headers": {}, "body": "",
+                        "elapsed_ms": int((time.time() - start) * 1000), "error": f"broken redirect: {e}"}
             continue
         if headers.get("Content-Encoding") == "gzip" or raw[:2] == b"\x1f\x8b":
             try:
@@ -101,6 +162,10 @@ def fetch(url: str, method: str = "GET", timeout: int = 20, max_redirects: int =
             except OSError:
                 pass
         charset = headers.get_content_charset() if hasattr(headers, "get_content_charset") else None
+        try:
+            "".encode(charset or "utf-8")
+        except LookupError:  # a charset that doesn't exist, such as utf8mb4
+            charset = "utf-8"
         return {"url": url, "final_url": current, "status": status, "chain": chain,
                 "headers": {k.lower(): v for k, v in headers.items()},
                 "body": raw.decode(charset or "utf-8", errors="replace"),

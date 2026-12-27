@@ -42,7 +42,13 @@ python scripts/integrations/gsc.py performance --site <prop> --dimensions query,
 
 These are the exact queries people typed before landing on each page (OBSERVED). Keep question-like and long-tail queries. No Search Console access means query grading is UNKNOWN. Do not substitute invented questions. You may add questions from `workflows/customer-journey.md` sources, tagged INFERRED.
 
-Also check, in Search Console (manual unless an API exposes it): the "Search generative AI features" setting and the Generative AI performance report. Record what you see, or UNKNOWN.
+How Google's AI features (AI Overviews, AI Mode) show the site is in the API too, from 2026-05-18 (clicks and impressions, no position):
+
+```bash
+python scripts/integrations/gsc.py performance --site <prop> --scope generativeAi --dimensions page --days 28 --compare-previous --out-dir <client>/data/ai-answer
+```
+
+Only the "Search generative AI features" setting has to be looked up by hand in Search Console. Record what you see, or UNKNOWN.
 
 ### 2. Grade every page against its questions
 
@@ -80,7 +86,7 @@ python scripts/integrations/gsc.py performance --site <prop> --dimensions page -
 python scripts/reporting/compare_periods.py <prev.csv> <cur.csv>
 ```
 
-Track clicks and impressions for the changed pages (OBSERVED) plus the Generative AI performance report (manual). Any link between a change and movement is INFERRED. Allow several weeks before judging.
+Track clicks and impressions for the changed pages (OBSERVED) plus the same with `--scope generativeAi` (clicks and impressions in Google's AI features). Any link between a change and movement is INFERRED. Allow several weeks before judging.
 
 ## Crawler allowlist (robots.txt)
 

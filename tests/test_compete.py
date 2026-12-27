@@ -85,6 +85,16 @@ class CompeteTest(unittest.TestCase):
         self.assertIs(by["roof repair York PA"]["answered"], True)
 
     def test_loop_gets_opportunities(self):
+        # This fixture has one rival, and one rival is not a pattern: only demand comes through.
+        self.assertEqual({o["type"] for o in compete.loop_opportunities(self.state)}, {"trend"})
+        # A second rival with the same gaps makes them count.
+        p = self.state / "competitors.json"
+        before = p.read_text(encoding="utf-8")
+        c = json.loads(before)
+        for g in c["question_gaps"] + c["topic_gaps"]:
+            g["competitors"] = 2
+        p.write_text(json.dumps(c), encoding="utf-8")
+        self.addCleanup(p.write_text, before, encoding="utf-8")
         ops = compete.loop_opportunities(self.state)
         kinds = {o["type"] for o in ops}
         self.assertEqual(kinds, {"competitor_gap", "trend"})

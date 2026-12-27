@@ -130,6 +130,16 @@ export function makeCloud(store) {
   };
 }
 
+/**
+ * Score history and positions recorded on two devices since they last synced: every reading of both, oldest first.
+ * null for any other kind of data (the newest change wins there).
+ */
+export function mergeReadings(key, mine, theirs) {
+  const id = /^trend:/.test(key) ? (x) => x.t : /^kwpos:/.test(key) ? (x) => x.t + "|" + x.q : null;
+  if (!id || !Array.isArray(mine) || !Array.isArray(theirs)) return null;
+  return [...new Map([...theirs, ...mine].map((x) => [id(x), x])).values()].sort((a, b) => String(a.t).localeCompare(String(b.t))).slice(/^trend:/.test(key) ? -1000 : -5000);
+}
+
 // Local site entry <-> sites row.
 export const siteRow = (s, deleted = false) => ({ origin: s.origin, name: s.name || "", role: s.role || "mine",
   competitor_of: s.role === "competitor" || s.role === "general" ? s.competitorOf || null : null, keywords: (s.keywords || []).slice(0, 200),

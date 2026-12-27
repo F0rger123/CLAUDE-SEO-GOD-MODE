@@ -145,11 +145,15 @@ async function browse(jobs, read, { title, accept, blockedText, headers, revealA
   cancelNow = () => { closed = true; wake?.(null); browser.close().catch(() => {}); };
   // read gets the search it's reading for (the ChatGPT reader types it in when the page didn't take it from the address).
   let curQ = null;
-  const code = () => `Promise.resolve((${typeof read === "string" ? read : String(read)})(${JSON.stringify(curQ)})).then((v) => window.mobileApp.postMessage({ detail: { value: v } }))`;
+  const code = () => `Promise.resolve((${typeof read === "string" ? read : String(read)})(${JSON.stringify(curQ)})).then((v) => window.mobileApp.postMessage({ detail: { value: v, q: ${JSON.stringify(curQ)} } }))`;
   const run = () => browser.executeScript({ code: code() }).catch(() => {});
   const handles = await Promise.all([
     browser.addListener("browserPageLoaded", () => after(700, run)),
-    browser.addListener("messageFromWebview", (e) => wake?.(e.detail?.value)),
+    browser.addListener("messageFromWebview", (e) => {
+      // An answer to the question before, arriving late, is never this one's.
+      if (e.detail?.q !== undefined && e.detail.q !== curQ) return;
+      wake?.(e.detail?.value);
+    }),
     browser.addListener("closeEvent", () => { closed = true; wake?.(null); }),
   ]);
   // The window works hidden behind the app's own progress screen. It only shows when it needs you: a robot check,
@@ -347,6 +351,10 @@ export function onWidgetTap(fn) {
 export const setWidget = (w) => sgm("setWidget", { data: JSON.stringify(w) }).catch(() => {});
 /** Ask the home screen to add a widget (0 Score, 1 Score and trend, 2 Area map, 3 Towns at #1, 4 Businesses and clients, 5 Quick actions). */
 export const pinWidget = (kind) => sgm("pinWidget", { kind }).then((r) => !!r?.ok).catch(() => false);
+/** Site watch: the homepages Android looks at every few hours with the app closed ([{ origin, name }]; none turns it off). */
+export const setWatch = (sites) => sgm("setWatch", { sites: JSON.stringify(sites) }).catch(() => {});
+/** What it found: { origin: { at, problem, title, text, since } }. Empty on builds without it. */
+export const getWatch = () => sgm("getWatch").then((r) => JSON.parse(r?.state || "{}")).catch(() => ({}));
 /** Whether this phone has the home-screen widget (the Android app). */
 export const canWidget = () => has("SgmNative");
 

@@ -21,7 +21,7 @@ Built to be cheap: the scan is a deterministic script with no AI calls. The agen
   "max_changes_per_run": 3,
   "cooldown_days": 28,
   "evaluate_after_days": 28,
-  "auto_deploy": true,
+  "auto_deploy": false,
   "allowed_changes": ["title", "meta_description", "answer_paragraph", "faq", "internal_links", "section"],
   "never_change": ["prices", "legal/contract wording", "guarantees, reviews, years in business"],
   "ignore_queries_containing": ["towns you don't serve"],
@@ -59,7 +59,8 @@ Run from the site's repo. On Windows Git Bash, prefix with `MSYS_NO_PATHCONV=1` 
    - Never touch anything in `never_change`. Never invent prices, reviews, claims, or facts. Reuse what the site already says.
    - Record it: `seo_loop.py record --config seo-loop.json --page <path> --type <change type> --opportunity <opportunity type> --query "<query>" --note "<what changed>"`.
 6. Run `commands.test` and `commands.build`. If either fails, revert this run's edits and report. Never deploy a failing build.
-7. If `auto_deploy` is true, deploy, push, and notify (IndexNow) with the changed paths. Otherwise leave a branch and ask the owner.
+7. If `auto_deploy` is true, deploy, push, and notify (IndexNow) with the changed paths. Otherwise leave a branch and ask the owner. `auto_deploy` starts as `false`; only the owner turns it on, and doing so is their standing yes for this loop's small edits on this site (`RULES.md` §5).
+   **After a deploy, check the live site:** the homepage, every changed page and 2 others return HTTP 200 and show the new text, and `rate_site.py <site> --max-pages 10` scores no lower than before. If a page is down or broken, revert and redeploy at once, then tell the owner.
 8. Commit `state_dir` (history, learnings, latest). Reply in 3–5 lines: what changed, why (the numbers), and what's pending evaluation.
 
 ## Competitors and search demand
@@ -82,7 +83,7 @@ The loop stays competitive: once a month it re-rates your top local competitors 
 ## How it learns
 
 - Every change is stored with its page's 28-day before-numbers.
-- After `evaluate_after_days`, it's compared with the 28 days that follow. It counts as a **win** if clicks are up 25% or more, CTR is up 1 point or more, or average position improves by 2 or more. It's a **loss** for the mirror-image drops; otherwise it's **flat**. Tiny-traffic pages count as flat (noise).
+- After `evaluate_after_days`, it's compared with the 28 days that follow. It counts as a **win** if clicks are up 25% or more (and by at least 5 clicks), CTR is up 1 point or more (with at least 100 impressions before and after), or average position improves by 2 or more. It's a **loss** for the mirror-image drops; otherwise it's **flat**. Tiny-traffic pages count as flat (noise).
 - `learnings.json` keeps wins and losses per change type and per opportunity type. Scores are multiplied by a smoothed win rate, so the kinds of change that work on this site float to the top and the ones that don't sink.
 - Pages changed within `cooldown_days` are skipped, so each change can be measured cleanly and the site isn't churned.
 

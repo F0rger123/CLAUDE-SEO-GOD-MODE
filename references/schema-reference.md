@@ -29,7 +29,7 @@ Use the most specific subtype: `GeneralContractor`, `HomeAndConstructionBusiness
 
 ## FAQPage
 
-`mainEntity`: array of `Question` with `acceptedAnswer.Answer.text`. Must match visible Q&A. Google limits FAQ rich results to well-known authoritative government and health sites, so do not promise stars/accordions in SERPs.
+`mainEntity`: array of `Question` with `acceptedAnswer.Answer.text`. Must match visible Q&A. Google stopped showing FAQ rich results for every site in May 2026, so never promise accordions in the results. The markup is still valid and helps machines read the Q&A.
 
 ## BreadcrumbList
 

@@ -46,7 +46,7 @@ The script lists missing facts on stderr. Do not invent values.
 
 - Markup must describe content visible on the page. No hidden FAQs, no fake reviews.
 - No self-serving `Review`/`AggregateRating` markup for LocalBusiness/Organization about the business itself; Google ignores it for rich results.
-- FAQ rich results are shown only for a narrow set of authoritative sites (government/health), but FAQPage markup is still valid and helps machines read Q&A. Do not promise FAQ rich results.
+- Google stopped showing FAQ rich results in May 2026, for every site. FAQPage markup is still valid and helps machines read Q&A. Do not promise FAQ rich results.
 - One consistent business entity across pages.
 - Prefer the platform's SEO plugin output where it is correct (Yoast, Rank Math), and add only what is missing. Avoid duplicate conflicting entities from multiple plugins.
 

@@ -1,5 +1,42 @@
 # Changelog
 
+## 2.13.0 (2026-12-27): it tells you what to do next, and a full audit of the skill, extension and app
+
+**More proactive**
+
+- **Next moves**: on the app's Sites page, each site, and the extension's Track view. For every business it lists what got worse (a town lost, a check that broke, a score that fell), what to do first and what was won, each with the reason and the first step. "Done" and "Remind me in a week" hide one.
+- **Site watch**: every 6 hours the phone (even with the app closed) and Chrome check that each of your websites is up, isn't telling Google to stay away, and has a working security certificate. One notification per problem, and one when it's fixed. It checks twice before it says a site is down, and stays quiet when your own connection is the problem.
+- The weekly check also redoes area maps that are a week old, and its notification says what changed, not only the scores.
+- The skill asks its onboarding questions once, already filled in from the website; finds the competitors itself; writes the top 3 titles and descriptions without being asked; and its free monthly checks are on from the start.
+- Search Console: `--scope generativeAi` (and `scope` in the MCP tool) shows clicks and impressions from Google's AI features.
+
+**Fixed: extension**
+
+- Sync could lose a change made while offline, and one device's score history could replace the other's. Changes now wait until they're sent, and both histories are kept. Sync also starts again by itself after Chrome updates.
+- Page 2 of Google was recorded as positions 1 to 10. Everyday searches were recorded as "not found" for your site.
+- Scans of a site that redirects to its www address were filed under another name, so Track didn't see them.
+- The "before" scan was dropped after 25 scans. Importing a backup put the oldest scan first. Stop tracking left some data behind.
+- A business name with LLC or Inc wasn't recognised on the page or on Google. Trade types such as Plumber, Dentist or House Painter count as the business everywhere.
+
+**Fixed: phone app**
+
+- A blocked area scan no longer replaces your last good map, and Stop no longer opens ChatGPT.
+- Tapping the weekly reminder with the app closed did nothing and skipped the week.
+- A late ChatGPT answer could be saved under the next question. Answers to keywords you removed no longer count.
+- Failed rescans say so instead of "2 of 2 updated". A failed pairing keeps unsent changes.
+- "Next time I open the app" installs an update then, not in the middle of a scan. The update message no longer covers a form you're filling in.
+- A running job always has a Stop button in sight. Towns can be tapped on Compare too.
+
+**Fixed: rating, scripts and SEO loop**
+
+- Picture addresses in a sitemap were crawled as pages (on one real site, a 30-page run rated 2 pages).
+- A site that blocks the crawler gets "cannot rate" instead of a made-up score. Links aren't judged when pages were left uncrawled.
+- One broken link, an unknown charset or a bare domain such as `example.com` no longer crashes a run. Redirects to files are refused.
+- FAQ questions with curly quotes match. Phone numbers outside the US are compared properly.
+- The loop ignores one-click changes, needs 2 or more competitors before it calls something a gap, and doesn't propose again what it just did. `auto_deploy` starts off; only the owner turns it on.
+- Period comparison adds up repeated rows and accepts an empty first period. The claude.ai zip has the files the business audit needs.
+- Facts updated: Google no longer shows FAQ rich results (May 2026); Apple Business replaced Apple Business Connect (April 2026).
+
 ## 2.12.1 (2026-12-14): the SEO loop finds question clusters and AI follow-ups, and stops flagging brand sitelinks
 
 Found while auditing masondixonled.com (self-improvement loop):

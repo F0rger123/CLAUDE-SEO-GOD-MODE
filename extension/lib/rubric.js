@@ -4,18 +4,21 @@
  * why, steps, platform (extra steps by detected platform), goal (used in the fix prompt).
  * Add a check: one entry here, a fixture assertion in tests/e2e.mjs, and a guide link in lib/skills.js.
  */
-import { isNoindex, isNosnippet } from "./pyparse.js";
+import { isNoindex, isNosnippet, LOCAL_TYPES } from "./pyparse.js";
+import { nameCore } from "./siterate.js";
 
 const share = (arr, pred) => (arr.length ? arr.filter(pred).length / arr.length : null);
 const LOCAL = /LocalBusiness|Store|Restaurant|Contractor|Plumber|Electrician|Roofing|HVAC|Dentist|AutoRepair|LegalService|ProfessionalService|HomeAndConstruction|MedicalBusiness|CleaningService/;
 const ENTITY = /Organization|LocalBusiness|Corporation|ProfessionalService|Store|Restaurant|Contractor|Person|NGO|OnlineStore|OnlineBusiness/;
+const isEntity = { test: (t) => ENTITY.test(t) || LOCAL.test(t) || LOCAL_TYPES.has(t) };
 const types = (o) => [].concat(o?.["@type"] || []).map(String);
 const ofType = (p, re) => p.jsonld.find((o) => types(o).some((t) => re.test(t)));
-const entityOf = (p) => ofType(p, ENTITY);
+const entityOf = (p) => ofType(p, isEntity);
 const isLocal = (p) => types(entityOf(p) || {}).some((t) => LOCAL.test(t));
 const isHome = (p) => p.path === "/" || p.path === "";
 const skips = (levels) => { const seq = [1, ...levels]; return seq.slice(1).filter((b, i) => b - seq[i] > 1).length; };
-const textHas = (p, s) => !!s && (p.renderedText + " " + p.title).toLowerCase().includes(String(s).toLowerCase());
+/** Is the business name on the page (anywhere on it, header and footer too), with or without LLC, Inc or Co.? */
+const nameShown = (p, name) => { const c = nameCore(name); return !!c && ((p.namesShown || []).includes(name) || ` ${nameCore(p.renderedText + " " + p.title)} `.includes(` ${c} `)); };
 const brand = (p) => entityOf(p)?.name || p.og.siteName || "";
 const brandCore = (b) => b.replace(/[,.]?\s+(co|company|llc|inc|ltd|corp|corporation|group)\.?$/i, "").trim().toLowerCase();
 const KG = /wikipedia\.org|wikidata\.org|linkedin\.com|crunchbase\.com|google\.[a-z.]+\/maps|maps\.google|goo\.gl\/maps|maps\.app\.goo\.gl|g\.page|share\.google|business\.google|maps\.apple|yelp\.com|bbb\.org/i;
@@ -310,7 +313,7 @@ export const CHECKS = [
     test: (p, s) => (robotsUnknown(s) ? unknownRobots : { ratio: yes(s.bots.Bingbot), detail: s.bots.Bingbot ? "Bingbot allowed" : "Bingbot blocked" }), why: "ChatGPT search and Copilot use Bing's index.",
     steps: ["Allow Bingbot; add the site in Bing Webmaster Tools (import from Search Console)."], platform: {}, goal: "Allow Bingbot and walk me through adding the site to Bing Webmaster Tools." },
   { id: "entity", cat: "geo", group: "Entity", name: "Business/organization schema", weight: 10, tag: "OBSERVED",
-    test: (p) => { const e = entityOf(p); return { ratio: e ? (textHas(p, e.name) ? 1 : 0.6) : 0, detail: e ? `${types(e).join("/")}: ${e.name || "no name"}${textHas(p, e.name) ? "" : " (name not in page text)"}` : "none on this page" }; },
+    test: (p) => { const e = entityOf(p); return { ratio: e ? (nameShown(p, e.name) ? 1 : 0.6) : 0, detail: e ? `${types(e).join("/")}: ${e.name || "no name"}${nameShown(p, e.name) ? "" : " (name not in page text)"}` : "none on this page" }; },
     why: "Clear entity data tells AI systems exactly who you are.", steps: ["Add Organization or LocalBusiness JSON-LD; say the business name in visible text."],
     platform: { WordPress: ["Yoast or Rank Math → Site representation / Local SEO."] },
     goal: "Add Organization/LocalBusiness JSON-LD to the site template using facts on the site; list facts I must confirm as [CONFIRM]." },

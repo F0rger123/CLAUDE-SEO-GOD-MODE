@@ -89,7 +89,8 @@ async function scan() {
     if (mode === "site" && (await trackedFor(page.origin))) await addScorePoint((await trackedFor(page.origin)).origin, state.scan);
     state.fresh = true;
     done = true;
-    render();
+    // Only draw it if you're still on that view: otherwise it would land on top of Track or Compete.
+    if (state.mode === mode) render(); else toast("Scan finished");
   } catch (e) {
     notice(esc(e.message || e));
   } finally {

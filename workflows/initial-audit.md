@@ -34,7 +34,7 @@ Run each that applies. Each workflow logs its own issues and recommendations.
 | On-page | Always | `on-page-seo.md` § Audit (top 10–20 money pages) |
 | Schema | Always | `schema.md` § Audit |
 | AEO/GEO | Always (brief) | `aeo-geo.md` § Audit |
-| Competitors | Competitors known | `competitor-analysis.md` (light version) |
+| Competitors | Always. None named yet: search the web for the main service plus the town, take the 3 real businesses that show up most (skip directories), and tell the owner which you used | `competitor-analysis.md` (light version) |
 
 If subagents are available, these passes can run in parallel; each reads only its workflow and the shared `crawl.json`.
 

@@ -25,7 +25,7 @@ def main():
     ap.add_argument("--json")
     a = ap.parse_args()
 
-    url = common.normalize_url("/robots.txt", a.site)
+    url = common.normalize_url("/robots.txt", common.site_arg(a.site))
     r = common.fetch(url)
     findings = []
     result = {"robots_url": url, "status": r["status"], "error": r["error"], "sitemaps": [], "tests": {}, "findings": findings}

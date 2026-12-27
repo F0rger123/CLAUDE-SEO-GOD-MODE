@@ -66,6 +66,12 @@ class BlockParser(HTMLParser):
             self._cur[1].append(data)
 
 
+def plain_text(s) -> str:
+    """Text for comparing a question with the page: one kind of quote mark, no space before punctuation."""
+    s = str(s or "").lower().translate({0x2018: "'", 0x2019: "'", 0x02BC: "'", 0x201C: '"', 0x201D: '"'})
+    return re.sub(r" ([?!.,;:])", r"\1", " ".join(s.split()))
+
+
 def words(s: str) -> list[str]:
     return re.findall(r"[a-z0-9']+", s.lower())
 
@@ -180,11 +186,11 @@ def check_page(url: str, profile: dict, queries: list[dict]) -> tuple[dict, list
     items, errors = common.parse_jsonld(meta.jsonld)
     for e in errors:
         fs.append(finding("OBSERVED", "schema", e, url))
-    visible = " ".join(text.lower().split())
+    visible = plain_text(text)
     for it in items:
         if "FAQPage" in common.schema_types(it):
             for q in it.get("mainEntity", []) if isinstance(it.get("mainEntity"), list) else []:
-                qn = " ".join(str(q.get("name", "")).lower().split())
+                qn = plain_text(q.get("name", "") if isinstance(q, dict) else "")
                 if qn and qn not in visible:
                     fs.append(finding("OBSERVED", "schema", f"FAQPage question not in visible text: '{qn[:70]}'", url))
     row["schema_types"] = sorted({t for it in items for t in common.schema_types(it) if t})
@@ -211,7 +217,7 @@ def main():
     ap.add_argument("--queries"); ap.add_argument("--client"); ap.add_argument("--out", default=".")
     a = ap.parse_args()
 
-    site = common.normalize_url(a.site)
+    site = common.site_arg(a.site)
     profile = common.read_json(common.client_dir(a.client) / "state.json")["profile"] if a.client else {}
     urls = [common.normalize_url(u) for u in a.urls]
     if a.crawl:

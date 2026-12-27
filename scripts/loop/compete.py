@@ -126,7 +126,7 @@ def cmd_add(a):
     cfg = load(a.config)
     p = cfg["_state"] / "competitor-list.json"
     rows = json.loads(p.read_text(encoding="utf-8")) if p.exists() else []
-    url = common.normalize_url(a.url if a.url.startswith("http") else "https://" + a.url)
+    url = common.site_arg(a.url)
     url = common.normalize_url(urlparse(url)._replace(path="/", query="").geturl())
     if common.same_site(url, cfg["site"]):
         sys.exit("That's your own site.")
@@ -354,11 +354,12 @@ def loop_opportunities(state: Path, max_age_days: int = 35) -> list[dict]:
     if cp.exists():
         c = json.loads(cp.read_text(encoding="utf-8"))
         if c.get("date", "") >= cutoff:
-            for g in c.get("question_gaps", [])[:10]:
+            # One rival having it is not a pattern: 2 or more is (workflows/seo-loop.md).
+            for g in [g for g in c.get("question_gaps", []) if g["competitors"] >= 2][:10]:
                 ops.append({"type": "competitor_gap", "page": "/", "query": g["question"], "impressions": 0, "score": 15 * g["competitors"],
                             "suggest": f"{g['competitors']} competitor(s) answer \"{g['question']}\". Answer it on your closest service page "
                                        "(heading + 40-60 word direct answer), in your own words and only with facts you can back."})
-            for g in c.get("topic_gaps", [])[:10]:
+            for g in [g for g in c.get("topic_gaps", []) if g["competitors"] >= 2][:10]:
                 ex = g["examples"][0]
                 ops.append({"type": "competitor_gap", "page": "/", "query": g["topic"], "impressions": 0, "score": 20 * g["competitors"],
                             "suggest": f"{g['competitors']} competitor(s) have a page on '{g['topic']}' (e.g. {ex['site']}{ex['path']}). "

@@ -20,7 +20,7 @@
  * Everything is saved on the phone first and synced only if sync is on.
  */
 import { setSleep } from "./lib/map.js";
-import { cleanCode, EPOCH, makeCloud, newCode, siteFromRow, siteRow } from "./lib/cloud.js";
+import { cleanCode, EPOCH, makeCloud, mergeReadings, newCode, siteFromRow, siteRow } from "./lib/cloud.js";
 import { qrSvg } from "./lib/qr.js";
 import { lineChart } from "./lib/track.js";
 import { summaryText } from "./lib/summary.js";
@@ -32,7 +32,7 @@ import { addReading } from "./lib/track.js";
 import { OFF_PAGE } from "./lib/breakdown.js";
 import { rateSite } from "./lib/siterate.js";
 import { SB_URL } from "./lib/cloud.js";
-import { askChatGPT, cancelBrowse, canKeepRunning, canLiveUpdate, canScan, canSearch, canWidget, haptic, installNativeFetch, isNative, jobNotice, keepRunning, nap, keptRunning, liveApply, onBack, liveDownload, liveReady, newerBuild, notify, onNotificationTap, onShared, onWidgetTap, pinWidget, saveImage, scanQR, searchGoogle, searchMaps, setWidget, shareImage, stopAll, stopKeepRunning, weeklyReminder } from "./native.js";
+import { askChatGPT, cancelBrowse, canKeepRunning, getWatch, setWatch, canLiveUpdate, canScan, canSearch, canWidget, haptic, installNativeFetch, isNative, jobNotice, keepRunning, nap, keptRunning, liveApply, onBack, liveDownload, liveReady, newerBuild, notify, onNotificationTap, onShared, onWidgetTap, pinWidget, saveImage, scanQR, searchGoogle, searchMaps, setWidget, shareImage, stopAll, stopKeepRunning, weeklyReminder } from "./native.js";
 import { findProspects, pitchText } from "./prospect.js";
 import { areaImage, reportImage } from "./report.js";
 import { readChat } from "./readers.js";
@@ -40,7 +40,8 @@ import { detectBusiness, locationsOf, marketsOf, lookupOnGoogle, mergeBiz, names
 import { sameDomain } from "./lib/compete.js";
 import { auditHtml, auditPrompt, bindAudit, bindBizEditor, bizEditor } from "./lib/businessview.js";
 import { drawMap, geocode } from "./lib/map.js";
-import { areaSummary, scanArea, suggestSearches, townNames } from "./lib/localscan.js";
+import { areaMark, DONE, hideMove, keepWas, LATER, movesFor, movesHtml, newsLine, scanMark, visibleMoves } from "./lib/moves.js";
+import { areaSummary, mentionAt, scanArea, suggestSearches, townNames } from "./lib/localscan.js";
 import { placeFromEntity, scoreMapHtml, showScoreMap, withArea } from "./lib/scoremap.js";
 
 installNativeFetch([SB_URL]);
@@ -168,13 +169,20 @@ async function pull({ quiet = true } = {}) {
   if (quiet && S.error === "paused" && Date.now() - (S.pausedAt || 0) < 30 * 60e3) return;
   S.busy = true; paintStatus();
   try {
-    await flush();
+    // Fetch first, send after: readings made on two devices are put together before either is sent.
     const sites = await cloud.changes("sites", S.cursor.sites);
     for (const r of sites) if (!S.pending.sites[r.origin]) r.deleted_at ? S.sites.delete(r.origin) : S.sites.set(r.origin, siteFromRow(r));
     if (sites.length) S.cursor.sites = sites[sites.length - 1].updated_at;
     const data = await cloud.changes("site_data", S.cursor.data);
-    for (const r of data) if (!S.pending.keys.includes(r.key)) r.deleted_at || r.value == null ? S.data.delete(r.key) : S.data.set(r.key, r.value);
+    for (const r of data) {
+      if (!S.pending.keys.includes(r.key)) { r.deleted_at || r.value == null ? S.data.delete(r.key) : S.data.set(r.key, r.value); continue; }
+      // Changed on both: scores and positions keep both devices' readings; anything else, this phone's change is next.
+      const both = r.deleted_at ? null : mergeReadings(r.key, S.data.get(r.key), r.value);
+      if (both) { S.data.set(r.key, both); ver.set(r.key, (ver.get(r.key) || 0) + 1); }
+    }
     if (data.length) S.cursor.data = data[data.length - 1].updated_at;
+    await saveCache();
+    await flush();
     S.lastSync = Date.now(); S.error = null;
     await saveCache();
     if (sites.length || data.length) updateWidget();
@@ -200,6 +208,7 @@ async function putSite(site, deleted = false) {
     S.pending.keys = [...new Set([...S.pending.keys, ...keys])];
   }
   await saveCache();
+  if (canWidget()) syncWatch();
   render();
   pull();
 }
@@ -293,24 +302,34 @@ async function switchKeeping(change, done) {
   const r = await change();
   // Same code as before (an account made from this phone's code): nothing moves.
   if (before && r?.switched === false) { toast(done); return start(); }
+  const unsent = { pending: structuredClone(S.pending), cursor: { ...S.cursor }, recent: [...(S.recent || [])] };
   await clearCache();
   await pull({ quiet: false });
   if (S.error) {
     const why = S.error === "notready" ? "the sync server isn't set up yet" : S.error;
     if (before) localStorage.setItem("sgm.sync", before); else await cloud.signOut();
-    S.sites = new Map(mine.sites.map((s) => [s.origin, s])); S.data = new DataMap(mine.data); await saveCache();
+    S.sites = new Map(mine.sites.map((s) => [s.origin, s])); S.data = new DataMap(mine.data);
+    Object.assign(S, unsent); // what this phone hadn't sent yet is still waiting to go
+    await saveCache();
     notice(`Couldn't connect (${esc(why)}), so this phone stays as it was. Try again when you're online.`);
     return start();
   }
-  // This phone's sites, details and audits win: they replace what the other side has for the same site, and are sent.
+  // Both sides are put together: score history and positions keep every reading of both; a scan, map or audit keeps
+  // the newer one. What has no date (business details) is this phone's.
   const add = mine.sites.filter((s) => !S.sites.has(s.origin));
   for (const s of mine.sites) { S.sites.set(s.origin, s); S.pending.sites[s.origin] = siteRow(s); }
-  const keys = mine.data.filter(([k]) => k !== "device:phone").map(([k, v]) => (S.data.set(k, v), k));
+  const keys = mine.data.filter(([k]) => k !== "device:phone").flatMap(([k, v]) => {
+    const theirs = S.data.get(k), stamp = (x) => String(x?.page?.scannedAt || x?.t || x?.at || "");
+    const both = mergeReadings(k, v, theirs);
+    if (!both && stamp(theirs) && stamp(theirs) > stamp(v)) return [];
+    S.data.set(k, both || v);
+    return [k];
+  });
   // Say hello, so the extension's pairing steps can show this phone connected.
   S.data.set("device:phone", { at: new Date().toISOString(), sites: S.sites.size });
   S.pending.keys = [...new Set([...S.pending.keys, ...keys, "device:phone"])];
   await saveCache();
-  toast(mine.sites.length ? `${done}. Brought ${add.length} new site${add.length === 1 ? "" : "s"} from this phone; its details replace the computer's` : done);
+  toast(mine.sites.length ? `${done}. Brought ${add.length} new site${add.length === 1 ? "" : "s"} from this phone; history from both is kept` : done);
   S.tab = S.pairing ? "account" : "sites"; S.open = null;
   await start();
 }
@@ -354,10 +373,11 @@ async function keepScan(origin, scan) {
   if (!scan?.scores) return;
   // A competitor's or general site's scan keeps only its first pages (the scores and checks are all there).
   if (["competitor", "general"].includes(S.sites.get(origin)?.role) && scan.pages?.length > 5) scan = { ...scan, pages: scan.pages.slice(0, 5) };
-  const s = scan.scores, h = trend(origin);
+  const s = scan.scores, h = trend(origin), old = scanOf(origin);
+  if (old) scan = { ...scan, was: keepWas(old, scanMark(old)) };
   S.data.set("scan:" + origin, scan);
   S.data.set("trend:" + origin, [...h, { t: scan.page.scannedAt, overall: s.overall, seo: s.seo, aeo: s.aeo, geo: s.geo, potential: s.potential_after_top5 ?? null,
-    pages: scan.pagesRated ?? null, failing: scan.results.filter((r) => r.ratio != null && r.ratio < 0.999).length }].slice(-200));
+    pages: scan.pagesRated ?? null, failing: scan.results.filter((r) => r.ratio != null && r.ratio < 0.999).length }].slice(-1000));
   await putData(["scan:" + origin, "trend:" + origin]);
   updateWidget();
 }
@@ -453,7 +473,7 @@ function card(s) {
 function renderSites() {
   const list = [...S.sites.values()];
   const groups = [["mine", "Your businesses"], ["client", "Clients you manage"], ["competitor", "Competitors"], ["general", "General"]];
-  $("view").innerHTML = `${updateCard()}<form id="paste" class="ratehero"><label for="pasteurl">Rate any website</label><small>SEO, AI answers and AI search, scored out of 100.</small><div class="row"><input id="pasteurl" class="search big" inputmode="url" autocomplete="off" placeholder="Paste a link"><button class="primary">Rate it</button></div></form>
+  $("view").innerHTML = `${updateCard()}${homeMoves()}<form id="paste" class="ratehero"><label for="pasteurl">Rate any website</label><small>SEO, AI answers and AI search, scored out of 100.</small><div class="row"><input id="pasteurl" class="search big" inputmode="url" autocomplete="off" placeholder="Paste a link"><button class="primary">Rate it</button></div></form>
     ${list.length ? groups.map(([role, title]) => { const xs = list.filter((s) => s.role === role); return xs.length ? `<h2 class="sec">${title} <small>${xs.length}</small></h2><div class="tlist">${xs.map(card).join("")}</div>` : ""; }).join("")
       : `<div class="emptybox"><div class="empty-art" aria-hidden="true"><span></span><span></span><span></span></div><b>Nothing tracked yet</b><p>Paste a link above to rate any website, or press + Quick add to keep one here. You can also share a link from Chrome or a place from Google Maps into this app. Everything works on this phone, with no computer needed.</p></div>`}
     ${weeklyCard()}
@@ -473,7 +493,33 @@ function renderSites() {
   if ($("weeklyhide")) $("weeklyhide").onclick = () => { localStorage.removeItem("sgm.weeklyResult"); render(); };
   bindOpen();
 }
-const bindOpen = () => document.querySelectorAll("[data-open]").forEach((b) => (b.onclick = () => openSite(b.dataset.open)));
+const bindOpen = () => { document.querySelectorAll("[data-open]").forEach((b) => (b.onclick = () => openSite(b.dataset.open))); bindMoves(); };
+
+// ------------------------------------------------------------------ next moves (lib/moves.js): what changed, what to do
+const hiddenMoves = () => { try { return JSON.parse(localStorage.getItem("sgm.moves") || "{}"); } catch { return {}; } };
+const allMoves = (o) => { const s = S.sites.get(o); return s ? movesFor({ site: s, scan: scanOf(o), trend: trend(o), area: S.data.get("area:" + o), kwpos: kwpos(o), ai: S.data.get("ai:" + o), biz: bizInfo(o), watch: S.watch?.[o] }) : []; };
+/** One business's moves, without the ones marked done or put off. Only for businesses and clients. */
+const siteMoves = (o) => (["mine", "client"].includes(S.sites.get(o)?.role) ? visibleMoves(allMoves(o), hiddenMoves()) : []);
+/** The home screen: the most important across every business, at most two each so one can't fill the list. */
+function homeMoves() {
+  const biz = owned(), each = biz.map((s) => siteMoves(s.origin).filter((m) => m.kind !== "win" || m.weight >= 35).slice(0, biz.length > 1 ? 2 : 4));
+  return movesHtml(each.flat().sort((a, b) => b.weight - a.weight), { max: 3, sites: biz.length > 1 });
+}
+function bindMoves() {
+  const hide = (id, ms) => { try { localStorage.setItem("sgm.moves", JSON.stringify(hideMove(hiddenMoves(), id, ms))); } catch {} const y = scrollY; render(); scrollTo(0, y); };
+  document.querySelectorAll("[data-mvdone]").forEach((b) => (b.onclick = () => hide(b.dataset.mvdone, DONE)));
+  document.querySelectorAll("[data-mvlater]").forEach((b) => (b.onclick = () => { hide(b.dataset.mvlater, LATER); toast("Back in a week"); }));
+}
+// The site watch (native, runs with the app closed): which homepages to look at, and what it found.
+const watchOn = () => localStorage.getItem("sgm.watch") !== "off";
+let watched = null;
+async function syncWatch() {
+  const list = watchOn() ? owned().map((s) => ({ origin: s.origin, name: s.name })) : [], key = JSON.stringify(list);
+  if (key !== watched) { watched = key; await setWatch(list); }
+  const was = JSON.stringify(S.watch || {});
+  S.watch = watchOn() ? await getWatch() : {};
+  if (JSON.stringify(S.watch) !== was) softRender();
+}
 function openSite(o) { S.open = o; S.tab = "sites"; S.stab = "overview"; render(); scrollTo(0, 0); }
 
 /** A score ring: fills up and counts up when its screen opens. */
@@ -560,6 +606,7 @@ async function withBrowser(label, fn) {
 /** The buttons that start a Google or ChatGPT job are off while one runs. */
 const paintBusy = () => document.querySelectorAll(".needsweb").forEach((b) => { b.disabled = !!S.job; b.title = S.job ? `${S.job.label} is running` : ""; });
 function stopJob() {
+  S.stoppedAt = Date.now();
   const j = S.job;
   if (j) { j.stopped = true; j.stop?.(); }
   cancelBrowse();
@@ -612,6 +659,7 @@ function reportSheet({ name, origin, scan, points }) {
 }
 
 // ------------------------------------------------------------------ the weekly check
+const weeklyAreas = () => localStorage.getItem("sgm.weeklyAreas") !== "off";
 const weeklyOn = () => localStorage.getItem("sgm.weekly") !== "off";
 const WEEK = 6.5 * 864e5;
 /**
@@ -626,8 +674,10 @@ async function weeklyCheck({ asked = false, fromReminder = false } = {}) {
   if (!last && !asked) { localStorage.setItem("sgm.weeklyLast", String(Date.now())); weeklyReminder(true); return; }
   if (!asked && !fromReminder && Date.now() - last < WEEK) return;
   const due = owned().filter((s) => { const p = trend(s.origin).at(-1); return p && (asked || Date.now() - Date.parse(p.t) > WEEK); });
-  localStorage.setItem("sgm.weeklyLast", String(Date.now()));
-  if (!due.length) { if (asked) toast(owned().length ? "Scan your businesses once first, then the weekly check rescans them" : "Add your business or a client first"); return; }
+  if (navigator.onLine === false) { if (asked || fromReminder) notice("This phone is offline. The weekly check runs next time you open the app online."); return; }
+  if (!due.length) {
+    localStorage.setItem("sgm.weeklyLast", String(Date.now()));
+    if (asked) toast(owned().length ? "Scan your businesses once first, then the weekly check rescans them" : "Add your business or a client first"); return; }
   const me = (S.weekly = { i: 0, n: due.length, name: "" }), rows = [];
   render();
   await keepRunning("Weekly check", `Rescanning ${due.length} site${due.length === 1 ? "" : "s"}. This goes away when it's done.`);
@@ -639,19 +689,32 @@ async function weeklyCheck({ asked = false, fromReminder = false } = {}) {
       const scan = await scanSite(s.origin, { quiet: true });
       if (scan) rows.push({ name: s.name, origin: s.origin, before: before?.overall ?? null, after: scan.scores.overall });
     }
-  } finally { S.weekly = null; stopKeepRunning(); }
-  if (!rows.length) return render();
+    // Then the area maps that are a week old: where each business ranks, town by town.
+    const maps = weeklyAreas() && canSearch() ? due.filter((s) => S.data.get("area:" + s.origin) && Date.now() - Date.parse(S.data.get("area:" + s.origin).t) > WEEK) : [];
+    if (maps.length && !me.stopped) await withBrowser("Weekly check", async (job) => {
+      for (const [i, s] of maps.entries()) {
+        if (!job.alive()) break;
+        me.name = s.name; me.i = i + 1; me.n = maps.length;
+        await refreshArea(s, job, (t) => { me.text = `Area map of ${s.name} (${i + 1} of ${maps.length}): ${t}`; paintWeekly(); jobNotice({ text: me.text }); }).catch((e) => { if (e?.stopped) throw e; });
+      }
+    }).catch((e) => { if (!e?.stopped) throw e; });
+  } catch (e) { if (!e?.stopped) fail(e); }
+  finally { S.weekly = null; stopKeepRunning(); }
+  // Nothing could be read: say so, and try again next time instead of waiting another week.
+  if (!rows.length) { if (!me.stopped) notify("Weekly check didn't work", `Couldn't read ${due.map((s) => s.name).join(", ")}. It tries again next time you open the app.`); return render(); }
+  localStorage.setItem("sgm.weeklyLast", String(Date.now()));
   rows.sort((a, b) => (a.after - (a.before ?? a.after)) - (b.after - (b.before ?? b.after)));
   localStorage.setItem("sgm.weeklyResult", JSON.stringify({ t: new Date().toISOString(), rows }));
   const line = (r) => { const d = r.before == null ? null : r.after - r.before; return `${r.name} ${r.after}${d ? ` (${d > 0 ? "+" : "−"}${Math.abs(d)})` : ""}`; };
-  const drops = rows.filter((r) => r.before != null && r.after < r.before);
-  notify(drops.length ? `Weekly check: ${drops.length} went down` : "Weekly check done", rows.map(line).join(", "));
+  // Say what happened (a town lost, a check that broke), not just the scores.
+  const news = newsLine(due.flatMap((s) => siteMoves(s.origin)));
+  notify(news ? `Weekly check: ${news.title[0].toLowerCase()}${news.title.slice(1)}` : "Weekly check: nothing got worse", news ? news.body : rows.map(line).join(", ") + (rows.length < due.length && !me.stopped ? `. Couldn't read ${due.filter((s) => !rows.some((r) => r.origin === s.origin)).map((s) => s.name).join(", ")}` : ""));
   toast(`Weekly check done: ${rows.length} rescanned`);
   updateWidget(); render();
 }
-const paintWeekly = () => { const el = $("weeklyprog"); if (el && S.weekly) el.textContent = `Rescanning ${S.weekly.name} (${S.weekly.i} of ${S.weekly.n})…`; };
+const paintWeekly = () => { const el = $("weeklyprog"); if (el && S.weekly) el.textContent = S.weekly.text || `Rescanning ${S.weekly.name} (${S.weekly.i} of ${S.weekly.n})…`; };
 function weeklyCard() {
-  if (S.weekly) return scanBox("Weekly check", "weeklyprog", `Rescanning ${S.weekly.name || "…"} (${S.weekly.i} of ${S.weekly.n})…`, "Each business and client, one after another.");
+  if (S.weekly) return scanBox("Weekly check", "weeklyprog", S.weekly.text || `Rescanning ${S.weekly.name || "…"} (${S.weekly.i} of ${S.weekly.n})…`, "Each business and client, one after another.");
   let r; try { r = JSON.parse(localStorage.getItem("sgm.weeklyResult") || "null"); } catch {}
   if (!r?.rows?.length) return "";
   return `<div class="weekly"><div class="sheethead"><b>Weekly check <small>${when(r.t)}</small></b><button id="weeklyhide" class="linkish">Hide</button></div>
@@ -667,6 +730,7 @@ function widgetSite() { const biz = owned(), want = localStorage.getItem("sgm.wi
  */
 function updateWidget() {
   if (!canWidget()) return;
+  syncWatch();
   const main = widgetSite();
   const list = owned().sort((a, b) => (a === main ? -1 : b === main ? 1 : a.role === b.role ? 0 : a.role === "mine" ? -1 : 1));
   const sites = list.slice(0, 12).map((s) => {
@@ -823,6 +887,7 @@ function siteOverview(s, o) {
       ${anyData ? `<button id="plainprompt" class="wide">Copy plain-English prompt</button>` : ""}
     </div>
     ${anyData ? `<p class="unknowns">The complete prompt is one plan for your AI coding assistant: website fixes, business audit and Google Maps ranks. The plain-English one walks a non-coder through the same fixes step by step in Wix, Squarespace, WordPress or a hand-made site; send it to the owner as is.</p>` : ""}
+    ${running ? "" : movesHtml(siteMoves(o))}
     ${running ? "" : mapSection(s.name, o)}
     ${failed.length ? `<h2 class="sec">Top fixes <small>${failed.length} · points each adds</small></h2><div class="list">${failed.slice(0, 6).map(fixRow).join("")}</div>
       <div class="btns stack"><button id="copyfix">Copy fix prompt${failed.length > 6 ? ` (all ${failed.length})` : ""}</button></div>` : ""}
@@ -834,7 +899,7 @@ function siteOverview(s, o) {
 const mapSection = (name, o) => {
   const area = S.data.get("area:" + o);
   return `<h2 class="sec">Where it ranks <small>${area ? `${area.towns.some((t) => t.src) ? "Google" : "Google Maps"}, ${when(area.t)}` : "by website score"}</small></h2>${scoreMapHtml("sitemap", name, { metric: S.metric, view: S.mapView, area, search: S.mapSearch ?? -1 })}
-    ${area ? `<details class="fold"><summary>Town by town <small>${esc(areaSummary(area).headline)}</small></summary><div class="pad">${areaTowns(area)}</div></details>`
+    ${area ? `<details class="fold"><summary>Town by town <small>${esc(areaSummary(area).headline)}</small></summary><div class="pad">${areaTowns(area, o)}</div></details>`
       : `<p class="unknowns">${canSearch() ? "Scan the area to see where it ranks on Google Maps in each town around it." : "Scanning where it ranks on Google Maps needs the Android app."}</p>`}`;
 };
 
@@ -1062,11 +1127,11 @@ const townFound = (t, kw) => {
  * One town of an area scan on a full page: every search made there, where you were in each, and the businesses Maps
  * listed above you, so a rank can be checked. Each search opens in Google Maps to compare with today's results.
  */
-function openTown(o, label) {
+function openTown(o, label, back = null) {
   const a = S.data.get("area:" + o), t = a?.towns.find((x) => x.label === label);
   if (!t) return;
   const sheet = $("sheet"), box = sheet.querySelector(".sheetbox"), me = {};
-  const close = () => { sheet.classList.remove("full"); closeSheet(); };
+  const close = () => { sheet.classList.remove("full"); back ? back() : closeSheet(); };
   const maps = (q) => `https://www.google.com/maps/search/${encodeURIComponent(q)}`;
   const kw = (q) => q.endsWith(" " + t.label) ? q.slice(0, -(t.label.length + 1)) : q;
   const list = (r) => !r.list?.length ? "" : `<ol class="proof">${r.list.map((p) => `<li class="${p.me ? "me" : ""}" value="${p.p}"><b>${esc(p.n)}</b>${p.me ? " <i>you</i>" : ""}<small>${[p.r != null ? `${p.r}★${p.v != null ? ` (${p.v})` : ""}` : "", p.w || ""].filter(Boolean).map(esc).join(" · ")}</small></li>`).join("")}</ol>`;
@@ -1099,12 +1164,14 @@ function openTown(o, label) {
   sheet.onclick = (e) => { if (e.target === sheet) close(); };
   $("tclose").onclick = close;
 }
-document.addEventListener("click", (e) => { const r = !e.target.closest?.("#sheet") && e.target.closest?.("[data-town]"); if (r && S.open) openTown(S.open, r.dataset.town); });
-document.addEventListener("keydown", (e) => { const r = e.key === "Enter" && !e.target.closest?.("#sheet") && e.target.closest?.("[data-town]"); if (r && S.open) openTown(S.open, r.dataset.town); });
+document.addEventListener("click", (e) => { const r = e.target.closest?.("[data-town]"); if (r) tapTown(r); });
+document.addEventListener("keydown", (e) => { const r = e.key === "Enter" && e.target.closest?.("[data-town]"); if (r) tapTown(r); });
+/** Closing a town opened from the scan's results goes back to those results. */
+function tapTown(r) { const o = r.dataset.o || S.open; openTown(o, r.dataset.town, r.closest("#sheet") ? () => areaPicker(o, S.data.get("area:" + o)) : null); }
 /** Where a business shows up, town by town: its own county first, then the towns across a county or state line. */
-function areaTowns(a) {
+function areaTowns(a, o) {
   const sum = areaSummary(a), qs = a.searches?.length > 1 ? a.searches : [];
-  const row = (t) => `<div class="ba-row town" role="button" tabindex="0" data-town="${esc(t.label)}"><span class="nm"><b>${esc(t.label)}</b><small>${esc(townTag(t))}${t.ring ? " · further out" : ""}${esc(townFound(t, a.keyword))}${t.above?.length ? ` · ${t.rank ? "above you" : "top"}: ${t.above.map(esc).join(", ")}` : ""}</small></span>${rankBadge(t)}</div>`;
+  const row = (t) => `<div class="ba-row town" role="button" tabindex="0" data-o="${esc(o || "")}" data-town="${esc(t.label)}"><span class="nm"><b>${esc(t.label)}</b><small>${esc(townTag(t))}${t.ring ? " · further out" : ""}${esc(townFound(t, a.keyword))}${t.above?.length ? ` · ${t.rank ? "above you" : "top"}: ${t.above.map(esc).join(", ")}` : ""}</small></span>${rankBadge(t)}</div>`;
   const sort = (xs) => [...xs].sort((x, y) => (x.rank || 99) - (y.rank || 99) || x.km - y.km);
   const near = a.towns.filter((t) => t.home || (!t.otherCounty && !t.otherState)), far = a.towns.filter((t) => !near.includes(t));
   const google = a.towns.some((t) => t.src);
@@ -1130,8 +1197,13 @@ async function areaScanRun(o, biz, keyword, job, progress, searches = null, conf
     searchGoogle: job.guard(async (qs, step) => { let k = 0; const got = await searchGoogle(qs, readGoogle, (x) => step(Math.min(k++, qs.length - 1), x), null, { quick: true });
       return qs.map((q) => got.find((g) => g.q === q)?.serp || null); }),
     rate: job.guard((x) => rateSite(x + "/")), maxRated: 10 }), job);
+  const old = S.data.get("area:" + o), readOf = (a) => (a?.towns || []).filter((t) => t.read !== false && (t.read || t.rank)).length;
+  // Google asked for a robot check: a scan that read nothing, or far less than the last one, never replaces it.
+  if (!readOf(res) || (readOf(old) >= 4 && readOf(res) < readOf(old) / 2))
+    throw new Error(`Google couldn't be read in ${readOf(res) ? "most" : "any"} of the towns (it asked for a robot check, or the connection dropped).${old ? " Your last map is kept." : ""} Try again in an hour or so.`);
   S.areaScans = new Map(res.competitors.filter((c) => c.rated).map((c) => [c.origin, c.rated]));
   res.competitors.forEach((c) => delete c.rated);
+  if (old) res.was = keepWas(old, areaMark(old));
   if (confirmed) res.confirmed = true; // the searches were checked in the scan form: a rescan keeps them
   S.data.set("area:" + o, res);
   await putData(["area:" + o]);
@@ -1144,7 +1216,7 @@ async function areaScanRun(o, biz, keyword, job, progress, searches = null, conf
  * When an update makes scores or rankings more accurate, the home screen offers to rescan every business and client
  * once. To offer it again after a later update, give UPDATE a new id and say what changed.
  */
-const UPDATE = { id: "2.12-area", title: "The area scan now fills itself in", text: "It reads each website for the towns it serves, what it sells and its hours, suggests the searches, and searches the towns you serve first. The map shows your overall spot in each town. ChatGPT is asked on its own after each scan. Rescan to update your maps." };
+const UPDATE = { id: "2.13-moves", title: "It now tells you what to do next", text: "Next moves shows what got worse, what to do first and what you won, for every business. The phone also checks every few hours that your websites are up, even with the app closed. Rescan once so it has something to compare with." };
 const updateDue = () => owned().length && localStorage.getItem("sgm.updateSeen") !== UPDATE.id;
 function updateCard() {
   if (S.rescan) return scanBox("Rescanning after the update", "rescanprog", S.rescan.text || "Starting…", `${S.rescan.i} of ${S.rescan.n}: each site's score, then its area map where it has one. Keeps going with the app closed.`, false) + jobBar("rescanprog");
@@ -1154,10 +1226,20 @@ function updateCard() {
     <small>${n} site${n === 1 ? "" : "s"}${areas ? `, ${areas} area map${areas === 1 ? "" : "s"}` : ""}. About ${((m) => `${m} minute${m === 1 ? "" : "s"}`)(Math.max(1, Math.round(n * 0.5 + areas * 5)))}.</small>
     <div class="btns"><button id="updgo" class="primary needsweb">Rescan all ${n}</button><button id="updno">Not now</button></div></div>`;
 }
+/** Make a business's area map again with its saved details. Throws if it couldn't. */
+async function refreshArea(s, job, progress) {
+  const area = S.data.get("area:" + s.origin);
+  // Details still missing (the towns it serves, what it sells): read them off the website first. Searches you
+  // checked in the scan form are kept; older scans get the ones worked out from the website.
+  let b = bizInfo(s.origin);
+  if (!b.services.length || !b.areas.length || !b.locations.length) { try { b = mergeBiz(b, await detectBusiness(s.origin)); await saveBizInfo(s.origin, b); } catch {} }
+  const sugg = area.confirmed ? [] : suggestSearches(b, s.keywords || [], 3, await townNames().catch(() => null));
+  const qs = sugg.length ? sugg : area.searches || null;
+  return areaScanRun(s.origin, b, qs?.[0] || area.keyword, job, progress, qs, area.confirmed && !sugg.length);
+}
 async function rescanAll() {
   if (S.job || S.weekly || S.scanning || S.rescan) return notice("Something is still running. Try again once it's done.");
   const list = owned();
-  localStorage.setItem("sgm.updateSeen", UPDATE.id);
   const me = (S.rescan = { i: 0, n: list.length, text: "" });
   const t0 = Date.now();
   const steps = list.reduce((k, x) => k + 1 + (S.data.get("area:" + x.origin) ? 10 : 0), 0);
@@ -1170,36 +1252,32 @@ async function rescanAll() {
   };
   render();
   await keepRunning("Rescanning after the update", `${list.length} sites. This goes away when it's done.`);
-  let done = 0;
+  let done = 0, stopped = false;
+  const missed = [];
   try {
     await withBrowser("Rescanning after the update", async (job) => {
       for (const [i, s] of list.entries()) {
-        if (!job.alive()) break;
+        if (!job.alive()) { stopped = true; break; }
         me.i = i + 1;
         progress(`Scoring ${s.name} (${i + 1} of ${list.length})…`);
-        await scanSite(s.origin, { quiet: true }).catch(() => null);
+        let ok = !!(await scanSite(s.origin, { quiet: true }).catch(() => null));
         base += 1;
-        const area = S.data.get("area:" + s.origin);
-        if (area) {
-          // Details still missing (the towns it serves, what it sells): read them off the website first. Searches you
-          // checked in the scan form are kept; older scans get the ones worked out from the website.
-          let b = bizInfo(s.origin);
-          if (!b.services.length || !b.areas.length || !b.locations.length) { try { b = mergeBiz(b, await detectBusiness(s.origin)); await saveBizInfo(s.origin, b); } catch {} }
-          const sugg = area.confirmed ? [] : suggestSearches(b, s.keywords || [], 3, await townNames().catch(() => null));
-          const qs = sugg.length ? sugg : area.searches || null;
-          await areaScanRun(s.origin, b, qs?.[0] || area.keyword, job, (t, p) => progress(`${s.name}: ${t}`, p), qs, area.confirmed && !sugg.length).catch((e) => { if (e?.stopped) throw e; });
+        if (S.data.get("area:" + s.origin)) {
+          await refreshArea(s, job, (t, p) => progress(`${s.name}: ${t}`, p)).catch((e) => { if (e?.stopped) throw e; ok = false; });
           base += 10;
         }
-        done++;
+        if (ok) done++; else missed.push(s.name);
       }
     });
-  } catch (e) { if (!e?.stopped) fail(e); }
+  } catch (e) { if (e?.stopped) stopped = true; else fail(e); }
   finally { S.rescan = null; stopKeepRunning(); }
-  notify("Rescan done", `${done} of ${list.length} sites updated`);
-  toast(`Rescan done: ${done} of ${list.length} updated`);
+  if (done) localStorage.setItem("sgm.updateSeen", UPDATE.id);
+  const sum = `${done} of ${list.length} sites updated${missed.length ? `. Couldn't fully update ${missed.join(", ")}` : ""}`;
+  notify(stopped ? "Rescan stopped" : done ? "Rescan done" : "Rescan didn't work", sum);
+  if (missed.length && !stopped) notice(`${esc(sum)}. What was saved before is kept. Try those again later.`); else toast(`${stopped ? "Stopped" : "Rescan done"}: ${done} of ${list.length} updated`);
   updateWidget(); render();
   // Then ChatGPT for each business with an area map, one after another, on its own.
-  for (const x of list) if (S.data.get("area:" + x.origin)) await autoAsk(x.origin, { after: true });
+  if (!stopped) await askAfter(list.filter((x) => S.data.get("area:" + x.origin)).map((x) => x.origin));
 }
 
 /**
@@ -1258,9 +1336,11 @@ function findCompetitors(o) {
       };
       S.areaRunning = o;
       await keepRunning(`Scanning ${biz.name}'s area`, "Keeps going in the background. This goes away when it's done.");
+      let ok = false;
       try {
         await withBrowser(`The area scan of ${biz.name}`, async (job) => {
           const res = await areaScanRun(o, biz, keyword, job, progress, searches, true);
+          ok = true;
           // Closed meanwhile: the results wait in the site's Competitors section.
           if (mine()) areaPicker(o, res, me); else toast(`Area scan done: ${areaSummary(res).headline}. Pick competitors in ${s.name}'s Competitors.`);
         });
@@ -1270,7 +1350,7 @@ function findCompetitors(o) {
         else fail(err);
       } finally { S.areaRunning = null; stopKeepRunning(); lastScreen = null; render(); }
       // Then what ChatGPT says for the same searches, on its own.
-      autoAsk(o, { after: true });
+      if (ok) autoAsk(o, { after: true });
     };
   };
   ask();
@@ -1287,7 +1367,7 @@ function areaPicker(o, res, owner = {}) {
   {
     const list = res.competitors.filter((c) => !c.origin || !S.sites.has(c.origin));
     box.innerHTML = `<div class="sheethead"><h2 id="sheettitle" class="q">${list.length ? `${list.length} competitor${list.length === 1 ? "" : "s"} around you` : "No competitors found"}</h2><button id="fclose" class="linkish">Close</button></div>
-      ${areaTowns(res)}
+      ${areaTowns(res, o)}
       ${list.length ? `<h2 class="sec">Competitors <small>by how often and how high they rank</small></h2>
         <div class="ba-list">${list.map((c, i) => `<label class="ba-row pick comp">${c.origin ? `<input type="checkbox" data-pick="${esc(c.origin)}" data-name="${esc(c.name)}" ${i < 4 && c.scores ? "checked" : ""}>` : `<span></span>`}
           <span class="nm"><b>${esc(c.name)}</b><small>${esc([c.category, `in ${c.towns} town${c.towns === 1 ? "" : "s"}, best #${c.best}`, c.km != null ? `${c.km} km` : "", c.reviews != null ? `${c.reviews} reviews${c.rating ? ` · ${c.rating}★` : ""}` : ""].filter(Boolean).join(" · "))}</small>
@@ -1423,7 +1503,7 @@ function cmpMap(s, all) {
       <p class="lede">Type an address or town for any of them${canSearch() ? ", or let the app find them on Google Maps" : ""}.</p>
       <div class="ba-list">${missing.map((x) => `<form class="ba-row locrow" data-loc="${esc(x.origin)}"><span class="nm"><b>${esc(x.name)}</b><small>${esc(hostOf(x.origin))}</small></span><span class="row"><input class="search" placeholder="Address or town" aria-label="Location of ${esc(x.name)}"><button>Set</button></span></form>`).join("")}</div>
       <div class="btns stack"><button id="locate" class="needsweb">${canSearch() ? "Find them on Google Maps" : "Look up the addresses their sites give"}</button></div>` : ""}
-    ${area ? `<h2 class="sec">Where you show up <small>${when(area.t)}</small></h2>${areaTowns(area)}
+    ${area ? `<h2 class="sec">Where you show up <small>${when(area.t)}</small></h2>${areaTowns(area, s.origin)}
       <div class="btns stack"><button id="areashare">Send or save the map picture</button><button id="areaprompt" class="primary">Copy ranking plan prompt</button>${canSearch() ? `<button id="areascan" class="needsweb">Scan the area again</button>` : ""}</div>
       <p class="unknowns">One prompt for your AI coding assistant: grow the towns where you rank low without touching what makes you rank in the others.</p>`
       : `<div class="emptybox"><b>See where you show up</b><p>Searches Google Maps in the towns around ${esc(s.name)}, across county and state lines, and colours the map by where you rank in each. Competitors that show up are rated and pinned.</p>${canSearch() ? `<div class="btns"><button id="areascan" class="primary needsweb">Scan the area</button></div>` : `<p class="unknowns">Needs the Android app (it searches Google Maps on the phone).</p>`}</div>`}`;
@@ -1535,7 +1615,13 @@ async function rateAll(s, all) {
       if (!r?.scores) continue;
       const scores = { overall: r.scores.overall, seo: r.scores.seo, aeo: r.scores.aeo, geo: r.scores.geo };
       if (S.sites.has(x.origin)) { await keepScan(x.origin, scanFrom(r, x.origin)); continue; }
-      for (const k of ["area:", "baudit:"]) for (const c of S.data.get(k + s.origin)?.competitors || []) if (c.origin === x.origin) { c.scores = scores; keys.add(k + s.origin); }
+      for (const k of ["area:", "baudit:"]) {
+        const v = S.data.get(k + s.origin), hit = (v?.competitors || []).filter((c) => c.origin === x.origin);
+        if (!hit.length) continue;
+        hit.forEach((c) => { c.scores = scores; });
+        S.data.set(k + s.origin, v); keys.add(k + s.origin); // saved as it goes, so closing the app keeps them
+        await saveCache();
+      }
       AUTO.set(x.origin, { ...AUTO.get(x.origin), point: { ...scores, t: new Date().toISOString() } });
     }
     if (keys.size) await putData([...keys]);
@@ -1555,10 +1641,22 @@ const aiQuestions = (s) => {
 const aiGroup = (o) => [S.sites.get(o), ...competitorsOf(o), ...autoRivals(o)].filter(Boolean);
 /** Ask ChatGPT on its own (no button): when its answers are missing or a week old and the phone's window is free. */
 // after: right after an area scan or a rescan, whatever the answers' age.
+/** ChatGPT for several businesses, one after another; pressing Stop ends them all. */
+async function askAfter(origins) {
+  const t0 = Date.now();
+  for (const o of origins) { if ((S.stoppedAt || 0) > t0) break; await autoAsk(o, { after: true }); }
+}
+// ChatGPT only answers in a window you can see: scans that ended with the app in the background ask when you're back.
+document.addEventListener("visibilitychange", () => {
+  if (document.hidden || !S.askLater?.size || S.job || S.asking) return;
+  const list = [...S.askLater]; S.askLater.clear();
+  setTimeout(() => askAfter(list), 1200);
+});
 function autoAsk(o, { after = false } = {}) {
   const s = S.sites.get(o), rep = S.data.get(aiKey(o));
   if (!s || !canSearch() || S.job || S.asking || !aiQuestions(s).length) return null;
   if (!after && ((S.autoAsked ||= new Set()).has(o) || (rep?.t && Date.now() - Date.parse(rep.t) < WEEK))) return null;
+  if (document.hidden) { (S.askLater ||= new Set()).add(o); return null; }
   (S.autoAsked ||= new Set()).add(o);
   return askAI(s, aiGroup(o), { quiet: true });
 }
@@ -1593,14 +1691,15 @@ async function askAI(s, all, { quiet = false } = {}) {
     let done = 0;
     for (const { q, answer } of got) {
       if (!answer?.text) continue;
-      const text = answer.text.toLowerCase(), hosts = (answer.links || []).map(hostOf);
-      const at = (x) => { const keys = [hostOf(x.origin), x.name.toLowerCase()].filter((k) => k && k.length >= 4); const i = Math.min(...keys.map((k) => text.indexOf(k)).filter((n) => n >= 0)); return Number.isFinite(i) ? i : hosts.includes(hostOf(x.origin)) ? text.length : -1; };
+      const hosts = (answer.links || []).map(hostOf);
+      const at = (x) => { const i = mentionAt(answer.text, { name: x.name, host: hostOf(x.origin) }); return i >= 0 ? i : hosts.includes(hostOf(x.origin)) ? 1e9 : -1; };
       const mentioned = all.map((x) => ({ origin: x.origin, i: at(x) })).filter((m) => m.i >= 0).sort((a, b) => a.i - b.i).map((m, k) => ({ origin: m.origin, rank: k + 1 }));
       const ours = new Set(all.map((x) => hostOf(x.origin)));
-      old.set(q, { q, t: new Date().toISOString(), mentioned, others: [...new Set(hosts.filter((h) => h && !ours.has(h) && !/chatgpt|openai/.test(h)))].slice(0, 6), excerpt: answer.text.slice(0, 280) });
+      const before = old.get(q);
+      old.set(q, { q, was: !!before && (before.mentioned.some((m) => m.origin === s.origin)), t: new Date().toISOString(), mentioned, others: [...new Set(hosts.filter((h) => h && !ours.has(h) && !/chatgpt|openai/.test(h)))].slice(0, 6), excerpt: answer.text.slice(0, 280) });
       done++;
     }
-    if (done) { S.data.set(aiKey(s.origin), { t: new Date().toISOString(), engine: "ChatGPT", rows: [...old.values()] }); await putData([aiKey(s.origin)]); toast(`Got ${done} answer${done === 1 ? "" : "s"} from ChatGPT`); }
+    if (done) { S.data.set(aiKey(s.origin), { t: new Date().toISOString(), engine: "ChatGPT", rows: aiQuestions(s).map((q) => old.get(q)).filter(Boolean) }); await putData([aiKey(s.origin)]); toast(`Got ${done} answer${done === 1 ? "" : "s"} from ChatGPT`); }
     if (!quiet && (done < got.length || !got.length)) notice(`Couldn't read ${got.length ? got.length - done : "any"} of ChatGPT's answers. Nothing was recorded for ${got.length - done === 1 ? "it" : "them"}.`);
   } catch (e) { if (!quiet) fail(e); }
   finally { S.asking = null; stopKeepRunning(); lastScreen = null; render(); }
@@ -1716,6 +1815,8 @@ function phoneExtras() {
   const biz = owned(), pick = widgetSite();
   return `<h2 class="sec">Weekly check</h2>
     <label class="switchrow"><input type="checkbox" id="weekly" ${weeklyOn() ? "checked" : ""}><span><b>Rescan my businesses and clients every week</b><small>${isNative ? "A notification every Monday morning. Tap it (or just open the app) and it rescans each one, then tells you what went up or down." : "When the app opens and a week has passed, it rescans each one and tells you what changed."}</small></span></label>
+    ${canSearch() ? `<label class="switchrow"><input type="checkbox" id="weeklyareas" ${weeklyAreas() ? "checked" : ""}><span><b>Redo area maps in the weekly check</b><small>Searches Google town by town for each business with an area map, about 5 minutes each, and tells you which towns moved.</small></span></label>` : ""}
+    ${canWidget() ? `<label class="switchrow"><input type="checkbox" id="watchsw" ${watchOn() ? "checked" : ""}><span><b>Watch my websites</b><small>Opens each business's and client's homepage every 6 hours or so, with the app closed. Tells you if one is down, hidden from Google, or its security certificate is about to run out.</small></span></label>` : ""}
     <div class="btns"><button id="weeklynow"${owned().length ? "" : " disabled"}>Run the weekly check now</button></div>
     ${canWidget() ? `<h2 class="sec">Home-screen widgets</h2>
       <p class="lede">Tap one to add it to your home screen (or long-press the home screen, tap Widgets and find SEO God Mode).</p>
@@ -1730,6 +1831,8 @@ function bindExtras() {
     const ok = await weeklyReminder(on);
     toast(on ? (ok || !isNative ? "Weekly check is on" : "Weekly check is on. Allow notifications to get the reminder") : "Weekly check is off");
   };
+  if ($("weeklyareas")) $("weeklyareas").onchange = () => localStorage.setItem("sgm.weeklyAreas", $("weeklyareas").checked ? "on" : "off");
+  if ($("watchsw")) $("watchsw").onchange = () => { const on = $("watchsw").checked; localStorage.setItem("sgm.watch", on ? "on" : "off"); syncWatch(); toast(on ? "Watching your websites" : "Not watching"); };
   if ($("weeklynow")) $("weeklynow").onclick = () => weeklyCheck({ asked: true });
   document.querySelectorAll(".wadd").forEach((b) => (b.onclick = async () => {
     if (!(await pinWidget(+b.dataset.widget))) toast("Long-press your home screen, tap Widgets, and find SEO God Mode");
@@ -1947,7 +2050,7 @@ async function start() {
   if (!S.ready) { S.ready = true; liveReady(); }
   updateWidget();
   await pull({ quiet: false });
-  weeklyCheck();
+  weeklyCheck({ fromReminder: !!S.weeklyTap }); S.weeklyTap = false;
   // While the app is open: every 20 seconds, and whenever it comes back to the front.
   poll = setInterval(() => document.visibilityState === "visible" && pull(), 20000);
 }
@@ -1961,14 +2064,18 @@ let BUILD = "?", lastCheck = 0;
 fetch("./build.json").then((r) => r.json()).then((j) => (BUILD = j.build || "dev")).catch(() => {});
 // Updates only ever come from this app's own GitHub release.
 const RELEASE = /^https:\/\/github\.com\/F0rger123\/CLAUDE-SEO-GOD-MODE\/releases\/download\//;
+const nextBundle = () => { try { return JSON.parse(localStorage.getItem("sgm.nextBundle")); } catch { return null; } };
 async function checkUpdate(asked = false) {
   if (!asked && Date.now() - lastCheck < 3 * 3600e3) return;
   // Not in the middle of something: a job running, or a sheet open. It asks again next time the app comes back.
-  if (!asked && (keptRunning() || S.job || S.scanning || !$("sheet").hidden)) return;
+  const busy = () => !asked && (keptRunning() || S.job || S.scanning || !$("sheet").hidden);
+  if (busy()) return;
   lastCheck = Date.now();
   const u = await newerBuild();
   if (u && !RELEASE.test(u.apk)) return;
   if (u?.web && !RELEASE.test(u.web)) u.web = null;
+  // Picked "next time": it's already waiting.
+  if (u && !asked && nextBundle()?.build === u.build) return;
   if (!u) return asked && toast("You have the newest version");
   // Same native parts: download the new screens and install them inside the app, no reinstall.
   let id = null;
@@ -1977,6 +2084,7 @@ async function checkUpdate(asked = false) {
     // If it can't install in the app, fall through to offering the full download.
     try { id = await liveDownload(u.web, `${u.version}.${u.build}`, u.webSha256); } catch { id = null; }
   }
+  if (busy()) { lastCheck = 0; return; } // something was opened while it downloaded: ask later, don't cover it
   if (id) {
     const sheet = $("sheet"), box = sheet.querySelector(".sheetbox");
     box.innerHTML = `<div class="sheethead"><h2 id="sheettitle" class="q">Update ready</h2></div>
@@ -1985,7 +2093,7 @@ async function checkUpdate(asked = false) {
     sheet.onclick = null;
     openSheet({});
     $("updnow").onclick = () => { if (keptRunning()) return notice("A job is still running. Restart once it's done."); liveApply(id, true).catch(fail); };
-    $("updlater").onclick = () => { liveApply(id, false).catch(fail); closeSheet(); toast("It installs next time you open the app"); };
+    $("updlater").onclick = () => { localStorage.setItem("sgm.nextBundle", JSON.stringify({ id, build: u.build })); closeSheet(); toast("It installs next time you open the app"); };
     return;
   }
   if (!asked && localStorage.getItem("sgm.skipBuild") === String(u.build)) return;
@@ -2000,7 +2108,7 @@ async function checkUpdate(asked = false) {
   $("updlater").onclick = () => { localStorage.setItem("sgm.skipBuild", String(u.build)); closeSheet(); };
 }
 $("quickadd").onclick = () => quickAdd();
-document.addEventListener("visibilitychange", () => { if (document.visibilityState !== "visible") return; if (!keptRunning()) stopAll(); checkUpdate(); if (!$("mode").hidden) pull(); });
+document.addEventListener("visibilitychange", () => { if (document.visibilityState !== "visible") return; if (!keptRunning()) stopAll(); checkUpdate(); if (!$("mode").hidden) { pull(); if (canWidget()) syncWatch(); } });
 setInterval(paintStatus, 60000);
 // The back swipe goes back inside the app: a sheet closes, a section or site goes back to its list, other tabs to Sites.
 onBack(() => {
@@ -2014,10 +2122,28 @@ onBack(() => {
 window.addEventListener("unhandledrejection", (e) => { if (!e.reason?.stopped) { console.error(e.reason); fail(e.reason); } });
 // The Stop button on any running job.
 document.addEventListener("click", (e) => { if (e.target.closest?.(".stopjob")) stopJob(); });
+// A job whose own screen isn't showing (its sheet was closed, or you went to another page) keeps a Stop button in sight.
+const paintPill = () => {
+  let p = $("jobpill");
+  const on = !!(S.job && $("sheet").hidden && ![...document.querySelectorAll(".stopjob")].some((b) => !b.closest("#jobpill") && b.offsetParent));
+  if (!p) { if (!on) return; p = document.createElement("div"); p.id = "jobpill"; p.setAttribute("role", "status"); p.innerHTML = `<span class="sweep mini" aria-hidden="true"></span><span class="jp-t"></span><button class="stopjob">Stop</button>`; document.body.append(p); }
+  p.hidden = !on;
+  if (on) { const t = `${S.job.label} is running`; const el = p.querySelector(".jp-t"); if (el.textContent !== t) el.textContent = t; }
+};
+setInterval(paintPill, 1000);
 // The audit's clock ticks every second, not only when a step changes.
 setInterval(() => { const c = $("baclock"); if (c) { const secs = Math.round((Date.now() - +c.dataset.t0) / 1000); c.textContent = `${Math.floor(secs / 60)}:${String(secs % 60).padStart(2, "0")} so far · `; } const t = $("stagetime"); if (t && S.scanning) t.textContent = `${Math.round((Date.now() - S.scanning.t0) / 1000)}s`; }, 1000);
+// An update put off until "next time I open the app": this is that time. (The updater's own way also installs when the
+// app goes to the background, which would cut off a running scan.)
+{
+  const next = nextBundle();
+  localStorage.removeItem("sgm.nextBundle");
+  const mine = next ? await fetch("./build.json", { cache: "no-store" }).then((r) => r.json()).catch(() => null) : null;
+  if (mine && next.build > (mine.build || 0)) await Promise.race([liveApply(next.id, true).catch(() => {}), new Promise((r) => setTimeout(r, 4000))]);
+}
 onShared((text) => { if (S.ready) handleShared(text); else S.sharedLater = text; });
 onWidgetTap((a) => { if (S.ready) widgetAction(a); else S.actionLater = a; });
-onNotificationTap((extra) => { if (extra?.weekly) weeklyCheck({ fromReminder: true }); });
+// A tap that opened the app comes before the saved sites are loaded: it waits for them.
+onNotificationTap((extra) => { if (!extra?.weekly) return; if (S.ready) weeklyCheck({ fromReminder: true }); else S.weeklyTap = true; });
 start().then(() => { if (S.sharedLater) { handleShared(S.sharedLater); S.sharedLater = null; } if (S.actionLater) { widgetAction(S.actionLater); S.actionLater = null; } });
 checkUpdate();

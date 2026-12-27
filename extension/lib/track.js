@@ -7,6 +7,9 @@ const LIST = "tracked";
 const trendKey = (origin) => "trend:" + origin;
 const posKey = (origin) => "kwpos:" + origin;
 const MAX_POINTS = 1000;
+// Everything kept per site (by origin). Used by stop tracking, delete all, export and import, so none misses one.
+const SITE_KEYS = ["trend", "kwpos", "kwreport", "baudit", "binfo", "geo", "area", "ai", "target", "sitescans", "baseline:sitescans"];
+const HISTORY = /^(trend|kwpos|kwreport|baudit|binfo|geo|area|ai|target|scans|sitescans|baseline):/;
 const originOf = (url) => new URL(/^https?:/i.test(url) ? url : "https://" + url).origin;
 const hostOf = (u) => { try { return new URL(u).hostname.replace(/^www\./, ""); } catch { return ""; } };
 
@@ -53,7 +56,9 @@ export async function untrackSite(origin) {
   const list = (await trackedSites()).filter((s) => s.origin !== origin);
   list.forEach((s) => { if (s.competitorOf === origin) s.competitorOf = null; });
   await chrome.storage.local.set({ [LIST]: list });
-  await chrome.storage.local.remove([trendKey(origin), posKey(origin), "sitescans:" + origin, "baseline:sitescans:" + origin, "kwreport:" + origin]);
+  const other = /\/\/www\./.test(origin) ? origin.replace("//www.", "//") : origin.replace("//", "//www.");
+  // Its scans may be under the www address too, unless that one is tracked by itself.
+  await chrome.storage.local.remove([...SITE_KEYS.map((k) => k + ":" + origin), ...(list.some((s) => s.origin === other) ? [] : ["sitescans:" + other, "baseline:sitescans:" + other])]);
   const { mySite } = await chrome.storage.local.get("mySite");
   if (mySite === origin) await chrome.storage.local.remove("mySite");
 }
@@ -74,7 +79,7 @@ export async function removeKeyword(origin, q) {
 /** Delete every tracked site and all history (scores, positions, saved scans). Settings are kept. */
 export async function deleteAll() {
   const all = await chrome.storage.local.get(null);
-  await chrome.storage.local.remove(Object.keys(all).filter((k) => k === LIST || k === "mySite" || /^(trend|kwpos|kwreport|scans|sitescans|baseline):/.test(k)));
+  await chrome.storage.local.remove(Object.keys(all).filter((k) => k === LIST || k === "mySite" || k === "watchState" || k === "movesHidden" || HISTORY.test(k)));
 }
 
 export async function setKeywords(origin, keywords) {
@@ -107,6 +112,12 @@ export async function scoreHistory(origin) { return (await chrome.storage.local.
 export function addReading(rows, serp, origin) {
   const q = serp.query.trim().toLowerCase(), t = serp.readAt || new Date().toISOString();
   const hit = serp.organic.find((o) => hostOf(o.url) === hostOf(origin));
+  // Page 2 and later says nothing about page 1: not finding the site there never replaces (or adds) a reading, and a
+  // lower spot there doesn't replace a better one from the same hour.
+  if (serp.organic[0]?.position > 1) {
+    const near = rows.filter((r) => r.q === q && Math.abs(new Date(r.t) - new Date(t)) < 3600e3);
+    if (!hit || near.some((r) => r.pos != null && r.pos < hit.position)) return rows;
+  }
   const out = rows.filter((r) => !(r.q === q && Math.abs(new Date(r.t) - new Date(t)) < 3600e3));
   out.push({ t, q, pos: hit ? hit.position : null, of: serp.organic.length, url: hit?.url || null, top: serp.organic.slice(0, 3).map((o) => (/\.invalid$/.test(hostOf(o.url)) ? decodeURIComponent(new URL(o.url).hash.slice(1)) : hostOf(o.url))) });
   return out.slice(-MAX_POINTS * 5);
@@ -118,10 +129,13 @@ export async function recordPositions(serp) {
   const list = await trackedSites(), out = [];
   for (const s of list) {
     const hit = serp.organic.find((o) => hostOf(o.url) === hostOf(s.origin));
-    const k = posKey(s.origin);
-    const rows = (await chrome.storage.local.get(k))[k] || [];
-    await chrome.storage.local.set({ [k]: addReading(rows, serp, s.origin) });
-    if (s.keywords.includes(q) || hit) await setKeywords(s.origin, [...s.keywords, q]);
+    // Only searches about this site: one it shows up in, or one of its keywords. Everyday searches aren't its history.
+    if (s.keywords.includes(q) || hit) {
+      const k = posKey(s.origin);
+      const rows = (await chrome.storage.local.get(k))[k] || [];
+      await chrome.storage.local.set({ [k]: addReading(rows, serp, s.origin) });
+      await setKeywords(s.origin, [...s.keywords, q]);
+    }
     out.push({ origin: s.origin, name: s.name, pos: hit ? hit.position : null });
   }
   return out;
@@ -131,7 +145,7 @@ export async function positionHistory(origin) { return (await chrome.storage.loc
 
 export async function exportAll() {
   const all = await chrome.storage.local.get(null);
-  const keep = Object.fromEntries(Object.entries(all).filter(([k]) => k === LIST || /^(trend|kwpos|kwreport|scans|sitescans|baseline):/.test(k)));
+  const keep = Object.fromEntries(Object.entries(all).filter(([k]) => k === LIST || HISTORY.test(k)));
   return JSON.stringify({ app: "seo-god-mode", version: chrome.runtime.getManifest().version, exportedAt: new Date().toISOString(), data: keep }, null, 1);
 }
 
@@ -142,9 +156,14 @@ export async function importAll(text) {
   const cur = await chrome.storage.local.get(Object.keys(parsed.data));
   const merged = {};
   for (const [k, v] of Object.entries(parsed.data)) {
-    if (!/^(tracked|trend:|kwpos:|kwreport:|scans:|sitescans:|baseline:)/.test(k)) continue;
+    if (k !== LIST && !HISTORY.test(k)) continue;
     if (k === LIST) { const m = new Map((cur[k] || []).map((s) => [s.origin, s])); v.forEach((s) => m.set(s.origin, { ...s, ...(m.get(s.origin) || {}), keywords: [...new Set([...(m.get(s.origin)?.keywords || []), ...(s.keywords || [])])] })); merged[k] = [...m.values()]; }
-    else if (Array.isArray(v)) { const m = new Map([...(cur[k] || []), ...v].map((x) => [x.t || x.id || JSON.stringify(x), x])); merged[k] = [...m.values()].sort((a, b) => String(a.t || a.id).localeCompare(String(b.t || b.id))); }
+    else if (Array.isArray(v)) {
+      const m = new Map([...v, ...(cur[k] || [])].map((x) => [(x.t || x.id || JSON.stringify(x)) + "|" + (x.q || ""), x]));
+      const rows = [...m.values()].sort((a, b) => String(a.t || a.id).localeCompare(String(b.t || b.id)));
+      // Saved scans are kept newest first, everything else oldest first.
+      merged[k] = /^(scans|sitescans):/.test(k) ? rows.reverse().slice(0, 25) : rows;
+    }
     else if (!(k in cur)) merged[k] = v;
   }
   await chrome.storage.local.set(merged);

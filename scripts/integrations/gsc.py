@@ -85,10 +85,17 @@ def date_range(days: int, end_offset: int = 3) -> tuple[str, str]:
     return (end - timedelta(days=days - 1)).isoformat(), end.isoformat()
 
 
-def query_all(svc, site, start, end, dims, search_type, filters, limit):
+def pos(r):
+    """Average position, or blank: Google gives none for its AI features."""
+    return round(r["position"], 2) if r.get("position") is not None else ""
+
+
+def query_all(svc, site, start, end, dims, search_type, filters, limit, scope=""):
     rows, start_row = [], 0
     body = {"startDate": start, "endDate": end, "dimensions": dims, "type": search_type,
             "rowLimit": min(25000, limit), "dataState": "final"}
+    if scope:
+        body["scope"] = scope
     if filters:
         body["dimensionFilterGroups"] = [{"filters": filters}]
     while True:
@@ -107,7 +114,7 @@ def write_rows(rows, dims, path: Path):
         w = csv.writer(f)
         w.writerow(dims + ["clicks", "impressions", "ctr", "position"])
         for r in rows:
-            w.writerow(r.get("keys", []) + [r["clicks"], r["impressions"], round(r["ctr"], 4), round(r["position"], 2)])
+            w.writerow(r.get("keys", []) + [r["clicks"], r["impressions"], round(r.get("ctr", 0), 4), pos(r)])
 
 
 def parse_filters(raw: list[str]) -> list[dict]:
@@ -128,25 +135,25 @@ def cmd_performance(a):
     svc = service(True)
     dims = a.dimensions.split(",")
     start, end = (a.start, a.end) if a.start else date_range(a.days)
-    rows = query_all(svc, a.site, start, end, dims, a.type, parse_filters(a.filter), a.limit)
+    rows = query_all(svc, a.site, start, end, dims, a.type, parse_filters(a.filter), a.limit, a.scope)
     tot_c = sum(r["clicks"] for r in rows)
     tot_i = sum(r["impressions"] for r in rows)
     print(f"{a.site} {start}..{end} dims={dims} rows={len(rows)} clicks={tot_c} impressions={tot_i}")
     print("(Row totals undercount site totals: Google drops anonymized queries. Use --dimensions date for totals.)")
     out_dir = Path(a.out_dir) if a.out_dir else None
-    cur_path = Path(a.out) if a.out else (out_dir / f"gsc-{'-'.join(dims)}-{start}_{end}.csv" if out_dir else None)
+    cur_path = Path(a.out) if a.out else (out_dir / f"gsc-{'ai-' if a.scope else ''}{'-'.join(dims)}-{start}_{end}.csv" if out_dir else None)
     if cur_path:
         write_rows(rows, dims, cur_path)
         print(f"Wrote {cur_path}")
     else:
         for r in rows[:25]:
-            print(f"{' | '.join(r['keys'])}\t{r['clicks']}\t{r['impressions']}\t{r['ctr']:.2%}\t{r['position']:.1f}")
+            print(f"{' | '.join(r['keys'])}\t{r['clicks']}\t{r['impressions']}\t{r.get('ctr', 0):.2%}\t{pos(r)}")
     if a.compare_previous and cur_path:
         d0, d1 = date.fromisoformat(start), date.fromisoformat(end)
         span = (d1 - d0).days + 1
         pstart, pend = (d0 - timedelta(days=span)).isoformat(), (d0 - timedelta(days=1)).isoformat()
-        prev = query_all(svc, a.site, pstart, pend, dims, a.type, parse_filters(a.filter), a.limit)
-        prev_path = cur_path.with_name(f"gsc-{'-'.join(dims)}-{pstart}_{pend}.csv")
+        prev = query_all(svc, a.site, pstart, pend, dims, a.type, parse_filters(a.filter), a.limit, a.scope)
+        prev_path = cur_path.with_name(f"gsc-{'ai-' if a.scope else ''}{'-'.join(dims)}-{pstart}_{pend}.csv")
         write_rows(prev, dims, prev_path)
         print(f"Wrote {prev_path}\nCompare: python scripts/reporting/compare_periods.py {prev_path} {cur_path}")
 
@@ -207,6 +214,7 @@ def main():
     p.add_argument("--days", type=int, default=28)
     p.add_argument("--start"); p.add_argument("--end")
     p.add_argument("--type", default="web", choices=["web", "image", "video", "news", "discover", "googleNews"])
+    p.add_argument("--scope", default="", choices=["", "generativeAi"], help="generativeAi: only Google's AI features (AI Overviews, AI Mode); no positions; data from 2026-05-18")
     p.add_argument("--filter", action="append", help="dim~operator~expr (operators: contains, equals, notContains, notEquals, includingRegex, excludingRegex)")
     p.add_argument("--limit", type=int, default=25000)
     p.add_argument("--out"); p.add_argument("--out-dir")

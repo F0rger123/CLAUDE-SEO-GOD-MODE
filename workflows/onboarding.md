@@ -26,9 +26,9 @@ python scripts/crawling/crawl.py <url> --max-pages 25 --out <client>/data/onboar
 
 From the crawl, draft: services (nav + service pages), phone, address, service areas mentioned, CMS hints (`wp-content`, `cdn.shopify.com`, `_next/`, `wixstatic`, `squarespace`), analytics tags present (`gtag`, `GTM-`), existing schema types. Present these as "here is what I found, correct me".
 
-## Step 2: Ask in small groups
+## Step 2: Ask once, already filled in
 
-Ask one group per message. Skip any field already in state. Save answers right away with `client_state.py set` (lists as JSON).
+Send **one message**: everything the crawl found, filled in under the groups below ("here is what I have, correct me"), then only the questions that are still open, numbered so they can be answered in one reply. Skip any field already in state. Never hold up the free work for an answer: run the audit with what you have and mark the rest `[CONFIRM]`. Save answers right away with `client_state.py set` (lists as JSON).
 
 **Group A: Business basics**
 1. Industry, and the 3–8 core services in the client's own words. -> `profile.industry`, `profile.services`

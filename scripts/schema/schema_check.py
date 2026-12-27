@@ -35,10 +35,7 @@ RECOMMENDED = {
     "Product": ["name", "image", "offers"],
     "Review": ["author", "reviewRating", "itemReviewed"],
 }
-LOCAL_SUBTYPES = ("LocalBusiness", "HomeAndConstructionBusiness", "GeneralContractor", "Plumber", "Electrician",
-                  "RoofingContractor", "HVACBusiness", "HousePainter", "Locksmith", "MovingCompany",
-                  "ProfessionalService", "AutoRepair", "Dentist", "Attorney", "LegalService", "Restaurant",
-                  "Store", "MedicalBusiness", "HealthAndBeautyBusiness", "CleaningService")
+LOCAL_SUBTYPES = common.LOCAL_TYPES
 
 
 def digits(s) -> str:

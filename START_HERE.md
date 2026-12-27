@@ -37,7 +37,7 @@ Read this first, then `RULES.md`, then `SKILL.md`. It is short on purpose: what 
 
 ## 2c. Keep improving (the loop)
 
-Once the one-time work is done, set up `workflows/seo-loop.md`: a `seo-loop.json` in the site repo plus a weekly run. It scans Search Console for page-1-but-not-clicked, striking-distance, searched-but-unanswered, and cannibalized queries; changes up to 3 pages; records them; and after 28 days scores each change and re-weights what to try next. Most weeks it stops at `ACTIONABLE: 0`, which keeps usage low.
+Once the one-time work is done, offer `workflows/seo-loop.md`, and set it up only on a site the owner names for it (never on every site by default): a `seo-loop.json` in the site repo plus a weekly run. It scans Search Console for page-1-but-not-clicked, striking-distance, searched-but-unanswered, and cannibalized queries; changes up to 3 pages; records them; and after 28 days scores each change and re-weights what to try next. Most weeks it stops at `ACTIONABLE: 0`, which keeps usage low.
 
 ## 3. Known false positives (check before you "fix")
 

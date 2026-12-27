@@ -74,6 +74,11 @@ export async function collectPageFacts() {
     .flatMap((o) => [].concat(o.mainEntity || [])).map((q) => norm(q?.name || "")).filter(Boolean);
   const faq = { total: faqQuestions.length, missing: faqQuestions.filter((q) => !pageText.includes(q.slice(0, 80))).length };
 
+  // ---- business names in the schema that are on the page, header and footer included, with or without LLC/Inc/Co.
+  const core = (s) => " " + String(s || "").toLowerCase().replace(/['\u2019]/g, "").replace(/[^a-z0-9& ]+/g, " ").replace(/\b(llc|inc|incorporated|co|company|corp|corporation|ltd|limited|pllc|llp|lp)\b/g, " ").replace(/\s+/g, " ").trim() + " ";
+  const pageCore = core(document.body?.innerText || "");
+  const namesShown = [...new Set(jsonld.map((o) => o.name).filter((n) => typeof n === "string" && core(n).trim() && pageCore.includes(core(n))))].slice(0, 20);
+
   // ---- links
   const here = location.origin;
   const generic = /^(click here|here|read more|learn more|more|this|link|go|continue|details)$/i;
@@ -130,7 +135,7 @@ export async function collectPageFacts() {
     orderedLists: $$("ol").filter((l) => l.querySelectorAll(":scope > li").length >= 3).length,
     tables: $$("table").filter((t) => t.querySelectorAll("tr").length >= 3).length,
     readingEase, statCount, nosnippetEls: $$("[data-nosnippet]").length,
-    jsonld, jsonldErrors, jsonldHttpContext, microdata, faq,
+    jsonld, jsonldErrors, jsonldHttpContext, microdata, faq, namesShown,
     links: links.slice(0, 300), internalLinks: links.filter((l) => l.internal).length, externalLinks: links.filter((l) => !l.internal).length,
     nofollowInternal: links.filter((l) => l.internal && l.nofollow).length, genericAnchors: links.filter((l) => generic.test(l.text)).length,
     emptyAnchors: links.filter((l) => !l.text).length, extDomains: extDomains.slice(0, 40), authorityLinks: authority.length,

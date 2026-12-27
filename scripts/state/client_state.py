@@ -50,6 +50,9 @@ DEFAULT_RECURRING = [
     ("Page speed check (rate the site)", "quarterly", "scripts/rate_site.py"),
     ("Monthly report", "monthly", "workflows/reporting.md"),
 ]
+# Free, read-only and need no account: on from the start, first due one cadence after the client was added. The rest start
+# when their account is connected.
+AUTO_RECURRING = {"scripts/sitemap/sitemap_check.py", "scripts/audit.py", "scripts/rate_site.py"}
 
 
 def path_for(slug: str) -> Path:
@@ -117,7 +120,7 @@ def cmd_init(a):
         "audit": {"status": "not_started", "runs": []},
         "tasks": [], "issues": [], "recommendations": [], "checkpoints": [],
         "recurring": [{"id": f"RC-{i + 1:03d}", "title": title, "cadence": cad, "how": how,
-                       "last_run": None, "active": False}
+                       "last_run": None, "active": how in AUTO_RECURRING, "auto": how in AUTO_RECURRING}
                       for i, (title, cad, how) in enumerate(DEFAULT_RECURRING)],
     }
     save(state)
@@ -313,7 +316,7 @@ def cmd_resume(a):
     for r in s["recurring"]:
         if not r.get("active"):
             continue
-        last = r.get("last_run")
+        last = r.get("last_run") or (s.get("created", "")[:10] if r.get("auto") else None)
         if not last or date.fromisoformat(last) + timedelta(days=CADENCE_DAYS.get(r["cadence"], 30)) <= date.today():
             due.append(r)
     print(f"\n## Recurring due ({len(due)})")

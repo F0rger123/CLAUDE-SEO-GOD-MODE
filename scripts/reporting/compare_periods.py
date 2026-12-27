@@ -21,8 +21,10 @@ import common  # noqa: E402
 def load(path: str, key: str | None):
     with open(path, encoding="utf-8") as f:
         rows = list(csv.DictReader(f))
-    if not rows:
-        return {}, key
+        header = f.seek(0) or next(csv.reader(f), [])
+    if not rows:  # a new site has no previous period; the column names still say what the file is about
+        low = {c.lower(): c for c in header}
+        return {}, key or next((low[c] for c in ("query", "page", "url", "keys") if c in low), None)
     cols = {c.lower(): c for c in rows[0]}
     key = key or next((cols[c] for c in ("query", "page", "url", "keys") if c in cols), list(rows[0])[0])
     def num(r, *names):
@@ -33,8 +35,17 @@ def load(path: str, key: str | None):
                 except ValueError:
                     return 0.0
         return 0.0
-    return {r[key]: {"clicks": num(r, "clicks"), "impressions": num(r, "impressions"),
-                     "position": num(r, "position", "avgimpressionposition", "avgclickposition")} for r in rows}, key
+    # Several rows can share a key (one per page or per day): add them up, position weighted by impressions.
+    out: dict[str, dict] = {}
+    for r in rows:
+        c, i, p = num(r, "clicks"), num(r, "impressions"), num(r, "position", "avgimpressionposition", "avgclickposition")
+        o = out.setdefault(r[key], {"clicks": 0.0, "impressions": 0.0, "position": 0.0, "_w": 0.0})
+        w = i or 1.0
+        o["position"] = (o["position"] * o["_w"] + p * w) / (o["_w"] + w)
+        o["_w"] += w
+        o["clicks"] += c
+        o["impressions"] += i
+    return {k: {m: v[m] for m in ("clicks", "impressions", "position")} for k, v in out.items()}, key
 
 
 def main():
@@ -43,7 +54,11 @@ def main():
     ap.add_argument("--key"); ap.add_argument("--top", type=int, default=15); ap.add_argument("--out")
     a = ap.parse_args()
     prev, key = load(a.previous, a.key)
-    cur, _ = load(a.current, key)
+    cur, ckey = load(a.current, key)
+    if not prev and ckey != key:
+        key = ckey
+    if key is None:
+        key = ckey or "key"
 
     def tot(d, m):
         return sum(v[m] for v in d.values())

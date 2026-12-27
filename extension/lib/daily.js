@@ -3,12 +3,15 @@
  * Shared by the background worker (alarms) and the side panel (buttons), so a button never depends on
  * the worker being awake or on the same version as the panel.
  */
-import { scoreHistory, trackedSites } from "./track.js";
+import { isOwned, positionHistory, scoreHistory, trackedSites } from "./track.js";
+import { history } from "./proof.js";
+import { movesFor, newsLine, scanMark, visibleMoves } from "./moves.js";
+import { watchNews, watchSite } from "./watch.js";
 import { checkUpdate } from "./update.js";
 
 const OVERLAY_ID = "sgm-google";
 const DAY = 864e5;
-export const SETTINGS_DEFAULT = { overlay: false, hover: true, autoPositions: true, notify: true, rescanDays: 7 };
+export const SETTINGS_DEFAULT = { overlay: false, hover: true, autoPositions: true, notify: true, watch: true, rescanDays: 7 };
 export const getSettings = async () => ({ ...SETTINGS_DEFAULT, ...((await chrome.storage.local.get("settings")).settings || {}) });
 export async function saveSettings(patch) { await chrome.storage.local.set({ settings: { ...(await getSettings()), ...patch } }); }
 
@@ -46,6 +49,31 @@ export async function dueSites(days) {
   return due;
 }
 
+/** Next moves (lib/moves.js) for one tracked business, from what's saved here (its phone data included, when synced). */
+export async function siteMoves(site, { hidden = null } = {}) {
+  const o = site.origin, d = await chrome.storage.local.get(["area:" + o, "binfo:" + o, "ai:" + o, "watchState", "movesHidden"]);
+  const [scan, before] = (await history(o + "/", "site")).list;
+  return visibleMoves(movesFor({ site, scan: scan ? { ...scan, was: scan.was || scanMark(before) } : null, trend: await scoreHistory(o), area: d["area:" + o] || null,
+    kwpos: await positionHistory(o), ai: d["ai:" + o] || null, biz: d["binfo:" + o] || {}, watch: d.watchState?.[o] || null }), hidden || d.movesHidden || {});
+}
+const canNotify = async (s) => s.notify && chrome.notifications && (await chrome.permissions.contains({ permissions: ["notifications"] }));
+
+/**
+ * Site watch: every few hours, look at the homepage of each business and client the extension may read. A notification
+ * says when one goes down or hides from Google, and when it's back; Track shows it as the first next move.
+ */
+export async function runWatch() {
+  const s = await getSettings();
+  if (!s.watch) { await chrome.storage.local.remove("watchState"); return []; }
+  const { watchState = {} } = await chrome.storage.local.get("watchState"), found = {}, sites = [];
+  for (const x of (await trackedSites()).filter(isOwned)) if (await chrome.permissions.contains({ origins: [x.origin + "/*"] })) sites.push(x);
+  await Promise.all(sites.map(async (x) => { found[x.origin] = await watchSite(x.origin); }));
+  const { state, news } = watchNews(sites, found, watchState);
+  await chrome.storage.local.set({ watchState: state });
+  if (await canNotify(s)) for (const n of news) chrome.notifications.create("sgm-watch:" + n.origin, { type: "basic", iconUrl: "icons/icon128.png", title: n.title, message: n.text, priority: 2 });
+  return news;
+}
+
 /** Check GitHub and the tracked sites; set the toolbar badge; notify (if allowed). force skips the one-day cache. */
 export async function runDaily(force = false) {
   const s = await getSettings();
@@ -56,7 +84,7 @@ export async function runDaily(force = false) {
   await chrome.action.setBadgeText({ text: update ? "NEW" : due.length ? String(due.length) : "" }).catch(() => {});
   await chrome.action.setTitle({ title: update ? `SEO God Mode: version ${u.latest} is out` : due.length ? `SEO God Mode: ${due.length} site(s) due a rescan` : "SEO God Mode" }).catch(() => {});
   const { notified = {} } = await chrome.storage.local.get("notified");
-  const can = s.notify && chrome.notifications && (await chrome.permissions.contains({ permissions: ["notifications"] }));
+  const can = await canNotify(s);
   if (can && update && notified.version !== u.latest) {
     chrome.notifications.create("sgm-update", { type: "basic", iconUrl: "icons/icon128.png", title: `SEO God Mode ${u.latest} is out`, message: "Open the extension's Settings to update. Your history is kept." });
     notified.version = u.latest;
@@ -66,6 +94,13 @@ export async function runDaily(force = false) {
     chrome.notifications.create("sgm-rescan", { type: "basic", iconUrl: "icons/icon128.png", title: `${due.length} tracked site${due.length === 1 ? "" : "s"} due a rescan`,
       message: `${due.slice(0, 3).join(", ")}${due.length > 3 ? "…" : ""}. Open Track and press Rescan all.` });
     notified.rescan = today; notified.rescanAt = Date.now();
+  }
+  // What got worse since the last scans (a town lost, a keyword down, a check that broke): each thing is said once.
+  const alerts = (await Promise.all((await trackedSites()).filter(isOwned).map((x) => siteMoves(x)))).flat().filter((m) => m.kind === "alert" && !m.id.includes("|watch:"));
+  const fresh = alerts.filter((m) => !(notified.moves || []).includes(m.id)), line = newsLine(fresh);
+  if (can && line) {
+    chrome.notifications.create("sgm-moves", { type: "basic", iconUrl: "icons/icon128.png", title: line.title, message: line.body });
+    notified.moves = alerts.map((m) => m.id);
   }
   await chrome.storage.local.set({ notified, lastDaily: { at: Date.now(), due, latest: u?.latest || null, error: u?.error || null } });
   return { update: u, due };

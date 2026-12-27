@@ -694,7 +694,7 @@ await phone.click("#pairpc");
 await phone.fill("#jcode", "not a code"); await phone.click("#jgo");
 await phone.waitForFunction(() => /isn't a sync code/.test(document.getElementById("notice").textContent));
 await phone.fill("#jcode", code.toLowerCase()); await phone.click("#jgo");
-await phone.waitForFunction(() => /Brought 2 new sites from this phone; its details replace/.test(document.getElementById("toast").textContent), null, { timeout: 15000 });
+await phone.waitForFunction(() => /Brought 2 new sites from this phone; history from both is kept/.test(document.getElementById("toast").textContent), null, { timeout: 15000 });
 await phone.waitForSelector("#pairdone"); await phone.click("#pairdone");
 await phone.waitForFunction(() => /Synced/.test(document.getElementById("status").textContent) && !/to send/.test(document.getElementById("status").textContent), null, { timeout: 15000 });
 await phone.click('#mode [data-tab="sites"]');

@@ -1,15 +1,15 @@
-# Workflow: Apple Maps (Apple Business Connect)
+# Workflow: Apple Maps (Apple Business)
 
 Most local businesses never claim their Apple Maps place card, even though Apple Maps powers Siri, Spotlight, Safari suggestions, CarPlay and the Maps app on every iPhone. That makes it a cheap, overlooked win. Run this for every local client after Google Business Profile.
 
-Facts checked 2026-10-25. Apple is moving Business Connect under the "Apple Business" name; menu labels may differ, so read the current Apple help page when a step doesn't match.
+Facts checked 2026-12-27. Apple Business (business.apple.com) replaced Apple Business Connect in April 2026; places claimed there moved over by themselves. Menu labels may differ, so read the current Apple help page when a step doesn't match.
 
 ## What can be automated, and what can't
 
 | Task | How | Automated? |
 |---|---|---|
 | Check whether the business appears on Apple Maps, and with what name, address and category | `scripts/integrations/apple_maps.py check` or MCP `apple_maps_check` (official Apple Maps Server API) | **Yes**, read-only. Needs an Apple Developer membership and a Maps key (`docs/CONNECT.md`, Apple Maps). |
-| Claim, verify and edit the place card (hours, phone, website, photos, categories, action links, Showcases) | Apple Business Connect web portal (business.apple.com / businessconnect.apple.com) | **Browser-assisted only:** Claude in Chrome fills forms in the owner's logged-in browser, and the owner approves each submit (`workflows/listings-browser.md`). |
+| Claim, verify and edit the place card (hours, phone, website, photos, categories, action links, Showcases) | Apple Business web portal (business.apple.com) | **Browser-assisted only:** Claude in Chrome fills forms in the owner's logged-in browser, and the owner approves each submit (`workflows/listings-browser.md`). |
 | Bulk or API edits | Apple Business API | **Approved partners only:** listings agencies, data aggregators, SaaS platforms. Apple must verify the partner and the business must delegate access. Not available to a typical owner or small agency. |
 | Keep Apple in sync with Google, Bing and Yelp automatically | A listings aggregator with Apple partner access (e.g. BrightLocal Active Sync, Yext, Synup, Uberall) | Yes, paid per location (`references/social-and-listings.md`). |
 
@@ -37,7 +37,7 @@ Record it: `client_state.py set <slug> integrations.apple_maps '{"status":"found
 
 Tell the owner, word for word:
 
-1. Go to **businessconnect.apple.com** (or business.apple.com) and sign in with an Apple Account. A business-owned Apple Account is better than a personal one.
+1. Go to **business.apple.com** and sign in with an Apple Account. A business-owned Apple Account is better than a personal one.
 2. Choose **Claim** if your business shows up in the search, or **Add** if it doesn't.
 3. Enter the details exactly as they appear on your Google Business Profile: the same business name, phone number and website.
 4. Verify. Apple offers options such as a phone call to the business number or uploading business documents. Use whichever it offers you.

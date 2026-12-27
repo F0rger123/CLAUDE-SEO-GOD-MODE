@@ -43,8 +43,13 @@ def sitemap_urls(url: str, limit: int = 5000) -> list[str]:
             root = ET.fromstring(r["body"].encode("utf-8"))
         except ET.ParseError:
             continue
-        locs = [e.text.strip() for e in root.iter() if e.tag.endswith("loc") and e.text]
-        (queue if root.tag.endswith("sitemapindex") else out).extend(locs)
+        # The address of each page (or child sitemap), not its pictures' addresses (<image:loc>).
+        locs = [loc for u in root for loc in [next((c.text.strip() for c in u if c.tag.split("}")[-1] == "loc"
+                and "image" not in c.tag and "video" not in c.tag and c.text), None)] if loc]
+        if root.tag.endswith("sitemapindex"):
+            queue.extend(locs)
+        else:
+            out.extend(loc for loc in locs if not urlparse(loc).path.lower().endswith(SKIP_EXT))
     return out[:limit]
 
 
@@ -115,13 +120,13 @@ def main():
     ap.add_argument("--out", default=".")
     a = ap.parse_args()
 
-    root = common.normalize_url(a.root)
+    root = common.site_arg(a.root)
     rp = robots_for(root)
     queue, seen, pages, inlinks = deque([root]), {root}, [], {}
     for sm in a.seed_sitemap:
         for u in sitemap_urls(sm):
             u = common.normalize_url(u)
-            if u not in seen and common.same_site(u, root):
+            if u and u not in seen and common.same_site(u, root):
                 seen.add(u)
                 queue.append(u)
 

@@ -28,3 +28,5 @@ Never promise rankings, indexing, AI Overview placement, or AI citations. Google
 ## 5. Ask before external changes
 
 No publishing, deploying, pushing, submitting to search engines, or editing live sites, GBP, or listings without the user's go-ahead for that action.
+
+One standing exception: the owner sets `auto_deploy: true` in a site's `seo-loop.json` themselves. That is their go-ahead for the SEO loop's small, allowed edits on that one site (`workflows/seo-loop.md`), and nothing else. Never turn it on for them.

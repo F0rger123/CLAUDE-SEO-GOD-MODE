@@ -5,12 +5,13 @@
  *    full breakdowns for hover cards (via the offscreen document), automatic position recording, and "Open in SEO God Mode".
  *  - Once a day (lib/daily.js, shared with the panel's buttons): checks GitHub for a newer extension version and which tracked sites are due a rescan;
  *    shows a badge on the icon and (if the user allowed it) a notification.
+ *  - Every 6 hours: is each business's and client's homepage up, and may Google list it (lib/watch.js).
  *  - Phone sync, once you sign in under Settings (lib/sync.js).
  * Messages are only accepted from this extension's own pages and content scripts.
  */
 import { recordPositions, trackedSites } from "./lib/track.js";
 import { terms } from "./lib/compete.js";
-import { getSettings as settings, runDaily, staleCode, syncOverlay } from "./lib/daily.js";
+import { getSettings as settings, runDaily, runWatch, staleCode, syncOverlay } from "./lib/daily.js";
 import { history } from "./lib/proof.js";
 import { onStorageChange, startSync, stopSync, syncNow } from "./lib/sync.js";
 
@@ -18,12 +19,17 @@ import { onStorageChange, startSync, stopSync, syncNow } from "./lib/sync.js";
 chrome.storage.onChanged.addListener(onStorageChange);
 chrome.alarms.onAlarm.addListener((a) => a.name === "sync" && syncNow());
 
+// Chrome doesn't promise alarms survive an update or a restart: the sync one is made again when sync is on.
+const syncAlarm = async () => { if ((await chrome.storage.local.get("cloud")).cloud?.code && !(await chrome.alarms.get("sync"))) chrome.alarms.create("sync", { periodInMinutes: 1 }); };
 chrome.runtime.onInstalled.addListener(async () => {
+  syncAlarm();
   chrome.sidePanel.setPanelBehavior({ openPanelOnActionClick: true }).catch(() => {});
   chrome.alarms.create("daily", { periodInMinutes: 24 * 60, delayInMinutes: 1 });
+  chrome.alarms.create("watch", { periodInMinutes: 6 * 60, delayInMinutes: 3 });
   if ((await settings()).overlay) syncOverlay(true);
 });
-chrome.runtime.onStartup.addListener(() => chrome.alarms.create("daily", { periodInMinutes: 24 * 60, delayInMinutes: 1 }));
+chrome.runtime.onStartup.addListener(() => { syncAlarm(); chrome.alarms.create("daily", { periodInMinutes: 24 * 60, delayInMinutes: 1 }); chrome.alarms.create("watch", { periodInMinutes: 6 * 60, delayInMinutes: 3 }); });
+chrome.alarms.onAlarm.addListener((a) => a.name === "watch" && runWatch().catch(() => {}));
 
 // ---------------------------------------------------------------- hover cards: full breakdown of one result
 // The breakdown parses HTML, which needs a DOM, so it runs in an offscreen document (offscreen.js).
@@ -51,7 +57,7 @@ async function quick(url, query, organic) {
   const scan = (await history(u.origin + "/", "site")).list[0];
   return { ...b, site: scan ? { overall: scan.scores.overall, seo: scan.scores.seo, aeo: scan.scores.aeo, geo: scan.scores.geo, at: scan.page.scannedAt } : null };
 }
-const cleanOrganic = (xs) => (Array.isArray(xs) ? xs : []).slice(0, 20).map((o, i) => ({ position: i + 1, url: String(o.url), title: String(o.title || "").slice(0, 200) }))
+const cleanOrganic = (xs, start = 0) => (Array.isArray(xs) ? xs : []).slice(0, 20).map((o, i) => ({ position: start + i + 1, url: String(o.url), title: String(o.title || "").slice(0, 200) }))
   .filter((o) => /^https?:/.test(o.url));
 
 chrome.runtime.onMessage.addListener((msg, sender, reply) => {
@@ -63,7 +69,8 @@ chrome.runtime.onMessage.addListener((msg, sender, reply) => {
       case "serp": {
         if (!fromGoogle) return { error: "not allowed" };
         const s = await settings();
-        const organic = cleanOrganic(msg.organic);
+        // Page 2 and later: the first result there is #11, not #1.
+        const organic = cleanOrganic(msg.organic, Math.max(0, parseInt(new URL(sender.url).searchParams.get("start"), 10) || 0));
         const recorded = s.autoPositions ? await recordPositions({ query: String(msg.query || ""), organic, readAt: new Date().toISOString() }) : [];
         // Files updated on disk but old code still running: reload after answering, so the next search uses the new version.
         staleCode().then((v) => v && setTimeout(() => chrome.runtime.reload(), 1500));

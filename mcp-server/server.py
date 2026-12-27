@@ -254,19 +254,20 @@ def gsc_list_sites() -> str:
 @_guarded
 def gsc_search_analytics(site: str, dimensions: list[str] | None = None, days: int = 28, start_date: str = "",
                          end_date: str = "", filters: list[str] | None = None, row_limit: int = 1000,
-                         search_type: str = "web") -> str:
+                         search_type: str = "web", scope: str = "") -> str:
     """Search Analytics (clicks, impressions, CTR, position). site: 'sc-domain:example.com' or URL-prefix property.
     dimensions: query, page, date, device, country, searchAppearance. filters: 'dim~operator~expr'
-    (e.g. 'page~contains~/services'). Default window ends 3 days ago (data lag). Returns CSV."""
+    (e.g. 'page~contains~/services'). scope='generativeAi' returns only clicks and impressions from Google's AI features
+    (AI Overviews, AI Mode), without positions. Default window ends 3 days ago (data lag). Returns CSV."""
     g = _gsc()
     dims = dimensions or ["query"]
     s, e = (start_date, end_date) if start_date else g.date_range(days)
-    rows = g.query_all(g.service(True), site, s, e, dims, search_type, g.parse_filters(filters or []), row_limit)
+    rows = g.query_all(g.service(True), site, s, e, dims, search_type, g.parse_filters(filters or []), row_limit, scope)
     buf = io.StringIO()
     w = csv.writer(buf)
     w.writerow(dims + ["clicks", "impressions", "ctr", "position"])
     for r in rows:
-        w.writerow(r.get("keys", []) + [r["clicks"], r["impressions"], round(r["ctr"], 4), round(r["position"], 2)])
+        w.writerow(r.get("keys", []) + [r["clicks"], r["impressions"], round(r.get("ctr", 0), 4), g.pos(r)])
     return _cap(f"# {site} {s}..{e} rows={len(rows)} (query rows exclude anonymized queries)\n" + buf.getvalue())
 
 
@@ -433,7 +434,7 @@ def geo_citability(url: str) -> str:
     """Passage-level AI citability scores for one page (vendored geo-seo-claude scorer, MIT). Scores are INFERRED
     heuristics (it favours 134-167 word self-contained passages); not a Google rule. Needs requests/beautifulsoup4."""
     script = ROOT / "skills" / "vendor" / "geo-seo-claude" / "scripts" / "citability_scorer.py"
-    r = subprocess.run([sys.executable, "-I", str(script), url], capture_output=True, text=True, encoding="utf-8",
+    r = subprocess.run([sys.executable, str(script), url], capture_output=True, text=True, encoding="utf-8",
                        errors="replace", timeout=300)
     return _cap(r.stdout or r.stderr)
 

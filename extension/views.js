@@ -11,7 +11,8 @@ import { readGoogle } from "./lib/google.js";
 import { auditBusiness, detectTargets, keywordIdeas, notABusiness, sameDomain, whyTheyRank } from "./lib/compete.js";
 import { rateSite, siteOrigins } from "./lib/siterate.js";
 import { history, saveScan } from "./lib/proof.js";
-import { getSettings, overlayRegistered, runDaily, saveSettings, syncOverlay } from "./lib/daily.js";
+import { getSettings, overlayRegistered, runDaily, runWatch, saveSettings, siteMoves, syncOverlay } from "./lib/daily.js";
+import { DONE, hideMove, LATER, movesHtml } from "./lib/moves.js";
 import { techBlock, techProfile } from "./lib/tech.js";
 import { breakdown, OFF_PAGE } from "./lib/breakdown.js";
 import * as T from "./lib/track.js";
@@ -471,6 +472,13 @@ async function card(s, list) {
     <button class="tdel" data-del="${esc(s.origin)}" data-name="${esc(s.name)}" title="Stop tracking ${esc(s.name)}" aria-label="Stop tracking ${esc(s.name)}">×</button></div>`;
 }
 
+/** Done and Remind me on a list of next moves. */
+function bindMoves(el, redraw) {
+  const hide = async (id, ms) => { await chrome.storage.local.set({ movesHidden: hideMove((await chrome.storage.local.get("movesHidden")).movesHidden, id, ms) }); redraw(); };
+  el.querySelectorAll("[data-mvdone]").forEach((b) => (b.onclick = () => hide(b.dataset.mvdone, DONE)));
+  el.querySelectorAll("[data-mvlater]").forEach((b) => (b.onclick = () => { ui.toast("Back in a week"); hide(b.dataset.mvlater, LATER); }));
+}
+
 export async function renderTrack(helpers) {
   ui = helpers;
   const el = $("view");
@@ -482,12 +490,15 @@ export async function renderTrack(helpers) {
     const xs = list.filter((s) => s.role === role);
     return xs.length ? `<h2 class="sec">${title} <small>${xs.length}</small></h2><div class="tlist">${(await Promise.all(xs.map((s) => card(s, list)))).join("")}</div>` : "";
   }))).join("");
+  // Next moves across every business and client, at most two each so one can't fill the list.
+  const biz = list.filter(T.isOwned), moves = (await Promise.all(biz.map((s) => siteMoves(s)))).flatMap((ms) => ms.slice(0, biz.length > 1 ? 2 : 4)).sort((a, b) => b.weight - a.weight);
   const { phoneAdded = [] } = await chrome.storage.local.get("phoneAdded");
   const fromPhone = list.filter((s) => phoneAdded.includes(s.origin));
-  el.innerHTML = `${fromPhone.length ? `<div class="upd"><p><b>Added on your phone:</b> ${fromPhone.map((s) => esc(s.name)).join(", ")}.</p><div class="btns"><button id="scanphone" class="primary run">Scan ${fromPhone.length === 1 ? "it" : `all ${fromPhone.length}`} now</button><button id="skipphone">Later</button></div></div>` : ""}<div class="trackhead"><p class="lede">Your businesses, the clients you manage, and their competitors. Each scan adds a point to the chart; each Google search records where they rank.</p>
+  el.innerHTML = `${fromPhone.length ? `<div class="upd"><p><b>Added on your phone:</b> ${fromPhone.map((s) => esc(s.name)).join(", ")}.</p><div class="btns"><button id="scanphone" class="primary run">Scan ${fromPhone.length === 1 ? "it" : `all ${fromPhone.length}`} now</button><button id="skipphone">Later</button></div></div>` : ""}${movesHtml(moves, { max: 3, sites: biz.length > 1 })}<div class="trackhead"><p class="lede">Your businesses, the clients you manage, and their competitors. Each scan adds a point to the chart; each Google search records where they rank.</p>
       <button id="tracknew" class="primary">Track new site</button></div>
     ${list.length ? sections + `<div class="btns stack"><button id="rescanall" class="run">Rescan all ${list.length}</button></div>`
       : `<div class="emptybox"><b>Nothing tracked yet</b><p>Add your own site first, then its competitors. History, rankings and hosting details build up from there.</p></div>`}`;
+  bindMoves(el, () => renderTrack(ui));
   $("tracknew").onclick = () => startWizard();
   el.querySelectorAll("[data-open]").forEach((c) => (c.onclick = () => { v.detail = c.dataset.open; renderTrack(ui); }));
   el.querySelectorAll("[data-del]").forEach((b) => (b.onclick = () => confirmRemove(b.closest(".tcard"), b.dataset.del, b.dataset.name, () => renderTrack(ui))));
@@ -681,6 +692,7 @@ async function renderSiteDetail(origin) {
       <small><a href="${esc(origin)}/" target="_blank" rel="noopener">${esc(hostOf(origin))}</a></small></div>
       <div class="bignum ${status(lastScan?.overall)}"><b>${lastScan?.overall ?? "–"}</b><span>${lastScan ? "overall, " + ago(lastScan.t) : "not scanned"}</span></div></div>
     <div class="btns"><button id="rescan1" class="primary run">Rescan now</button><button id="opensite">Open site</button><button id="editbtn">Edit</button><button id="removesite" class="danger">Stop tracking</button></div>
+    ${T.isOwned(s) ? movesHtml(await siteMoves(s)) : ""}
     <div id="removebox"></div>
     <div id="editbox" ${v.editing === origin ? "" : "hidden"}><div class="field"><label for="rename">Name</label><input id="rename" class="search" value="${esc(s.name)}"></div>
       ${roleSelect("editrole", s.role, owned, s.competitorOf)}<div class="btns"><button id="saverole" class="primary">Save</button></div></div>
@@ -700,6 +712,7 @@ async function renderSiteDetail(origin) {
     ${T.isOwned(s) ? await compareBlock(s, list) : ""}
     ${h.length ? fold("All scans", h.length, `<table class="mini"><tr><th>Date</th><th>Overall</th><th>SEO</th><th>AEO</th><th>GEO</th><th>Pages</th></tr>${[...h].reverse().slice(0, 30).map((p) => `<tr><td>${when(p.t)}</td><td>${p.overall}</td><td>${p.seo}</td><td>${p.aeo}</td><td>${p.geo}</td><td>${p.pages ?? ""}</td></tr>`).join("")}</table>`) : ""}`;
   bindRole("editrole");
+  bindMoves(el, () => renderSiteDetail(origin));
   $("back").onclick = () => { v.detail = null; renderTrack(ui); };
   // Remembered, so a scan finishing in the background (which redraws this page) doesn't close it.
   $("editbtn").onclick = () => { v.editing = v.editing === origin ? null : origin; $("editbox").hidden = v.editing !== origin; };
@@ -808,7 +821,8 @@ export async function renderGoogle(helpers) {
     <div class="btns"><button id="trygoogle">Try it on Google</button></div>
     <h2 class="sec">Reminders</h2>
     <div class="settings">
-      ${tog("s-notify", s.notify && notifyOk, "Notify me", "When a new version is out or tracked sites are due a rescan. The icon shows a badge too.")}
+      ${tog("s-notify", s.notify && notifyOk, "Notify me", "When one of your sites is down, a town or keyword drops, a new version is out, or a rescan is due. The icon shows a badge too.")}
+      ${tog("s-watch", s.watch, "Watch my websites", "Opens each business's and client's homepage every 6 hours while Chrome is open. Says if one is down or hidden from Google.")}
       <label class="settog"><span><b>Rescan reminder</b><small>When a tracked site hasn't been scanned for</small></span>
         <select id="s-days" class="search">${[3, 7, 14, 30].map((d) => `<option value="${d}" ${d === s.rescanDays ? "selected" : ""}>${d} days</option>`).join("")}</select></label>
     </div>
@@ -830,6 +844,7 @@ export async function renderGoogle(helpers) {
     if (e.target.checked && !(await chrome.permissions.request({ permissions: ["notifications"] }))) { e.target.checked = false; return; }
     await saveSettings({ notify: e.target.checked });
   };
+  $("s-watch").onchange = async (e) => { await saveSettings({ watch: e.target.checked }); runWatch().catch(() => {}); };
   $("s-days").onchange = (e) => saveSettings({ rescanDays: Number(e.target.value) });
   $("trygoogle").onclick = async () => { const me = await mySite(); const kw = me?.keywords?.[0] || v.detected[me?.origin]?.keywords?.[0]?.keyword || "seo audit";
     const tab = await ui.activeTab(); chrome.tabs.update(tab.id, { url: "https://www.google.com/search?q=" + encodeURIComponent(kw) }); };

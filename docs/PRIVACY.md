@@ -12,6 +12,8 @@ Page speed is measured from the site itself: the extension looks at the homepage
 
 **Compete view (only when you use it):** it reads the Google search results page or Google Maps page you have open (what's on screen), loads the web pages ranking there to compare them with yours, and sends the keyword you type to Google autocomplete (`suggestqueries.google.com`) for keyword ideas. It never runs Google searches by itself.
 
+**Site watch (every 6 hours, for your own and clients' websites; off in Settings or Account):** the extension or the phone opens each homepage and robots.txt to see that the site is up and Google may read it. Nothing is sent anywhere else.
+
 **Track → Check (only when you press it):** it searches each of that site's keywords on Google in a background tab of your own browser, one every few seconds, reads the results the same way, and saves the positions on your computer. For keywords not in the top 3 it loads your page and the top three results to compare them. If Google shows a robot check, it stops and shows you the tab; it never tries to get past one.
 
 **On Google overlay (only if you turn it on):** it reads the Google results pages you open, and when you hover a result it loads that page and up to three pages ranking near it to compare them. If "record my positions" is on, it saves where your tracked sites rank for that search, on your computer. Notifications, if you allow them, are shown by Chrome on your computer.

@@ -173,6 +173,12 @@ export function sameName(a, b) {
   return extra.length === 0 || (s.length >= 2 && extra.length === 1 && FILLER.has(extra[0]));
 }
 /** Does text (an AI answer) name the business? Its whole name, in order. */
+/** Where text names the business (with or without LLC, Co., Inc), or its website. -1 if it doesn't. Only for comparing order. */
+export function mentionAt(text, { name = "", host = "" }) {
+  const t = ` ${words(text).join(" ")} `, short = words(name).filter((w) => !/^(llc|inc|co|corp|ltd|company|incorporated|corporation|limited|pllc|llp)$/.test(w)).join(" ");
+  const at = [short.length > 3 ? short : "", words(host).join(" ")].filter(Boolean).map((k) => t.indexOf(` ${k} `)).filter((i) => i >= 0);
+  return at.length ? Math.min(...at) : -1;
+}
 const namedIn = (text, name) => { const n = words(name).join(" "); return n.length > 3 && ` ${words(text).join(" ")} `.includes(` ${n} `); };
 
 /** Is a listing this business? Its website, or the same name (or one of its other names), by sameName's strict rule. */

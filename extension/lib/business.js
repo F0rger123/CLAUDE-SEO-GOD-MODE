@@ -58,6 +58,7 @@ export function namesBusiness(text, name) {
   const all = terms(name).filter((w) => w.length > 2), distinct = all.filter((w) => !COMMON.has(w));
   // Only the distinctive words count ("Summit Ridge Roofing" is "summit ridge"); a name of only common words must appear whole.
   const want = distinct.length ? distinct : all;
+  name = String(name || "").replace(/^the\s+|[,.]?\s+(llc|inc|incorporated|co|corp|corporation|company|ltd|limited|pllc|llp|lp)\.?$/gi, "");
   // A name with one distinctive word ("Hi Roofing") must appear whole, or every roofer would match.
   const flat = (s) => ` ${String(s || "").toLowerCase().replace(/[^a-z0-9]+/g, " ").trim()} `;
   if (want.length <= 1) return flat(text).includes(flat(name));

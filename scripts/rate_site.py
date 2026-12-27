@@ -69,10 +69,8 @@ def locality_of(addr) -> str:
 
 
 BROWSER_UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0 Safari/537.36"
-ENTITY_TYPES = {"Organization", "LocalBusiness", "Corporation", "ProfessionalService", "Store", "Restaurant",
-                "MedicalBusiness", "LegalService", "HomeAndConstructionBusiness", "GeneralContractor", "Plumber",
-                "Electrician", "RoofingContractor", "HVACBusiness", "AutoRepair", "Dentist", "Person", "NGO",
-                "EducationalOrganization", "SoftwareApplication", "OnlineStore", "OnlineBusiness"}
+ENTITY_TYPES = common.LOCAL_TYPES | {"Organization", "Corporation", "Person", "NGO", "EducationalOrganization",
+                                     "SoftwareApplication", "OnlineStore", "OnlineBusiness"}
 NON_LOCAL = {"Organization", "Corporation", "Person", "NGO", "SoftwareApplication", "OnlineBusiness", "EducationalOrganization"}
 CATEGORY_NAMES = {"crawl": "Crawl & index", "onpage": "On-page", "content": "Content", "schema": "Structured data",
                   "performance": "Performance", "aeo": "AEO", "geo": "GEO", "info": "Info"}
@@ -176,8 +174,7 @@ def main():
     ap.add_argument("--out")
     a = ap.parse_args()
 
-    site = a.site if a.site.startswith("http") else "https://" + a.site
-    site = common.normalize_url(site)
+    site = common.site_arg(a.site)
     home = common.fetch(site, user_agent=BROWSER_UA)
     if home["status"] is None:
         sys.exit(f"Cannot reach {site}: {home['error']}")
@@ -208,6 +205,11 @@ def main():
     ans = common.read_json(out / "answer-check.json")
 
     pages = [p for p in crawl["pages"] if p.get("status") == 200 and "title" in p and not p.get("redirect_chain")]
+    if not pages:
+        blocked = next((p for p in crawl["pages"] if p.get("url") == site), {})
+        why = "robots.txt doesn't let it in" if blocked.get("skipped") else f"it got HTTP {blocked.get('status')}" if blocked.get("status") else blocked.get("error") or "no page could be read"
+        sys.exit(f"Cannot rate {site}: a browser gets the homepage, but the site turns this crawler away ({why}). "
+                 "A score from 0 pages would be made up. Allow the user agent AgencyZeroSEO in the firewall, or rate it from the Chrome extension.")
     idx = [p for p in pages if p.get("indexable")]
     reached = [p for p in crawl["pages"] if p.get("status") is not None]
     rows = ans["pages"]
@@ -253,8 +255,8 @@ def main():
           f"{len(idx)}/{len(pages)} HTML pages indexable{eg(notidx)}", "Remove unintended noindex tags and make canonicals self-referencing.",
           impact="High", pages=notidx)
     bogus = common.fetch(common.normalize_url(f"/zz-{secrets.token_hex(5)}-not-a-page", site), timeout=15)
-    c.add("crawl", "Missing pages return a real 404", 1.0 if bogus["status"] in (404, 410) else 0.0, 3,
-          f"random URL returned HTTP {bogus['status']}" + (" (soft 404)" if bogus["status"] == 200 else ""),
+    c.add("crawl", "Missing pages return a real 404", None if bogus["status"] is None else 1.0 if bogus["status"] in (404, 410) else 0.0, 3,
+          "the test address didn't answer, so unknown" if bogus["status"] is None else f"random URL returned HTTP {bogus['status']}" + (" (soft 404)" if bogus["status"] == 200 else ""),
           "Make unknown URLs return HTTP 404/410 instead of 200, so junk URLs don't get indexed.", impact="Medium")
     nocanon = failing(pages, lambda p: p.get("canonical"))
     c.add("crawl", "Canonical tag on every page", share(pages, lambda p: p.get("canonical")), 2,
@@ -329,11 +331,14 @@ def main():
     others = [p for p in idx if p["url"] != site]
     # With only a few pages crawled, most links point at pages that were never fetched, so a page's inlink count
     # is mostly missing data, not a site problem: report it as unknown instead of failing it.
-    few = len(idx) < 5
-    bad = [] if few else failing(others, lambda p: p.get("inlinks", 0) >= 2)
+    more = bool(crawl["summary"].get("hit_page_limit"))  # links from the pages not crawled weren't counted
+    bad = failing(others, lambda p: p.get("inlinks", 0) >= 2)
+    more = more and bool(bad)  # pages that already have 2 are fine whatever the rest holds
+    few = len(idx) < 5 or more
+    bad = [] if few else bad
     c.add("content", "Pages are internally linked (2+ inlinks)",
           None if few else 1.0 if not others else share(others, lambda p: p.get("inlinks", 0) >= 2), 4,
-          f"only {len(idx)} page(s) crawled: too few to count links between pages" if few else f"{len(others) - len(bad)}/{len(others)} pages{eg(bad)}",
+          f"{len(idx)} pages crawled and more left: links from the rest weren't counted" if more else f"only {len(idx)} page(s) crawled: too few to count links between pages" if few else f"{len(others) - len(bad)}/{len(others)} pages{eg(bad)}",
           "Link every important page from the nav or 2–3 related pages with descriptive anchors.", impact="Medium", pages=bad)
     # Server speed: time to first byte, one request at a time (not the crawl's parallel downloads), the middle of
     # 3 tries, on the homepage and up to 4 more pages.
@@ -440,9 +445,14 @@ def main():
     # Same phone in the schema and on the page (NAP), and opening hours declared.
     tel = (entity or {}).get("telephone")
     tel = tel[0] if isinstance(tel, list) and tel else tel
+    # Outside the US and Canada: the same number is written +44 20 7946 0958 and 020 7946 0958, so its last 9 digits decide.
+    abroad = re.sub(r"\D", "", tel)[-9:] if isinstance(tel, str) and re.match(r"\s*(\+|00)(?!1\b|1[\s.(-]|1\d{10}\b)", tel) else ""
     tel = re.sub(r"\D", "", tel)[-10:] if isinstance(tel, str) and len(re.sub(r"\D", "", tel)) >= 10 else ""
-    shown = {re.sub(r"\D", "", m)[-10:] for m in PHONE_RE.findall(home_meta.text)}
-    c.add("geo", "Phone in business schema matches the homepage", (1.0 if tel in shown else 0.0) if tel else None, 10,
+    found = PHONE_RE.findall(home_meta.text) + [l["href"] for l in home_meta.links if l["href"].startswith("tel:")]
+    shown = {d for d in (re.sub(r"\D", "", m)[-10:] for m in found) if len(d) == 10}
+    tel_ok = tel in shown or (len(abroad) == 9 and any(re.sub(r"\D", "", m).endswith(abroad)
+                              for m in re.findall(r"\+?\d[\d\s().-]{7,}\d", home_meta.text) + sorted(shown)))
+    c.add("geo", "Phone in business schema matches the homepage", (1.0 if tel_ok else 0.0) if tel else None, 10,
           (f"schema {tel}; homepage shows {', '.join(sorted(shown)) or 'no phone'}" if tel else "no telephone in business schema"),
           "Show the same phone number on the homepage as in your LocalBusiness schema, and on Google and every listing.", impact="Medium")
     hours = bool((entity or {}).get("openingHours") or (entity or {}).get("openingHoursSpecification"))
