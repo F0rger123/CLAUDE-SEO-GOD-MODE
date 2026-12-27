@@ -8,8 +8,8 @@ const trendKey = (origin) => "trend:" + origin;
 const posKey = (origin) => "kwpos:" + origin;
 const MAX_POINTS = 1000;
 // Everything kept per site (by origin). Used by stop tracking, delete all, export and import, so none misses one.
-const SITE_KEYS = ["trend", "kwpos", "kwreport", "baudit", "binfo", "geo", "area", "ai", "target", "sitescans", "baseline:sitescans"];
-const HISTORY = /^(trend|kwpos|kwreport|baudit|binfo|geo|area|ai|target|scans|sitescans|baseline):/;
+const SITE_KEYS = ["trend", "kwpos", "kwreport", "baudit", "binfo", "geo", "area", "ai", "target", "gsc", "rivals", "log", "sitescans", "baseline:sitescans"];
+const HISTORY = /^(trend|kwpos|kwreport|baudit|binfo|geo|area|ai|target|gsc|rivals|log|scans|sitescans|baseline):/;
 const originOf = (url) => new URL(/^https?:/i.test(url) ? url : "https://" + url).origin;
 const hostOf = (u) => { try { return new URL(u).hostname.replace(/^www\./, ""); } catch { return ""; } };
 
@@ -159,7 +159,7 @@ export async function importAll(text) {
     if (k !== LIST && !HISTORY.test(k)) continue;
     if (k === LIST) { const m = new Map((cur[k] || []).map((s) => [s.origin, s])); v.forEach((s) => m.set(s.origin, { ...s, ...(m.get(s.origin) || {}), keywords: [...new Set([...(m.get(s.origin)?.keywords || []), ...(s.keywords || [])])] })); merged[k] = [...m.values()]; }
     else if (Array.isArray(v)) {
-      const m = new Map([...v, ...(cur[k] || [])].map((x) => [(x.t || x.id || JSON.stringify(x)) + "|" + (x.q || ""), x]));
+      const m = new Map([...v, ...(cur[k] || [])].map((x) => [(x.t || x.id || JSON.stringify(x)) + "|" + (x.q || (/^log:/.test(k) ? x.id : "")), x]));
       const rows = [...m.values()].sort((a, b) => String(a.t || a.id).localeCompare(String(b.t || b.id)));
       // Saved scans are kept newest first, everything else oldest first.
       merged[k] = /^(scans|sitescans):/.test(k) ? rows.reverse().slice(0, 25) : rows;

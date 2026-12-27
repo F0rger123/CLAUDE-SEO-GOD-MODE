@@ -636,3 +636,21 @@ details.fold[open] > summary::before { transform: rotate(180deg); }
 .mvh { justify-content: space-between; } .mvk { font-size: 12px; font-weight: 700; color: var(--muted); }
 .mv-alert .mvk { color: var(--fail); } .mv-win .mvk { color: var(--pass); }
 .mvb button { min-height: 40px; padding: 0; }
+
+/* Search Console: the period and list switches, the four numbers (each picks the chart), and the chart's readout. */
+.gsn { display: flex; gap: 4px; flex-wrap: wrap; margin: 6px 0 10px; }
+.gsn button { flex: 1 1 auto; justify-content: center; font-size: 12.5px; padding: 5px 10px; }
+.gsn button[aria-pressed="true"] { background: var(--ink); color: var(--paper); border-color: var(--ink); }
+.glist { margin-top: 18px; }
+.gtiles { display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; }
+.gtiles button { display: grid; justify-items: start; align-content: start; gap: 0; padding: 8px 10px; text-align: left; border-radius: var(--r-sm); font-weight: 500; }
+.gtiles button[aria-pressed="true"] { border-color: var(--ink); box-shadow: inset 0 0 0 1px var(--ink); }
+.gtiles small { color: var(--muted); font-size: 11.5px; white-space: nowrap; } .gtiles b { font: 750 20px/1.25 var(--display); }
+.gtiles i, .gtable i { font-style: normal; font-size: 11.5px; font-weight: 650; color: var(--muted); } .gtiles i.up, .gtable i.up { color: var(--pass); } .gtiles i.down, .gtable i.down { color: var(--fail); }
+.gplot { position: relative; margin-top: 8px; } .gchart .ln.main { stroke-width: 2; } .gchart .dash { stroke-dasharray: 5 4; stroke-width: 1.5; } .gchart .cross { stroke: var(--muted); stroke-width: 1; }
+.gtip { position: absolute; top: 0; padding: 5px 9px; background: var(--ink); color: var(--paper); border-radius: 8px; font-size: 12px; line-height: 1.35; pointer-events: none; white-space: nowrap; } .gtip span { opacity: .75; }
+.gtable { width: 100%; } .gtable td:first-child { overflow-wrap: anywhere; } .gtable th + th, .gtable td + td { text-align: right; }
+.gline { font-size: 13px; margin: 10px 0; } .gmail { overflow-wrap: anywhere; font-weight: 650; user-select: all; }
+.gsteps { margin: 0; padding-left: 20px; font-size: 13px; } .gsteps li { margin: 0 0 8px; }
+.gsites { list-style: none; margin: 10px 0 0; padding: 0; } .gsites li { display: grid; grid-template-columns: 10px 1fr; gap: 10px; align-items: baseline; padding: 6px 0; } .gsites small { display: block; color: var(--muted); }
+@media (max-width: 360px) { .gtiles { grid-template-columns: 1fr 1fr; } }

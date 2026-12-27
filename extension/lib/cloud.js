@@ -135,9 +135,9 @@ export function makeCloud(store) {
  * null for any other kind of data (the newest change wins there).
  */
 export function mergeReadings(key, mine, theirs) {
-  const id = /^trend:/.test(key) ? (x) => x.t : /^kwpos:/.test(key) ? (x) => x.t + "|" + x.q : null;
+  const id = /^trend:/.test(key) ? (x) => x.t : /^kwpos:/.test(key) ? (x) => x.t + "|" + x.q : /^log:/.test(key) ? (x) => x.id : null;
   if (!id || !Array.isArray(mine) || !Array.isArray(theirs)) return null;
-  return [...new Map([...theirs, ...mine].map((x) => [id(x), x])).values()].sort((a, b) => String(a.t).localeCompare(String(b.t))).slice(/^trend:/.test(key) ? -1000 : -5000);
+  return [...new Map([...theirs, ...mine].map((x) => [id(x), x])).values()].sort((a, b) => String(a.t).localeCompare(String(b.t))).slice(/^log:/.test(key) ? -400 : /^trend:/.test(key) ? -1000 : -5000);
 }
 
 // Local site entry <-> sites row.

@@ -113,6 +113,15 @@ flowchart LR
 
 **Install it:** on your phone, tap the button above (or open the [android-app release](https://github.com/F0rger123/CLAUDE-SEO-GOD-MODE/releases/tag/android-app)), open **SEO-God-Mode.apk**, and allow your browser to install apps if Android asks. That's all you need. To add a computer later, press **Account › Connect your computer** in the app and follow its 3 steps (the extension's **Settings › Pair your phone** shows the same steps from the other side): the extension shows a QR code and the app scans it. The sites already on both come along. No account needed. An account is optional: **Sign in or create account** (a username and password, no email, in the app or the extension) remembers your code, so you sign in on a new device instead of typing it, and you can use the app on its own without a computer. Installed once, the app offers each new version itself.
 
+### 📈 Clicks, competitor news and a monthly client report
+
+Connect Google Search Console once ([10 minutes, read only](docs/CONNECT.md)) and every business shows its clicks, how often Google shows it and its average spot, with charts, searches and pages. It tells you when a page really drops, when Google removes one, and when a competitor adds pages, changes its homepage title or gets reviews faster than you. **Monthly report** turns the month into a PDF you can send to a client.
+
+<p align="center">
+  <img src="assets/mobile-google.png" alt="Android app: clicks and times shown from Google Search Console" width="220">
+  <img src="assets/client-report.png" alt="First page of a monthly client report (demo business)" width="337">
+</p>
+
 ## 🏪 Complete business audit and Business Score
 
 Not only the website: the whole business, the way customers and AI assistants find it. Run it from the extension (**Compete › Complete business audit**), the phone (a business › **Business audit**), or ask Claude for a business audit.

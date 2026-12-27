@@ -3,7 +3,9 @@
  * Shared by the background worker (alarms) and the side panel (buttons), so a button never depends on
  * the worker being awake or on the same version as the panel.
  */
-import { isOwned, positionHistory, scoreHistory, trackedSites } from "./track.js";
+import { makeGsc } from "./gsc.js";
+import { logMoves, lookAtRivals, rivalsDue, rivalsOf } from "./rivals.js";
+import { competitorsOf, isOwned, positionHistory, scoreHistory, trackedSites } from "./track.js";
 import { history } from "./proof.js";
 import { movesFor, newsLine, scanMark, visibleMoves } from "./moves.js";
 import { watchNews, watchSite } from "./watch.js";
@@ -51,11 +53,51 @@ export async function dueSites(days) {
 
 /** Next moves (lib/moves.js) for one tracked business, from what's saved here (its phone data included, when synced). */
 export async function siteMoves(site, { hidden = null } = {}) {
-  const o = site.origin, d = await chrome.storage.local.get(["area:" + o, "binfo:" + o, "ai:" + o, "watchState", "movesHidden"]);
+  const o = site.origin, d = await chrome.storage.local.get(["area:" + o, "binfo:" + o, "ai:" + o, "gsc:" + o, "rivals:" + o, "watchState", "movesHidden"]);
   const [scan, before] = (await history(o + "/", "site")).list;
   return visibleMoves(movesFor({ site, scan: scan ? { ...scan, was: scan.was || scanMark(before) } : null, trend: await scoreHistory(o), area: d["area:" + o] || null,
-    kwpos: await positionHistory(o), ai: d["ai:" + o] || null, biz: d["binfo:" + o] || {}, watch: d.watchState?.[o] || null }), hidden || d.movesHidden || {});
+    kwpos: await positionHistory(o), ai: d["ai:" + o] || null, biz: d["binfo:" + o] || {}, watch: d.watchState?.[o] || null, gsc: d["gsc:" + o] || null, rivals: d["rivals:" + o] || null }), hidden || d.movesHidden || {});
 }
+
+/** Search Console (lib/gsc.js). The key stays in this browser: it isn't synced or exported. */
+export const gsc = makeGsc({ load: async () => (await chrome.storage.local.get("gscKey")).gscKey || null, save: (k) => (k ? chrome.storage.local.set({ gscKey: k }) : chrome.storage.local.remove(["gscKey", "gscState"])) });
+/** Read the numbers of your businesses and clients: once a day, or now (force). Returns { read, missing: { origin: why } }. */
+export async function refreshGsc({ force = false, only = null } = {}) {
+  if (!(await gsc.email())) return null;
+  const sites = (await trackedSites()).filter((s) => isOwned(s) && (!only || s.origin === only)), missing = { ...((await chrome.storage.local.get("gscState")).gscState?.missing || {}) };
+  let read = 0, error = null;
+  try {
+    const list = await gsc.sites();
+    for (const s of sites) {
+      const k = "gsc:" + s.origin, was = (await chrome.storage.local.get(k))[k] || null;
+      if (!force && was && Date.now() - Date.parse(was.t) < 20 * 3600e3) continue;
+      try { const g = await gsc.read(s.origin, { was, list }); if ((await trackedSites()).some((x) => x.origin === s.origin)) await chrome.storage.local.set({ [k]: g }); delete missing[s.origin]; read++; }
+      catch (e) { missing[s.origin] = String(e.message || e); }
+    }
+  } catch (e) { error = String(e.message || e); }
+  await chrome.storage.local.set({ gscState: { at: Date.now(), error, missing } });
+  return { read, missing, error };
+}
+/** Look at each business's competitors every 3 days (the ones Chrome may read). */
+export async function refreshRivals() {
+  const list = await trackedSites();
+  for (const s of list.filter(isOwned)) {
+    const k = "rivals:" + s.origin, d = await chrome.storage.local.get([k, "area:" + s.origin, "baudit:" + s.origin]);
+    if (!rivalsDue(d[k])) continue;
+    const may = [];
+    for (const r of rivalsOf(s.origin, competitorsOf(s.origin, list), d["area:" + s.origin], d["baudit:" + s.origin])) if (await chrome.permissions.contains({ origins: [r.origin + "/*"] })) may.push(r);
+    if (may.length) await chrome.storage.local.set({ [k]: await lookAtRivals(may, d[k]) });
+  }
+}
+/** Write down what happened to each business, for the monthly report. */
+export async function keepLog() {
+  for (const s of (await trackedSites()).filter(isOwned)) {
+    const k = "log:" + s.origin, log = logMoves((await chrome.storage.local.get(k))[k], await siteMoves(s, { hidden: {} }));
+    if (log) await chrome.storage.local.set({ [k]: log });
+  }
+}
+/** The daily round, before the reminders: Search Console, competitors, the log. One failing doesn't stop the others. */
+export async function refreshAll() { for (const f of [refreshGsc, refreshRivals, keepLog]) await f().catch(() => {}); }
 const canNotify = async (s) => s.notify && chrome.notifications && (await chrome.permissions.contains({ permissions: ["notifications"] }));
 
 /**
@@ -96,12 +138,13 @@ export async function runDaily(force = false) {
     notified.rescan = today; notified.rescanAt = Date.now();
   }
   // What got worse since the last scans (a town lost, a keyword down, a check that broke): each thing is said once.
-  const alerts = (await Promise.all((await trackedSites()).filter(isOwned).map((x) => siteMoves(x)))).flat().filter((m) => m.kind === "alert" && !m.id.includes("|watch:"));
-  const fresh = alerts.filter((m) => !(notified.moves || []).includes(m.id)), line = newsLine(fresh);
+  const alerts = (await Promise.all((await trackedSites()).filter(isOwned).map((x) => siteMoves(x)))).flat().filter((m) => (["alert", "rival"].includes(m.kind) && !m.id.includes("|watch:")) || m.id.includes("|month:"));
+  const fresh = alerts.filter((m) => !(notified.moves || []).includes(m.id)), line = newsLine(fresh), report = fresh.filter((m) => m.id.includes("|month:"));
   if (can && line) {
     chrome.notifications.create("sgm-moves", { type: "basic", iconUrl: "icons/icon128.png", title: line.title, message: line.body });
-    notified.moves = alerts.map((m) => m.id);
   }
+  if (can && report.length) chrome.notifications.create("sgm-month", { type: "basic", iconUrl: "icons/icon128.png", title: report.length === 1 ? `${report[0].site}: ${report[0].title}` : `${report.length} client reports are ready to send`, message: report.length === 1 ? report[0].why : `${report.map((m) => m.site).join(", ")}. Open Track to make them.` });
+  if (can && (line || report.length)) notified.moves = alerts.map((m) => m.id);
   await chrome.storage.local.set({ notified, lastDaily: { at: Date.now(), due, latest: u?.latest || null, error: u?.error || null } });
   return { update: u, due };
 }

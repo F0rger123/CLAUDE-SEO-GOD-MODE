@@ -40,6 +40,9 @@ import { detectBusiness, locationsOf, marketsOf, lookupOnGoogle, mergeBiz, names
 import { sameDomain } from "./lib/compete.js";
 import { auditHtml, auditPrompt, bindAudit, bindBizEditor, bizEditor } from "./lib/businessview.js";
 import { drawMap, geocode } from "./lib/map.js";
+import { bindGsc, connectHtml, gscHtml, makeGsc } from "./lib/gsc.js";
+import { logMoves, lookAtRivals, rivalsDue, rivalsOf } from "./lib/rivals.js";
+import { monthData, monthsWith, reportFile, reportForm, reportPdf } from "./lib/clientreport.js";
 import { areaMark, DONE, hideMove, keepWas, LATER, movesFor, movesHtml, newsLine, scanMark, visibleMoves } from "./lib/moves.js";
 import { areaSummary, mentionAt, scanArea, suggestSearches, townNames } from "./lib/localscan.js";
 import { placeFromEntity, scoreMapHtml, showScoreMap, withArea } from "./lib/scoremap.js";
@@ -79,7 +82,7 @@ class DataMap extends Map {
   delete(k) { dirty.add(k); return super.delete(k); }
 }
 // Every key a site's data is kept under (removed with the site when it stops being tracked).
-const SITE_KEYS = ["scan:", "trend:", "kwpos:", "kwreport:", "baudit:", "binfo:", "area:", "geo:", "ai:", "target:"];
+const SITE_KEYS = ["scan:", "trend:", "kwpos:", "kwreport:", "baudit:", "binfo:", "area:", "geo:", "ai:", "target:", "gsc:", "rivals:", "log:"];
 /** Every data record ([key, value]) saved on the phone. */
 const allData = async () => { const d = await dbp; return new Promise((res, rej) => {
   const out = [], c = d.transaction("kv").objectStore("kv").openCursor(IDBKeyRange.bound("d:", "d:\uffff"));
@@ -303,7 +306,7 @@ async function switchKeeping(change, done) {
   // Same code as before (an account made from this phone's code): nothing moves.
   if (before && r?.switched === false) { toast(done); return start(); }
   const unsent = { pending: structuredClone(S.pending), cursor: { ...S.cursor }, recent: [...(S.recent || [])] };
-  await clearCache();
+  await clearCache({ keepKey: true });
   await pull({ quiet: false });
   if (S.error) {
     const why = S.error === "notready" ? "the sync server isn't set up yet" : S.error;
@@ -354,8 +357,11 @@ function renderAccountForm() {
   $("aback").onclick = () => renderAccount();
 }
 
-async function clearCache() {
+/** Forget everything on this phone. The Search Console key goes too, unless you are only switching how it syncs. */
+async function clearCache({ keepKey = false } = {}) {
+  const key = keepKey ? await getK("gscKey") : null;
   await idb("readwrite", (st) => st.clear());
+  if (key) await setK("gscKey", key);
   S.sites.clear(); S.data = new DataMap(); dirty.clear(); S.cursor = { sites: EPOCH, data: EPOCH }; S.lastSync = 0; S.tab = "sites"; S.open = null; S.compare = null;
   S.pending = { sites: {}, keys: [] }; S.recent = [];
 }
@@ -497,13 +503,94 @@ const bindOpen = () => { document.querySelectorAll("[data-open]").forEach((b) =>
 
 // ------------------------------------------------------------------ next moves (lib/moves.js): what changed, what to do
 const hiddenMoves = () => { try { return JSON.parse(localStorage.getItem("sgm.moves") || "{}"); } catch { return {}; } };
-const allMoves = (o) => { const s = S.sites.get(o); return s ? movesFor({ site: s, scan: scanOf(o), trend: trend(o), area: S.data.get("area:" + o), kwpos: kwpos(o), ai: S.data.get("ai:" + o), biz: bizInfo(o), watch: S.watch?.[o] }) : []; };
+const allMoves = (o) => { const s = S.sites.get(o); return s ? movesFor({ site: s, scan: scanOf(o), trend: trend(o), area: S.data.get("area:" + o), kwpos: kwpos(o), ai: S.data.get("ai:" + o), biz: bizInfo(o), watch: S.watch?.[o], gsc: S.data.get("gsc:" + o), rivals: S.data.get("rivals:" + o) }) : []; };
 /** One business's moves, without the ones marked done or put off. Only for businesses and clients. */
 const siteMoves = (o) => (["mine", "client"].includes(S.sites.get(o)?.role) ? visibleMoves(allMoves(o), hiddenMoves()) : []);
 /** The home screen: the most important across every business, at most two each so one can't fill the list. */
 function homeMoves() {
   const biz = owned(), each = biz.map((s) => siteMoves(s.origin).filter((m) => m.kind !== "win" || m.weight >= 35).slice(0, biz.length > 1 ? 2 : 4));
   return movesHtml(each.flat().sort((a, b) => b.weight - a.weight), { max: 3, sites: biz.length > 1 });
+}
+// ------------------------------------------------------------------ Search Console, competitors and the monthly report
+// The key stays on this phone: it isn't synced.
+const gsc = makeGsc({ load: async () => (await getK("gscKey")) || null, save: (k) => setK("gscKey", k) });
+const gscMiss = () => { try { return JSON.parse(localStorage.getItem("sgm.gsc") || "{}"); } catch { return {}; } };
+/** Read the numbers of your businesses and clients: once a day, or now (force). */
+async function refreshGsc({ force = false, only = null } = {}) {
+  if (!(await gsc.email())) return null;
+  const missing = { ...(gscMiss().missing || {}) }; let read = 0, error = null;
+  try {
+    const list = await gsc.sites();
+    for (const s of owned().filter((x) => !only || x.origin === only)) {
+      const k = "gsc:" + s.origin, was = S.data.get(k) || null;
+      if (!force && was && Date.now() - Date.parse(was.t) < 20 * 3600e3) continue;
+      try { const g = await gsc.read(s.origin, { was, list }); if (S.sites.has(s.origin)) { S.data.set(k, g); await putData([k]); } delete missing[s.origin]; read++; }
+      catch (e) { missing[s.origin] = String(e.message || e); }
+    }
+  } catch (e) { error = String(e.message || e); }
+  localStorage.setItem("sgm.gsc", JSON.stringify({ at: Date.now(), error, missing }));
+  return { read, missing, error };
+}
+/** Look at each business's competitors every 3 days: new pages, a new title, a new website. */
+async function refreshRivals() {
+  for (const s of owned()) {
+    const k = "rivals:" + s.origin, was = S.data.get(k) || null, list = rivalsDue(was) ? rivalsOf(s.origin, competitorsOf(s.origin), S.data.get("area:" + s.origin), S.data.get("baudit:" + s.origin)) : [];
+    if (!list.length) continue;
+    const got = await lookAtRivals(list, was);
+    if (S.sites.has(s.origin)) { S.data.set(k, got); await putData([k]); }
+  }
+}
+/** Write down what happened to each business, for the monthly report. */
+async function keepLog() {
+  for (const s of owned()) { const k = "log:" + s.origin, log = logMoves(S.data.get(k), allMoves(s.origin)); if (log) { S.data.set(k, log); await putData([k]); } }
+}
+/** Once in a while when the app is open and nothing else runs. One failing doesn't stop the others. */
+let freshAt = 0;
+async function refreshAll() {
+  if (Date.now() - freshAt < 3600e3 || navigator.onLine === false || S.job || S.scanning || S.weekly || S.setup) return;
+  freshAt = Date.now();
+  for (const f of [refreshGsc, refreshRivals, keepLog]) await f().catch(() => {});
+  softRender();
+}
+/** The Google tab of a site: charts and lists, or how to get them. */
+function siteGoogle(s, o) {
+  const g = S.data.get("gsc:" + o), st = gscMiss(), why = st.missing?.[o] || st.error;
+  const read = S.gscEmail ? `<div class="btns stack"><button id="gscread"${g ? "" : ` class="primary"`}>${g ? "Read again" : why ? "Try again" : "Read the numbers"}</button></div>` : "";
+  if (g) return `<p class="unknowns">Google Search Console, read ${ago(Date.parse(g.t))}.${S.gscEmail && why ? ` Couldn't read newer numbers: ${esc(why)}` : ""}</p>${gscHtml(g, S.gscUi || {})}${read}`;
+  return S.gscEmail ? `<p class="lede">${why ? esc(why) : "Not read yet."}</p>${why && /added|Add it/.test(why) ? `<p class="unknowns">The address to add: <b class="gmail">${esc(S.gscEmail)}</b></p>` : ""}${read}`
+    : `<p class="lede">See real clicks, how often Google shows this site, and get told when a page drops. Connect it on your computer and the numbers sync here, or connect it on this phone.</p><div class="btns stack"><button id="gscgo" class="primary">Connect Search Console</button></div>`;
+}
+/** Connect Search Console, in Account. */
+async function renderGscSetup() {
+  const email = (S.gscEmail = await gsc.email()), box = $("gscconnect"); if (!box) return;
+  const st = gscMiss(), miss = st.missing || {};
+  box.innerHTML = connectHtml(email) + (email ? `${st.error ? `<p class="lede">${esc(st.error)}</p>` : st.at && owned().length ? `<ul class="gsites">${owned().map((s) => `<li><span class="dot ${miss[s.origin] ? "s-fail" : "s-pass"}"></span><span><b>${esc(s.name)}</b>${miss[s.origin] ? `<small>${esc(miss[s.origin])}</small>` : ""}</span></li>`).join("")}</ul>` : ""}` : "");
+  const read = async () => { toast("Reading Search Console…"); const b = $("gscnow"); if (b) { b.disabled = true; b.textContent = "Reading…"; } const r = await refreshGsc({ force: true }); await keepLog(); renderGscSetup(); if (r?.read) toast(`Read ${r.read} site${r.read === 1 ? "" : "s"}`); };
+  const f = $("gscfile"); if (f) f.onchange = async () => { const file = f.files[0]; if (!file) return; try { await gsc.connect(await file.text()); notice(""); await renderGscSetup(); read(); } catch (e) { f.value = ""; notice(esc(e.message || e)); } };
+  if ($("gsccopy")) $("gsccopy").onclick = () => copy(email, "Address copied");
+  if ($("gscnow")) $("gscnow").onclick = read;
+  if ($("gscoff")) $("gscoff").onclick = async () => { await gsc.disconnect(); localStorage.removeItem("sgm.gsc"); toast("Disconnected. Saved numbers stay"); renderGscSetup(); };
+}
+/** The monthly client report: pick the month, add a note, then send the PDF. */
+async function monthSheet(s) {
+  await keepLog();
+  const o = s.origin, d = { site: s, trend: trend(o), kwpos: kwpos(o), gsc: S.data.get("gsc:" + o) || null, log: S.data.get("log:" + o) || [], area: S.data.get("area:" + o) || null, ai: S.data.get("ai:" + o) || null, moves: allMoves(o), rivals: competitorsOf(o).map((r) => ({ name: r.name, trend: trend(r.origin) })) };
+  const months = monthsWith(d), box = $("sheet").querySelector(".sheetbox");
+  if (!months.length) return notice("Scan the site first, so there is something to report.");
+  box.innerHTML = `<div class="sheethead"><h2 id="sheettitle" class="q">Monthly report</h2><button id="crno" class="linkish">Close</button></div>
+    <p class="lede">A PDF for ${esc(s.name)}: clicks, rankings, what was won, what competitors did and what comes next.</p>
+    ${reportForm(months, months[0], { by: localStorage.getItem("sgm.reportBy") || "" })}<div class="btns stack"><button id="crpdf" class="primary">Make and send</button></div>`;
+  $("sheet").onclick = (e) => { if (e.target === $("sheet")) closeSheet(); };
+  $("crno").onclick = closeSheet;
+  $("crpdf").onclick = once($("crpdf"), async () => {
+    const b = $("crpdf"), by = $("crby").value.trim(), x = monthData(d, $("crm").value); localStorage.setItem("sgm.reportBy", by); b.textContent = "Making the PDF…";
+    try {
+      const pdf = await reportPdf(x, { by, note: $("crnote").value });
+      const url = await new Promise((ok, no) => { const f = new FileReader(); f.onload = () => ok(f.result); f.onerror = () => no(f.error); f.readAsDataURL(pdf); });
+      if ((await shareImage(url, reportFile(s, x.m, "pdf"), `${s.name}: monthly report`)) === "downloaded") toast("Saved the report");
+    } catch (e) { fail(e); } finally { if (b.isConnected) b.textContent = "Make and send"; }
+  });
+  openSheet({});
 }
 function bindMoves() {
   const hide = (id, ms) => { try { localStorage.setItem("sgm.moves", JSON.stringify(hideMove(hiddenMoves(), id, ms))); } catch {} const y = scrollY; render(); scrollTo(0, y); };
@@ -700,6 +787,7 @@ async function weeklyCheck({ asked = false, fromReminder = false } = {}) {
     }).catch((e) => { if (!e?.stopped) throw e; });
   } catch (e) { if (!e?.stopped) fail(e); }
   finally { S.weekly = null; stopKeepRunning(); }
+  await refreshAll();
   // Nothing could be read: say so, and try again next time instead of waiting another week.
   if (!rows.length) { if (!me.stopped) notify("Weekly check didn't work", `Couldn't read ${due.map((s) => s.name).join(", ")}. It tries again next time you open the app.`); return render(); }
   localStorage.setItem("sgm.weeklyLast", String(Date.now()));
@@ -847,7 +935,7 @@ async function prospect(trade, town) {
   finally { S.prospecting = null; stopKeepRunning(); lastScreen = null; render(); }
 }
 
-const SITE_TABS = { overview: "Overview", audit: "Business audit", keywords: "Keywords", competitors: "Competitors", settings: "Edit" };
+const SITE_TABS = { overview: "Overview", google: "Google", audit: "Business audit", keywords: "Keywords", competitors: "Competitors", settings: "Edit" };
 /** A row of section buttons; the chosen one is filled. */
 const segs = (attr, tabs, on) => `<div class="segs" role="tablist">${Object.entries(tabs).map(([k, l]) => `<button role="tab" ${attr}="${k}" aria-selected="${k === on}">${l}</button>`).join("")}</div>`;
 
@@ -859,7 +947,7 @@ function renderSite(o) {
   const tab = tabs[S.stab] ? S.stab : "overview";
   const h = trend(o), p = h[h.length - 1] || null;
   const of = s.competitorOf && S.sites.get(s.competitorOf);
-  const body = { overview: siteOverview, audit: siteAudit, keywords: siteKeywords, competitors: siteCompetitors, settings: siteSettings }[tab](s, o);
+  const body = { overview: siteOverview, google: siteGoogle, audit: siteAudit, keywords: siteKeywords, competitors: siteCompetitors, settings: siteSettings }[tab](s, o);
   $("view").innerHTML = `<nav class="crumb"><button class="back" id="back">‹ Sites</button></nav>
     <div class="hero"><div><b>${esc(s.name)}</b><small>${ROLES[s.role]}${of ? ` ${s.role === "general" ? "linked to" : "of"} <button class="linkish" data-open="${esc(of.origin)}">${esc(of.name)}</button>` : ""} · <a href="${safeHref(o)}" target="_blank" rel="noopener">${esc(hostOf(o))}</a></small></div>${tab === "settings" ? "" : `<button id="editsite" class="linkish">Edit</button>`}</div>
     ${tab === "audit" ? "" : scoreBoxes(p, S.fresh === o ? h[h.length - 2] : null, S.fresh === o)}
@@ -873,7 +961,7 @@ function renderSite(o) {
 }
 
 function siteOverview(s, o) {
-  const running = S.scanning?.origin === o, h = trend(o), scan = scanOf(o), area = S.data.get("area:" + o);
+  const running = S.scanning?.origin === o, h = trend(o), scan = scanOf(o), area = S.data.get("area:" + o), owns = ["mine", "client"].includes(s.role);
   const failed = scan ? scan.results.filter((r) => r.ratio != null && r.ratio < 0.999 && r.cat !== "info").sort((a, b) => (b.gain || 0) - (a.gain || 0)) : [];
   const anyData = scan || S.data.get("baudit:" + o) || area;
   // In order: what to do, where it ranks, what to fix, the summary, then the history.
@@ -884,6 +972,7 @@ function siteOverview(s, o) {
       ${canSearch() ? `<button id="sitearea" class="needsweb">${area ? "Scan the area again" : "Scan the area"}</button>` : ""}
       <button id="planarea">Plan where to rank</button>
       ${h.length ? `<button id="report">Send report picture</button>` : ""}
+      ${owns && (h.length || S.data.get("gsc:" + o)) ? `<button id="monthly">Monthly report</button>` : ""}
       ${anyData ? `<button id="plainprompt" class="wide">Copy plain-English prompt</button>` : ""}
     </div>
     ${anyData ? `<p class="unknowns">The complete prompt is one plan for your AI coding assistant: website fixes, business audit and Google Maps ranks. The plain-English one walks a non-coder through the same fixes step by step in Wix, Squarespace, WordPress or a hand-made site; send it to the owner as is.</p>` : ""}
@@ -949,6 +1038,10 @@ function bindSite(s, o) {
   on("sitearea", () => findCompetitors(o));
   on("findcomp", () => findCompetitors(o));
   on("areapick", () => areaPicker(o, S.data.get("area:" + o)));
+  on("monthly", () => monthSheet(s));
+  if (S.stab === "google") bindGsc($("view"), (p) => { S.gscUi = { ...S.gscUi, ...p }; const y = scrollY; render(); scrollTo(0, y); });
+  on("gscgo", async () => { S.open = null; S.tab = "account"; render(); for (let i = 0; i < 40 && !$("gscsetup"); i++) await new Promise((r) => setTimeout(r, 50)); $("gscsetup")?.scrollIntoView({ block: "start" }); });
+  on("gscread", async () => { const b = $("gscread"); b.disabled = true; b.textContent = "Reading…"; await refreshGsc({ force: true, only: o }); if (S.open === o && S.stab === "google") render(); });
   on("report", () => reportSheet({ name: s.name, origin: o, scan, points: trend(o) }));
   if ($("sitemap")) siteMap(s, o, scan);
   if ($("baform")) {
@@ -1813,7 +1906,8 @@ const WIDGETS = [["Score", "2 × 2", "Your score around the diamond"], ["Score a
 /** Account extras on the phone: the weekly check and the home-screen widgets. */
 function phoneExtras() {
   const biz = owned(), pick = widgetSite();
-  return `<h2 class="sec">Weekly check</h2>
+  return `<h2 class="sec" id="gscsetup">Google Search Console</h2><div id="gscconnect"></div>
+    <h2 class="sec">Weekly check</h2>
     <label class="switchrow"><input type="checkbox" id="weekly" ${weeklyOn() ? "checked" : ""}><span><b>Rescan my businesses and clients every week</b><small>${isNative ? "A notification every Monday morning. Tap it (or just open the app) and it rescans each one, then tells you what went up or down." : "When the app opens and a week has passed, it rescans each one and tells you what changed."}</small></span></label>
     ${canSearch() ? `<label class="switchrow"><input type="checkbox" id="weeklyareas" ${weeklyAreas() ? "checked" : ""}><span><b>Redo area maps in the weekly check</b><small>Searches Google town by town for each business with an area map, about 5 minutes each, and tells you which towns moved.</small></span></label>` : ""}
     ${canWidget() ? `<label class="switchrow"><input type="checkbox" id="watchsw" ${watchOn() ? "checked" : ""}><span><b>Watch my websites</b><small>Opens each business's and client's homepage every 6 hours or so, with the app closed. Tells you if one is down, hidden from Google, or its security certificate is about to run out.</small></span></label>` : ""}
@@ -1825,6 +1919,7 @@ function phoneExtras() {
       ${biz.length ? `<div class="field"><select id="widgetsite" class="search" aria-label="Business the widget shows">${biz.map((b) => `<option value="${esc(b.origin)}" ${b.origin === pick?.origin ? "selected" : ""}>${esc(b.name)}</option>`).join("")}</select></div>` : ""}` : ""}`;
 }
 function bindExtras() {
+  renderGscSetup().catch(() => {});
   if ($("weekly")) $("weekly").onchange = async () => {
     const on = $("weekly").checked;
     localStorage.setItem("sgm.weekly", on ? "on" : "off");
@@ -2051,6 +2146,8 @@ async function start() {
   updateWidget();
   await pull({ quiet: false });
   weeklyCheck({ fromReminder: !!S.weeklyTap }); S.weeklyTap = false;
+  S.gscEmail = await gsc.email().catch(() => null);
+  refreshAll();
   // While the app is open: every 20 seconds, and whenever it comes back to the front.
   poll = setInterval(() => document.visibilityState === "visible" && pull(), 20000);
 }
@@ -2108,7 +2205,7 @@ async function checkUpdate(asked = false) {
   $("updlater").onclick = () => { localStorage.setItem("sgm.skipBuild", String(u.build)); closeSheet(); };
 }
 $("quickadd").onclick = () => quickAdd();
-document.addEventListener("visibilitychange", () => { if (document.visibilityState !== "visible") return; if (!keptRunning()) stopAll(); checkUpdate(); if (!$("mode").hidden) { pull(); if (canWidget()) syncWatch(); } });
+document.addEventListener("visibilitychange", () => { if (document.visibilityState !== "visible") return; if (!keptRunning()) stopAll(); checkUpdate(); if (!$("mode").hidden) { pull().then?.(refreshAll); if (canWidget()) syncWatch(); } });
 setInterval(paintStatus, 60000);
 // The back swipe goes back inside the app: a sheet closes, a section or site goes back to its list, other tabs to Sites.
 onBack(() => {

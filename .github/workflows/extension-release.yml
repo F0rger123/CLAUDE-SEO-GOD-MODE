@@ -24,6 +24,7 @@ jobs:
           npm i --no-save playwright@1
           npx playwright install --with-deps chromium
           node extension/tests/e2e.mjs
+          node extension/tests/google.e2e.mjs
       - name: Build zip
         run: python3 scripts/build_extension_zip.py
       - name: Publish release

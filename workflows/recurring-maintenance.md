@@ -27,6 +27,7 @@ After running each item: `client_state.py recurring ran <slug> RC-###`.
 python scripts/state/client_state.py resume <slug>
 python scripts/audit.py --client <slug> --log-issues
 python scripts/integrations/gsc.py performance --site <prop> --dimensions page --days 28 --compare-previous --out-dir <client>/data
+python scripts/integrations/gsc.py alerts --site <prop>   # what clearly dropped, what is nearly there
 python scripts/integrations/gsc.py inspect --site <prop> --urls-file <client>/data/priority-urls.txt --out <client>/data/inspect-<date>.json
 python scripts/integrations/bing.py crawl-issues --site <site> --json <client>/data/bing-crawl-issues-<date>.json
 ```

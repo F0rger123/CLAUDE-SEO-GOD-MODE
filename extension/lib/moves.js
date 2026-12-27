@@ -3,12 +3,14 @@
  * already saved (scans, area map, keyword positions, AI answers). Nothing is fetched and nothing is guessed: a move
  * always names the measurement behind it. Shared by the phone app and the extension.
  *
- * A move: { id, kind, weight, title, why, how }. kind: "alert" (got worse), "do" (worth doing next), "win" (got
- * better). id stays the same while the same thing is true, so "Done" and "Later" can hide it; it changes when the
+ * A move: { id, kind, weight, title, why, how }. kind: "alert" (got worse), "rival" (a competitor did something), "do" (worth doing
+ * next), "win" (got better). id stays the same while the same thing is true, so "Done" and "Later" can hide it; it changes when the
  * thing happens again.
  */
 import { SITE_CHECKS } from "./siterate.js";
 import { checkById } from "./rubric.js";
+import { gscMoves, lastMonth } from "./gsc.js";
+import { reviewsIn, rivalMoves } from "./rivals.js";
 
 const DAY = 864e5;
 const listOf = (xs) => (xs.length < 2 ? xs.join("") : xs.slice(0, -1).join(", ") + " and " + xs[xs.length - 1]);
@@ -22,8 +24,8 @@ export const scanMark = (scan) => (scan?.scores ? { t: scan.page?.scannedAt || n
   checks: Object.fromEntries((scan.results || []).filter((r) => r.ratio != null).map((r) => [r.id, Math.round(r.ratio * 100) / 100])) } : null);
 
 /** What to remember of an area map: each town's spot, where it was read, and the searches it was for. */
-export const areaMark = (a) => (a?.towns ? { t: a.t, searches: a.searches || [a.keyword],
-  towns: Object.fromEntries(a.towns.filter((t) => t.read).map((t) => [t.label, { rank: t.rank || null, src: t.src ? "google" : "maps", via: !!t.viaMaps }])) } : null);
+export const areaMark = (a) => (a?.towns ? { t: a.t, searches: a.searches || [a.keyword], ...reviewsIn(a),
+  towns: Object.fromEntries(a.towns.filter((t) => t.read).map((t) => [t.label, { rank: t.rank || null, src: t.src ? "google" : "maps", via: !!t.viaMaps, above: t.above || [] }])) } : null);
 
 /**
  * What the next scan is compared with: the one it replaces. A second scan within half a day (to fill gaps, or right
@@ -86,16 +88,25 @@ function keywordMoves(rows, keywords) {
 
 /**
  * Every move for one business, most important first.
- * d: { site: { name, origin, keywords }, scan, trend, area, kwpos, ai, biz, watch, now }. Anything missing is skipped.
+ * d: { site: { name, origin, keywords, role }, scan, trend, area, kwpos, ai, biz, watch, gsc, rivals, now }. Anything missing is skipped.
  * watch: what the site watch (lib/watch.js) found wrong right now, if anything.
  */
 export function movesFor(d) {
-  const { site, scan = null, trend = [], area = null, kwpos = [], ai = null, biz = {}, watch = null, now = Date.now() } = d;
+  const { site, scan = null, trend = [], area = null, kwpos = [], ai = null, biz = {}, watch = null, gsc = null, rivals = null, now = Date.now() } = d;
   const out = [], add = (kind, key, weight, title, why, how = "") => out.push({ id: `${site.origin}|${key}`, origin: site.origin, site: site.name, kind, weight, title, why, how });
   const age = (t) => (t ? (now - Date.parse(t)) / DAY : Infinity), at = (t) => String(t || "").slice(0, 10);
   const day = (t) => new Date(t).toLocaleDateString("en-US", { month: "short", day: "numeric" });
 
   if (watch?.problem) add("alert", `watch:${watch.problem}:${watch.since || 0}`, 100, watch.title ? watch.title[0].toUpperCase() + watch.title.slice(1) : "The website has a problem", `${watch.text || ""} Seen ${at(new Date(watch.since || now).toISOString())}.`.trim());
+
+  // ---- Google Search Console and competitors
+  for (const m of [...gscMoves(gsc), ...rivalMoves({ rivals, area, now })]) add(m.kind, m.key, m.weight, m.title, m.why, m.how);
+  // ---- a client's report for last month, once Google's numbers for it are in
+  const today = new Date(now).toISOString().slice(0, 10), dom = +today.slice(8);
+  if (site.role === "client" && dom >= 4 && dom <= 18) {
+    const mo = lastMonth(today), name = new Date(mo + "-15").toLocaleDateString("en-US", { month: "long" });
+    if (trend.some((p) => at(p.t).slice(0, 7) <= mo) || gsc?.days?.some((x) => x[0].startsWith(mo))) add("do", `month:${mo}`, 73, `${name}'s report is ready to send`, "Clicks, rankings, what was won, what competitors did and what comes next, on a few pages.", "Press Monthly report, read it through, add a note and send it.");
+  }
 
   // ---- the website
   const cm = checkMoves(scan);
@@ -167,14 +178,14 @@ export const hideMove = (hidden, id, ms, now = Date.now()) => ({ ...Object.fromE
 
 /** One line for a notification: what got worse first, else what got better, else null (nothing worth a buzz). */
 export function newsLine(moves) {
-  const a = moves.filter((m) => m.kind === "alert"), w = moves.filter((m) => m.kind === "win"), pick = a.length ? a : w;
+  const a = moves.filter((m) => m.kind === "alert"), c = moves.filter((m) => m.kind === "rival"), w = moves.filter((m) => m.kind === "win"), pick = a.length ? [...a, ...c] : c.length ? c : w;
   if (!pick.length) return null;
   const multi = new Set(moves.map((m) => m.origin)).size > 1;
-  return { bad: a.length > 0, title: a.length ? `${a.length} thing${a.length === 1 ? "" : "s"} got worse` : "Good news", body: pick.slice(0, 3).map((m) => (multi ? `${m.site}: ` : "") + m.title).join(". ") + "." };
+  return { bad: a.length > 0, title: a.length ? `${a.length} thing${a.length === 1 ? "" : "s"} got worse` : c.length ? "Competitors made a move" : "Good news", body: pick.slice(0, 3).map((m) => (multi ? `${m.site}: ` : "") + m.title).join(". ") + "." };
 }
 
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
-const LABEL = { alert: "Got worse", do: "Do next", win: "Got better" };
+const LABEL = { alert: "Got worse", rival: "Competitor", do: "Do next", win: "Got better" };
 /** The list as HTML. Buttons carry data-mvdone / data-mvlater (the move's id) and data-open (the business). */
 export function movesHtml(moves, { max = 4, sites = false, title = "Next moves" } = {}) {
   if (!moves.length) return "";

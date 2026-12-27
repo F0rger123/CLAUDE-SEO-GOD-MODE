@@ -1,5 +1,13 @@
 # Changelog
 
+## 2.14.0 (2026-12-27): Search Console, competitor news and a monthly client report
+
+- **Search Console in the extension and phone app**: connect once with the read-only key file from docs/CONNECT.md (Settings on the computer, Account on the phone). Each business and client then shows clicks, times shown, click rate and average spot over 7 days to 12 months, next to the period before, plus its searches, pages, devices, countries, Google's AI answers, sitemaps and whether the main pages are in Google. The key stays on the device that connected; the numbers sync.
+- **Search Console alerts** in Next moves and notifications: clearly fewer clicks, a page losing clicks, a page 1 search that fell, a page Google dropped, a sitemap Google can't read. Also searches that are nearly on top, and ones that are seen but not clicked. Small numbers bouncing around stay quiet, and a site without a full earlier period isn't compared.
+- **Competitor alerts**: every 3 days it looks at each competitor's sitemap and homepage and says when one adds pages, changes its homepage title or launches a new website. After an area scan it also says who passed you in a town and who is getting reviews faster.
+- **Monthly report**: a PDF (or web page) per business for any month: a plain summary, Search Console, rankings, website health, what went well, what competitors did and what comes next, with your name and a note. A reminder shows between the 4th and 18th for clients. Parts without data for that month are left out.
+- **Skill**: `gsc.py alerts` lists the same drops and near misses.
+
 ## 2.13.0 (2026-12-27): it tells you what to do next, and a full audit of the skill, extension and app
 
 **More proactive**

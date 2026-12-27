@@ -5,6 +5,7 @@ Capabilities (all official API):
   sites                      list properties this credential can see
   performance                Search Analytics: clicks, impressions, CTR, position by query/page/date/device/country
   sitemaps list|submit|delete
+  alerts                     clicks, pages or searches that clearly dropped, and searches nearly on page 1
   inspect                    URL Inspection API (index status; read-only — cannot request indexing)
 
 NOT possible through any Google API for normal pages: "Request Indexing". See references/indexing-limitations.md.
@@ -24,6 +25,7 @@ Usage:
   gsc.py sitemaps list --site sc-domain:example.com
   gsc.py sitemaps submit --site sc-domain:example.com --sitemap https://example.com/sitemap.xml
   gsc.py inspect --site sc-domain:example.com --urls https://example.com/ https://example.com/services/
+  gsc.py alerts --site sc-domain:example.com            what dropped or is nearly there, last 28 days
   gsc.py inspect --site sc-domain:example.com --urls-file priority-urls.txt --out inspect.json
 
 Requires: pip install -r scripts/requirements.txt
@@ -158,6 +160,58 @@ def cmd_performance(a):
         print(f"Wrote {prev_path}\nCompare: python scripts/reporting/compare_periods.py {prev_path} {cur_path}")
 
 
+def is_clear(now, before, least=5, part=0.25):
+    """More than chance: small counts jump around, so a change must stand out (same rule as extension/lib/gsc.js)."""
+    d = abs(now - before)
+    return d >= least and d >= part * max(now, before) and d >= 2 * (now + before) ** 0.5
+
+
+def find_alerts(days, queries, pages, bad_sitemaps=()):
+    """days: (now, before, covered) with now/before = {"clicks", "impressions"}; covered = Google has the whole period before.
+    queries, pages: {key: (now row, previous row)}; a row is {"clicks", "impressions", "position"} or None."""
+    out, (now, before, covered) = [], days
+    val = lambda r, k: (r or {}).get(k) or 0
+    for path, n in bad_sitemaps:
+        out.append(("alert", f"Google finds {n} error(s) in the sitemap {path}"))
+    if covered:
+        c, b = now["clicks"], before["clicks"]
+        if is_clear(c, b, 8):
+            out.append(("alert" if c < b else "win", f"Clicks {b} to {c}, impressions {before['impressions']} to {now['impressions']}"))
+        lost = [(k, val(p, "clicks"), val(n, "clicks")) for k, (n, p) in pages.items()]
+        for k, b, c in sorted((x for x in lost if x[2] < x[1] and is_clear(x[2], x[1])), key=lambda x: x[2] - x[1]):
+            out.append(("alert", f"Page losing clicks: {k} ({b} to {c})"))
+        for k, (n, p) in queries.items():
+            if val(n, "impressions") >= 20 and val(p, "impressions") >= 20 and 0 < val(p, "position") <= 10 and val(n, "position") - val(p, "position") >= 3:
+                out.append(("alert", f"Search dropped: \"{k}\" (average position {p['position']:.1f} to {n['position']:.1f})"))
+    near = [(k, n) for k, (n, _) in queries.items() if val(n, "impressions") >= 30 and 4 <= val(n, "position") <= 15]
+    for k, n in sorted(near, key=lambda x: -x[1]["impressions"])[:5]:
+        out.append(("do", f"Nearly there: \"{k}\" (average position {n['position']:.1f}, {n['impressions']} impressions, {n['clicks']} clicks)"))
+    return out
+
+
+def cmd_alerts(a):
+    svc = service(True)
+    start, end = date_range(a.days)
+    d0 = date.fromisoformat(start)
+    pstart, pend = (d0 - timedelta(days=a.days)).isoformat(), (d0 - timedelta(days=1)).isoformat()
+    get = lambda s, e, dim: query_all(svc, a.site, s, e, [dim], "web", [], 25000)
+    def pairs(dim):
+        n, p = ({r["keys"][0]: r for r in get(*x, dim)} for x in ((start, end), (pstart, pend)))
+        return {k: (n.get(k), p.get(k)) for k in {**n, **p}}
+    total = lambda rows: {k: sum(r[k] for r in rows) for k in ("clicks", "impressions")}
+    first = min((r["keys"][0] for r in get((date.today() - timedelta(days=486)).isoformat(), end, "date")), default=None)
+    maps = svc.sitemaps().list(siteUrl=a.site).execute().get("sitemap", [])
+    found = find_alerts((total(get(start, end, "date")), total(get(pstart, pend, "date")), bool(first and first <= pstart)), pairs("query"), pairs("page"),
+                        [(m["path"], int(m["errors"])) for m in maps if int(m.get("errors") or 0)])
+    print(f"{a.site} {start}..{end}, next to {pstart}..{pend}")
+    if not first or first > pstart:
+        print(f"Google has data since {first or 'never'}, so nothing is compared with the period before.")
+    for kind, text in found:
+        print(f"{kind.upper():<6} {text}")
+    if not found:
+        print("Nothing stands out.")
+
+
 def cmd_sitemaps(a):
     svc = service(a.action == "list")
     sm = svc.sitemaps()
@@ -220,6 +274,11 @@ def main():
     p.add_argument("--out"); p.add_argument("--out-dir")
     p.add_argument("--compare-previous", action="store_true", help="also pull the previous period of equal length")
     p.set_defaults(fn=cmd_performance)
+
+    p = sub.add_parser("alerts")
+    p.add_argument("--site", required=True)
+    p.add_argument("--days", type=int, default=28)
+    p.set_defaults(fn=cmd_alerts)
 
     p = sub.add_parser("sitemaps")
     p.add_argument("action", choices=["list", "submit", "delete"])

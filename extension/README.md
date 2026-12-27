@@ -71,6 +71,12 @@ Compete opens on a home screen: **where your site ranks** for every search you'v
 
 Add any website and it's scanned straight away. Every whole-site scan of a tracked site adds a point to its score chart (overall, SEO, AEO, GEO), and every Google search you analyze in Compete records where each tracked site ranks, so you get a keyword position chart too. Click a site for its full history, keywords and scans.
 
+**Google Search Console:** connect it once under **Settings > Google Search Console** (steps in [CONNECT.md](../docs/CONNECT.md)). Each business and client then shows clicks, times shown, click rate and average spot with charts, the searches and pages behind them, and whether its main pages are in Google. Real drops become alerts; small ups and downs stay quiet.
+
+**Competitor news:** every 3 days it checks the competitors of each business for new pages, a new homepage title or a new website, and tells you.
+
+**Monthly report:** press **Monthly report** on a business to save a PDF or web page for any month: clicks, rankings, website health, wins, what competitors did and next steps, with your name and a note.
+
 **Check keywords:** press **Check** next to a keyword (or **Check all keywords on Google**) and the extension searches it on Google in a background tab and updates the position straight away. Then it builds a **keyword report**: how many keywords are in the top 3, on page 1, or further down; for each one not in the top 3, who's on top, your page's on-page score next to theirs, and what to change; a **Copy fix prompt** for all of them; and **new keywords to try** from Google's questions and related searches, each with Check and + Track. Searches run one every few seconds, only when you press Check; if Google shows a robot check, the tab comes forward for you to solve. History is stored in Chrome on your computer (with unlimited storage) and survives updates; **Export history** backs it up and **Import history** merges it on another computer.
 
 ## Updates
@@ -116,7 +122,7 @@ Scans run in your browser and history stays in `chrome.storage.local` on your de
 
 ## Limits
 
-- Rankings, traffic, index status, backlinks and AI citations aren't visible from outside. Connect Search Console and Bing through the skill for those.
+- Rankings, traffic, index status, backlinks and AI citations aren't visible from outside. Connect Search Console (Settings) for clicks and index status, and Bing through the skill.
 - Page speed is measured from the homepage's HTML (size, blocking scripts, stylesheets, lazy images), same as the skill. It isn't real-user Core Web Vitals; Search Console has those.
 
 ## Develop

@@ -17,6 +17,8 @@ What it unlocks: index status per page (URL Inspection), sitemaps, clicks/impres
 6. In https://search.google.com/search-console open the site, then **Settings > Users and permissions > Add user**. Paste that email, choose **Full**, and click **Add**.
 7. The agent runs `python scripts/setup/connect.py gsc --test`. Allow a minute after step 6.
 
+**The Chrome extension and phone app** use the same key: in the extension open **Settings > Google Search Console** (in the app **Account**) and pick the key file. If step 5 already ran, that is `.config/seo-god-mode/gsc-sa.json` in your user folder. Connect on one device; the numbers sync to the others.
+
 ## 2. Bing Webmaster Tools (2 minutes)
 
 What it unlocks: Bing traffic, crawl stats, index count, URL and sitemap submission. ChatGPT search and Copilot use Bing's index.

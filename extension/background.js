@@ -6,12 +6,14 @@
  *  - Once a day (lib/daily.js, shared with the panel's buttons): checks GitHub for a newer extension version and which tracked sites are due a rescan;
  *    shows a badge on the icon and (if the user allowed it) a notification.
  *  - Every 6 hours: is each business's and client's homepage up, and may Google list it (lib/watch.js).
+ *  - Once a day, before that check: Search Console numbers when connected (lib/gsc.js), competitors every 3 days
+ *    (lib/rivals.js), and a log of what happened for the monthly report.
  *  - Phone sync, once you sign in under Settings (lib/sync.js).
  * Messages are only accepted from this extension's own pages and content scripts.
  */
 import { recordPositions, trackedSites } from "./lib/track.js";
 import { terms } from "./lib/compete.js";
-import { getSettings as settings, runDaily, runWatch, staleCode, syncOverlay } from "./lib/daily.js";
+import { getSettings as settings, refreshAll, runDaily, runWatch, staleCode, syncOverlay } from "./lib/daily.js";
 import { history } from "./lib/proof.js";
 import { onStorageChange, startSync, stopSync, syncNow } from "./lib/sync.js";
 
@@ -99,7 +101,7 @@ chrome.runtime.onMessage.addListener((msg, sender, reply) => {
 });
 
 // ---------------------------------------------------------------- daily: updates and rescan reminders (lib/daily.js)
-chrome.alarms.onAlarm.addListener(async (a) => { if (a.name !== "daily") return; if (await staleCode()) return chrome.runtime.reload(); runDaily(); });
+chrome.alarms.onAlarm.addListener(async (a) => { if (a.name !== "daily") return; if (await staleCode()) return chrome.runtime.reload(); await refreshAll().catch(() => {}); runDaily(); });
 chrome.notifications?.onClicked.addListener(async (id) => {
   if (!id.startsWith("sgm-")) return;
   const [tab] = await chrome.tabs.query({ active: true, lastFocusedWindow: true });

@@ -1,6 +1,6 @@
 # Privacy policy: SEO God Mode browser extension
 
-_Last updated: 2026-10-28 (extension 1.14)_
+_Last updated: 2026-12-27 (extension 1.31)_
 
 SEO God Mode ("the extension") checks web pages for SEO, AEO and AI-search readiness. It's published by Agency Zero (https://theagencyzero.com) as part of the open-source CLAUDE SEO GOD MODE project.
 
@@ -13,6 +13,10 @@ Page speed is measured from the site itself: the extension looks at the homepage
 **Compete view (only when you use it):** it reads the Google search results page or Google Maps page you have open (what's on screen), loads the web pages ranking there to compare them with yours, and sends the keyword you type to Google autocomplete (`suggestqueries.google.com`) for keyword ideas. It never runs Google searches by itself.
 
 **Site watch (every 6 hours, for your own and clients' websites; off in Settings or Account):** the extension or the phone opens each homepage and robots.txt to see that the site is up and Google may read it. Nothing is sent anywhere else.
+
+**Google Search Console (only if you connect it):** the key file you pick is kept in this browser's or phone's local storage. It is never synced, exported or sent to us; it is only used to sign in to Google (`oauth2.googleapis.com`) for read-only access. The extension or app then reads your own sites' search numbers from Google once a day. The numbers are saved on your device and, if sync is on, sync like the rest of your sites' data. **Disconnect** deletes the key.
+
+**Competitor news (every 3 days):** for your businesses and clients, it opens each known competitor's `robots.txt`, sitemap and homepage, like any visitor would, to see new pages or a new title. In Chrome only for websites you've allowed.
 
 **Track → Check (only when you press it):** it searches each of that site's keywords on Google in a background tab of your own browser, one every few seconds, reads the results the same way, and saves the positions on your computer. For keywords not in the top 3 it loads your page and the top three results to compare them. If Google shows a robot check, it stops and shows you the tab; it never tries to get past one.
 

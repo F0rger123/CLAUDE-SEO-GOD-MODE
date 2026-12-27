@@ -26,6 +26,7 @@ Rule: **tag every finding OBSERVED / INFERRED / RECOMMENDED / UNKNOWN (`RULES.md
 2. **Pull fresh search data** (if connected):
 
    ```bash
+   python scripts/integrations/gsc.py alerts --site <prop>
    python scripts/integrations/gsc.py performance --site <prop> --dimensions query --start <s> --end <e> --compare-previous --out-dir <client>/data
    python scripts/integrations/gsc.py performance --site <prop> --dimensions page  --start <s> --end <e> --compare-previous --out-dir <client>/data
    python scripts/reporting/compare_periods.py <prev.csv> <cur.csv>
@@ -35,6 +36,9 @@ Rule: **tag every finding OBSERVED / INFERRED / RECOMMENDED / UNKNOWN (`RULES.md
    Record checkpoints for the period totals.
 
    Use year-over-year comparison for seasonal businesses when 13+ months of data exist (Search Console keeps 16 months).
+
+   Search Console `alerts` go under issues in plain words. Say what competitors did that month too: new pages, a new title, reviews gained (the extension and app log this per business).
+   For a quick client-ready PDF the user can also press **Monthly report** in the extension or app.
 
 3. **Write** from the template into `<client>/reports/<type>-<period>.md`. Structure: what we did, what changed (data), what it means, issues, next priorities, what we need from the client.
 4. **Review** for honesty: every claim has a source; no vanity framing; declines explained plainly.

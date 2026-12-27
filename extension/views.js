@@ -11,7 +11,9 @@ import { readGoogle } from "./lib/google.js";
 import { auditBusiness, detectTargets, keywordIdeas, notABusiness, sameDomain, whyTheyRank } from "./lib/compete.js";
 import { rateSite, siteOrigins } from "./lib/siterate.js";
 import { history, saveScan } from "./lib/proof.js";
-import { getSettings, overlayRegistered, runDaily, runWatch, saveSettings, siteMoves, syncOverlay } from "./lib/daily.js";
+import { getSettings, overlayRegistered, gsc, keepLog, refreshGsc, runDaily, runWatch, saveSettings, siteMoves, syncOverlay } from "./lib/daily.js";
+import { bindGsc, connectHtml, gscHtml } from "./lib/gsc.js";
+import { monthData, monthsWith, reportFile, reportForm, reportHtml, reportPdf } from "./lib/clientreport.js";
 import { DONE, hideMove, LATER, movesHtml } from "./lib/moves.js";
 import { techBlock, techProfile } from "./lib/tech.js";
 import { breakdown, OFF_PAGE } from "./lib/breakdown.js";
@@ -691,9 +693,11 @@ async function renderSiteDetail(origin) {
     <div class="hero"><div><b>${esc(s.name)}</b><small>${esc(T.ROLES[s.role])}${of ? ` of <button class="linkish" id="goof">${esc(of.name)}</button>` : ""} · since ${when(s.addedAt)}</small>
       <small><a href="${esc(origin)}/" target="_blank" rel="noopener">${esc(hostOf(origin))}</a></small></div>
       <div class="bignum ${status(lastScan?.overall)}"><b>${lastScan?.overall ?? "–"}</b><span>${lastScan ? "overall, " + ago(lastScan.t) : "not scanned"}</span></div></div>
-    <div class="btns"><button id="rescan1" class="primary run">Rescan now</button><button id="opensite">Open site</button><button id="editbtn">Edit</button><button id="removesite" class="danger">Stop tracking</button></div>
+    <div class="btns"><button id="rescan1" class="primary run">Rescan now</button>${T.isOwned(s) ? `<button id="monthly">Monthly report</button>` : ""}<button id="opensite">Open site</button><button id="editbtn">Edit</button><button id="removesite" class="danger">Stop tracking</button></div>
     ${T.isOwned(s) ? movesHtml(await siteMoves(s)) : ""}
     <div id="removebox"></div>
+    <div id="monthbox"></div>
+    ${T.isOwned(s) ? `<h2 class="sec">Google Search Console <small id="gscwhen"></small></h2><div id="gscbox"></div>` : ""}
     <div id="editbox" ${v.editing === origin ? "" : "hidden"}><div class="field"><label for="rename">Name</label><input id="rename" class="search" value="${esc(s.name)}"></div>
       ${roleSelect("editrole", s.role, owned, s.competitorOf)}<div class="btns"><button id="saverole" class="primary">Save</button></div></div>
     <h2 class="sec">Score history <small>${h.length} scan${h.length === 1 ? "" : "s"}</small></h2>
@@ -733,6 +737,42 @@ async function renderSiteDetail(origin) {
   const kp = $("kwprompt"); if (kp) kp.onclick = async () => ui.copy(K.keywordPrompt(origin, await K.getReport(origin)), "Fix prompt copied");
   el.querySelectorAll("[data-delkw]").forEach((b) => (b.onclick = async () => { await T.removeKeyword(origin, b.dataset.delkw); ui.toast(`Stopped tracking “${b.dataset.delkw}”`); renderSiteDetail(origin); }));
   showTech($("techout"), origin);
+  if ($("gscbox")) drawGsc(origin);
+  if ($("monthly")) $("monthly").onclick = () => ($("monthbox").innerHTML ? ($("monthbox").innerHTML = "") : monthlyReport(s, list));
+}
+
+/** Search Console numbers for one business: charts and lists, or how to get them. */
+async function drawGsc(origin) {
+  const box = $("gscbox"); if (!box) return;
+  const d = await chrome.storage.local.get(["gsc:" + origin, "gscState"]), g = d["gsc:" + origin], on = await gsc.email(), why = d.gscState?.missing?.[origin] || d.gscState?.error;
+  if (!box.isConnected) return;
+  if ($("gscwhen")) $("gscwhen").textContent = g ? `read ${ago(g.t)}` : "";
+  box.innerHTML = g ? `${on && why ? `<p class="unknowns">Couldn't read newer numbers: ${esc(why)}</p>` : ""}${gscHtml(g, v.gsc || {})}${on ? `<div class="btns"><button id="gscread">Read again</button></div>` : ""}`
+    : on ? `<p class="lede">${why ? esc(why) : "Not read yet."}</p>${why && /added|Add it/.test(why) ? `<p class="unknowns">The address to add: <b class="gmail">${esc(on)}</b></p>` : ""}<div class="btns"><button id="gscread" class="primary">${why ? "Try again" : "Read the numbers"}</button></div>`
+    : `<p class="lede">Connect it to see real clicks, how often Google shows this site, and to be told when a page drops.</p><div class="btns"><button id="gscgo" class="primary">Connect Search Console</button></div>`;
+  bindGsc(box, (p) => { v.gsc = { ...v.gsc, ...p }; drawGsc(origin); });
+  const go = $("gscgo"); if (go) go.onclick = async () => { document.querySelector('#mode [data-mode="google"]').click(); for (let i = 0; i < 20 && !$("gscsetup"); i++) await new Promise((r) => setTimeout(r, 50)); $("gscsetup")?.scrollIntoView({ behavior: "smooth", block: "start" }); };
+  const rd = $("gscread"); if (rd) rd.onclick = async () => { rd.disabled = true; rd.textContent = "Reading…"; await refreshGsc({ force: true, only: origin }); if (v.detail === origin && box.isConnected) renderSiteDetail(origin); };
+}
+
+/** The monthly client report: pick the month, add a note, then a PDF to send or a web page to open. */
+async function monthlyReport(s, list) {
+  const o = s.origin, box = $("monthbox");
+  await keepLog().catch(() => {});
+  const got = await chrome.storage.local.get(["gsc:" + o, "log:" + o, "area:" + o, "ai:" + o, "reportBy"]);
+  const d = { site: s, trend: await T.scoreHistory(o), kwpos: await T.positionHistory(o), gsc: got["gsc:" + o] || null, log: got["log:" + o] || [], area: got["area:" + o] || null, ai: got["ai:" + o] || null, moves: await siteMoves(s, { hidden: {} }),
+    rivals: await Promise.all(T.competitorsOf(o, list).map(async (r) => ({ name: r.name, trend: await T.scoreHistory(r.origin) }))) };
+  const months = monthsWith(d);
+  if (!months.length) return ui.notice("Scan the site first, so there is something to report.");
+  box.innerHTML = `<div class="upd"><h2 class="sec first">Monthly report</h2>${reportForm(months, months[0], { by: got.reportBy })}
+    <div class="btns"><button id="crpdf" class="primary">Save as PDF</button><button id="crhtml">Save as web page</button><button id="crno">Close</button></div></div>`;
+  const make = () => { const by = $("crby").value.trim(); chrome.storage.local.set({ reportBy: by }); return [monthData(d, $("crm").value), { by, note: $("crnote").value }]; };
+  $("crno").onclick = () => (box.innerHTML = "");
+  $("crhtml").onclick = () => { const [x, opts] = make(); ui.download(reportHtml(x, opts), reportFile(s, x.m, "html"), "text/html"); };
+  $("crpdf").onclick = async (e) => { const b = e.currentTarget; b.disabled = true; b.textContent = "Making the PDF…";
+    try { const [x, opts] = make(); ui.download(await reportPdf(x, opts), reportFile(s, x.m, "pdf"), "application/pdf"); ui.toast("Saved the report"); } catch (err) { ui.notice(esc(err.message || err)); }
+    b.disabled = false; b.textContent = "Save as PDF"; };
+  box.scrollIntoView({ behavior: "smooth", block: "nearest" });
 }
 
 const CHECK_MAX = 15;
@@ -826,6 +866,7 @@ export async function renderGoogle(helpers) {
       <label class="settog"><span><b>Rescan reminder</b><small>When a tracked site hasn't been scanned for</small></span>
         <select id="s-days" class="search">${[3, 7, 14, 30].map((d) => `<option value="${d}" ${d === s.rescanDays ? "selected" : ""}>${d} days</option>`).join("")}</select></label>
     </div>
+    <h2 class="sec" id="gscsetup">Google Search Console</h2><div id="gscconnect"></div>
     <h2 class="sec">Sync with your phone</h2><div id="syncbox"></div>
     <div id="updatecard"></div>
     <h2 class="sec">Your data</h2><div class="btns"><button id="export">Export history</button><label class="btn">Import history<input id="import" type="file" accept="application/json" hidden></label></div>
@@ -859,6 +900,19 @@ export async function renderGoogle(helpers) {
   };
   renderUpdateCard($("updatecard"));
   renderSync($("syncbox"));
+  renderGscSetup();
+}
+
+/** Connect Search Console: pick the key file, then see which sites it can read. */
+async function renderGscSetup() {
+  const box = $("gscconnect"), email = await gsc.email(); if (!box) return;
+  const { gscState } = await chrome.storage.local.get("gscState"), owned = (await T.trackedSites()).filter(T.isOwned), miss = gscState?.missing || {};
+  box.innerHTML = connectHtml(email) + (email ? `${gscState?.error ? `<p class="lede">${esc(gscState.error)}</p>` : ""}${owned.length && gscState && !gscState.error ? `<ul class="gsites">${owned.map((s) => `<li><span class="dot ${miss[s.origin] ? "s-fail" : "s-pass"}"></span><span><b>${esc(s.name)}</b>${miss[s.origin] ? `<small>${esc(miss[s.origin])}</small>` : ""}</span></li>`).join("")}</ul>` : ""}` : "");
+  const read = async () => { ui.toast("Reading Search Console…"); const b = $("gscnow"); if (b) { b.disabled = true; b.textContent = "Reading…"; } const r = await refreshGsc({ force: true }); await keepLog().catch(() => {}); if ($("gscconnect")) renderGscSetup(); if (r?.read) ui.toast(`Read ${r.read} site${r.read === 1 ? "" : "s"}`); };
+  const f = $("gscfile"); if (f) f.onchange = async () => { const file = f.files[0]; if (!file) return; try { await gsc.connect(await file.text()); ui.notice(""); await renderGscSetup(); read(); } catch (e) { f.value = ""; ui.notice(esc(e.message || e)); } };
+  if ($("gsccopy")) $("gsccopy").onclick = () => ui.copy(email, "Address copied");
+  if ($("gscnow")) $("gscnow").onclick = read;
+  if ($("gscoff")) $("gscoff").onclick = async () => { await gsc.disconnect(); ui.toast("Disconnected. Saved numbers stay"); renderGscSetup(); };
 }
 
 /** Two-step remove for a tracked site: the first click shows what goes, the second deletes it. */
