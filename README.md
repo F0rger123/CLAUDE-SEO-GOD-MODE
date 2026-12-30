@@ -101,6 +101,7 @@ Install in four clicks: download the zip and unzip it, open `chrome://extensions
   <img src="assets/mobile-map.png" alt="Android app: competitor map coloured by score" width="200">
   <img src="assets/mobile-ai.png" alt="Android app: who ChatGPT recommends" width="200">
   <img src="assets/mobile-site.png" alt="Android app: one site's scores and summary" width="200">
+  <img src="assets/mobile-competitors.png" alt="Android app: your biggest competitors and how to pass them" width="200">
   <img src="assets/mobile-compare.png" alt="Android app: a business next to its competitors" width="200">
   <img src="assets/mobile-quickadd.png" alt="Android app: Quick add a competitor" width="200">
 </p>
@@ -131,6 +132,7 @@ Not only the website: the whole business, the way customers and AI assistants fi
 - **Listings:** Bing Places, Apple Maps, Yelp, Facebook, BBB, Nextdoor, Yellow Pages, Manta, Hotfrog, Foursquare, LinkedIn, Alignable, and trade directories (Angi, Thumbtack, Houzz, Porch, Bark, BuildZoom, HomeGuide) for the trades they serve. Only places with a **free** listing, each with its sign-up link and step-by-step instructions.
 - **Consistent details:** the same phone number on the website, its schema, Google and every listing found; address and hours.
 - **Competitors:** found automatically from "what you do + town", rated the same way. A **map** of you and them (coloured by score, sized by reviews), **services** they offer that you don't and that only you offer, and a side-by-side **compare**.
+- **Your biggest competitors, found for you:** who is above you and in how many towns, what each does that you don't (reviews, pages, services, links from other websites, each link opened and checked), and what to do to pass them. Track the right ones with a tap.
 - **Plan:** the few biggest levers first, from the numbers, like "get more Google reviews: you have 14, the typical competitor 212". Adding your business or a client offers to find its competitors for you.
 
 ```mermaid

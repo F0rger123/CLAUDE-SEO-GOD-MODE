@@ -5,7 +5,8 @@
  */
 import { readUpdates } from "./gupdates.js";
 import { makeGsc } from "./gsc.js";
-import { logMoves, lookAtRivals, rivalsDue, rivalsOf } from "./rivals.js";
+import { askAbout, bigRivals } from "./bigrivals.js";
+import { keepSaid, logMoves, lookAtRivals, rivalsDue, rivalsOf } from "./rivals.js";
 import { competitorsOf, isOwned, positionHistory, scoreHistory, trackedSites } from "./track.js";
 import { history } from "./proof.js";
 import { movesFor, freshMoves, newsLine, scanMark, visibleMoves } from "./moves.js";
@@ -54,10 +55,11 @@ export async function dueSites(days) {
 
 /** Next moves (lib/moves.js) for one tracked business, from what's saved here (its phone data included, when synced). */
 export async function siteMoves(site, { hidden = null } = {}) {
-  const o = site.origin, d = await chrome.storage.local.get(["area:" + o, "binfo:" + o, "ai:" + o, "gsc:" + o, "rivals:" + o, "watchState", "movesHidden", "googleUpdates"]);
-  const [scan, before] = (await history(o + "/", "site")).list;
+  const o = site.origin, d = await chrome.storage.local.get(["area:" + o, "binfo:" + o, "ai:" + o, "gsc:" + o, "rivals:" + o, "baudit:" + o, "watchState", "movesHidden", "googleUpdates"]);
+  const [scan, before] = (await history(o + "/", "site")).list, all = await trackedSites(), tracked = competitorsOf(o, all);
+  const suggest = askAbout(bigRivals({ origin: o, area: d["area:" + o], audit: d["baudit:" + o], tracked, not: d["rivals:" + o]?.not || [], own: all.filter((x) => isOwned(x) && x.origin !== o).flatMap((x) => [x.origin, x.name]) }), tracked);
   return visibleMoves(movesFor({ site, scan: scan ? { ...scan, was: scan.was || scanMark(before) } : null, trend: await scoreHistory(o), area: d["area:" + o] || null,
-    kwpos: await positionHistory(o), ai: d["ai:" + o] || null, biz: d["binfo:" + o] || {}, watch: d.watchState?.[o] || null, gsc: d["gsc:" + o] || null, rivals: d["rivals:" + o] || null, updates: d.googleUpdates || null }), hidden || d.movesHidden || {});
+    kwpos: await positionHistory(o), ai: d["ai:" + o] || null, biz: d["binfo:" + o] || {}, watch: d.watchState?.[o] || null, gsc: d["gsc:" + o] || null, rivals: d["rivals:" + o] || null, updates: d.googleUpdates || null, suggest }), hidden || d.movesHidden || {});
 }
 
 /** Search Console (lib/gsc.js). The key stays in this browser: it isn't synced or exported. */
@@ -87,7 +89,7 @@ export async function refreshRivals() {
     const watched = rivalsOf(s.origin, competitorsOf(s.origin, list), d["area:" + s.origin], d["baudit:" + s.origin]), may = [];
     for (const r of rivalsDue(watched, d[k])) if (await chrome.permissions.contains({ origins: [r.origin + "/*"] })) may.push(r);
     const got = may.length ? await lookAtRivals(may, d[k], { watched }) : null;
-    if (got) await chrome.storage.local.set({ [k]: got });
+    if (got) await chrome.storage.local.set({ [k]: { ...got, ...keepSaid((await chrome.storage.local.get(k))[k]) } });
   }
 }
 /** Write down what happened to each business, for the monthly report. */

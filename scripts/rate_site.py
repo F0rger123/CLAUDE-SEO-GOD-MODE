@@ -180,8 +180,12 @@ def main():
         sys.exit(f"Cannot reach {site}: {home['error']}")
     # A homepage that isn't the real page (an error, or a firewall's bot check) can't be rated: the score would be made up.
     challenge = common.bot_challenge(home["status"], home["headers"], home["body"])
+    if challenge or home["status"] in (403, 429):  # some hosts only stop a script posing as a browser: ask again under this tool's own name
+        again = common.fetch(site)
+        if again["status"] == 200 and not common.bot_challenge(200, again["headers"], again["body"]):
+            home, challenge = again, None
     if home["status"] != 200 or challenge:
-        sys.exit(f"Cannot rate {site}: the homepage returned {'a ' + challenge + ' page' if challenge else 'HTTP ' + str(home['status'])}, not the site itself.")
+        sys.exit(f"Cannot rate {site}: the homepage returned {('a ' + challenge.removeprefix('a ') + ' page') if challenge else 'HTTP ' + str(home['status'])}, not the site itself.")
     site = common.normalize_url(urlparse(home["final_url"])._replace(path="/", query="").geturl())
     host = urlparse(site).netloc
     out = Path(a.out or Path(tempfile.gettempdir()) / f"rating-{host}-{common.today()}")

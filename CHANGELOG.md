@@ -1,5 +1,14 @@
 # Changelog
 
+## 2.16.0 (2026-12-30): your biggest competitors, what they do, and how to pass them
+
+- **Biggest competitors, found for you** (app: a site's Competitors tab; extension: Track). Picked from the area map, the business audit and the ones you track, with the reason for each: above you in 7 of 12 towns, 212 Google reviews. Track the right ones; "Not a competitor" keeps the rest out. While none is tracked, Next moves asks.
+- **How to pass each one**: where it's ahead (towns, reviews, stars, website checks, services, pages, links) and what to do about it, where you already win, and a plan to copy.
+- **See what they do**: compares both websites' page lists for towns and services you have no page for, then searches Google for websites that link to them or list them, opens each page to check the link is really there, and says how to get the same one. Pages they made themselves on free sites are marked as spam, not recommended. It's what Google shows for four searches, never a full backlink list, and it says so.
+- **Fixed**: after a background refresh the phone could open every card in a list at once; only the ones you had open stay open.
+- **Skill**: `scripts/links/link_gap.py` checks a list of pages for links to a competitor and to you; the competitor workflow uses it.
+- **Rating**: a host that only blocks scripts posing as a browser is asked again under the tool's own name, so Hostinger sites can be rated.
+
 ## 2.15.1 (2026-12-30): one slow page load no longer counts as a sitemap problem
 
 - **Phone app**: a sync in the background no longer redraws the screen for the phone's own changes, so an open confirmation stays open, and a redraw keeps the audit tab you were reading. The newer of two versions wins here too.

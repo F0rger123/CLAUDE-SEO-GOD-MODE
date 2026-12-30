@@ -69,6 +69,10 @@ try {
   await p.click('#mode [data-mode="track"]'); await p.waitForSelector(".mv"); assert.match(await p.textContent("#view, main, body"), /Fewer clicks from Google/);
   await p.evaluate((o) => document.querySelector(`[data-open="${o}"], [data-site="${o}"], [data-detail="${o}"]`).click(), O);
   await p.waitForSelector("#gscbox .gchart"); assert.match(await p.textContent("#gscbox"), /The 28 days before/);
+  // The biggest competitors, from the area map: why, the plan, and a study saved by the phone.
+  await p.waitForSelector("[data-br]");
+  const br = await p.$$eval("[data-br]", (xs) => xs.map((x) => x.textContent)); assert.ok(br.length >= 1 && /You track it/.test(br[0]) && /See what they do/.test(br[0]), br[0]);
+  await p.click("[data-br] summary"); await p.waitForSelector("[data-br][open] [data-br-study]"); await p.locator("#gscbox .gchart").scrollIntoViewIfNeeded();
   const box = await p.locator("#gscbox .gchart").boundingBox(); await p.mouse.move(box.x + box.width / 2, box.y + 60); await p.waitForSelector(".gtip:not([hidden])"); assert.match(await p.textContent(".gtip"), /before/);
   await p.$eval("#gscbox", (e) => e.scrollIntoView()); await shot(p, "ext-gsc", { fullPage: true });
   for (const n of ["7", "90", "365"]) { await p.click(`[data-gsn="${n}"]`); await p.waitForSelector(`[data-gsn="${n}"][aria-pressed="true"]`); }

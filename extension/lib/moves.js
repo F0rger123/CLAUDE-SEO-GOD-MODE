@@ -96,7 +96,7 @@ function keywordMoves(rows, keywords, at) {
  * watch: what the site watch (lib/watch.js) found wrong right now, if anything.
  */
 export function movesFor(d) {
-  const { site, scan = null, trend = [], area = null, kwpos = [], ai = null, biz = {}, watch = null, gsc = null, rivals = null, updates = null, now = Date.now() } = d;
+  const { site, scan = null, trend = [], area = null, kwpos = [], ai = null, biz = {}, watch = null, gsc = null, rivals = null, updates = null, suggest = null, now = Date.now() } = d;
   upgradeArea(area);
   const out = [], add = (kind, key, weight, title, why, how = "") => out.push({ id: `${site.origin}|${key}`, origin: site.origin, site: site.name, kind, weight, title, why, how });
   const age = (t) => (t ? (now - Date.parse(t)) / DAY : Infinity), at = (t) => String(t || "").slice(0, 10);
@@ -106,6 +106,8 @@ export function movesFor(d) {
 
   // ---- Google Search Console and competitors
   for (const m of [...gscMoves(gsc), ...rivalMoves({ rivals, area, now })]) add(m.kind, m.key, m.weight, m.title, m.why, m.how);
+  if (suggest?.length) add("do", "suggest:" + suggest.map((x) => x.name).sort().join(",").toLowerCase(), 62, suggest.length === 1 ? "Is this your biggest competitor?" : "Are these your biggest competitors?",
+    suggest.map((x) => `${x.name} (${(x.why[0] || "shows up in the same searches").replace(/^[AS](?=bove|hows)/, (c) => c.toLowerCase())})`).join(", ") + ".", "Open Competitors: track the right ones to be told when they change something, and mark the rest as not a competitor.");
   // ---- a client's report for last month, once Google's numbers for it are in
   const today = new Date(now).toISOString().slice(0, 10), dom = +today.slice(8);
   if (site.role === "client" && dom >= 4 && dom <= 18) {

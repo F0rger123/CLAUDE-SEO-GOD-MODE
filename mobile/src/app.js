@@ -41,7 +41,8 @@ import { sameDomain } from "./lib/compete.js";
 import { auditHtml, auditPrompt, bindAudit, bindBizEditor, bizEditor } from "./lib/businessview.js";
 import { drawMap, geocode } from "./lib/map.js";
 import { bindGsc, connectHtml, gscHtml, makeGsc } from "./lib/gsc.js";
-import { logMoves, lookAtRivals, rivalsDue, rivalsOf } from "./lib/rivals.js";
+import { keepSaid, logMoves, lookAtRivals, rivalsDue, rivalsOf } from "./lib/rivals.js";
+import { askAbout, beatPrompt, bigRivals, bigRivalsHtml, studyRival } from "./lib/bigrivals.js";
 import { monthData, monthsWith, reportFile, reportForm, reportPdf } from "./lib/clientreport.js";
 import { areaMark, DONE, hideMove, keepWas, LATER, movesFor, movesHtml, freshMoves, newsLine, scanMark, visibleMoves } from "./lib/moves.js";
 import { areaSummary, keepTowns, mentionAt, scanArea, suggestSearches, townNames } from "./lib/localscan.js";
@@ -518,7 +519,9 @@ const bindOpen = () => { document.querySelectorAll("[data-open]").forEach((b) =>
 
 // ------------------------------------------------------------------ next moves (lib/moves.js): what changed, what to do
 const hiddenMoves = () => { try { return JSON.parse(localStorage.getItem("sgm.moves") || "{}"); } catch { return {}; } };
-const allMoves = (o) => { const s = S.sites.get(o); return s ? movesFor({ site: s, scan: scanOf(o), trend: trend(o), area: S.data.get("area:" + o), kwpos: kwpos(o), ai: S.data.get("ai:" + o), biz: bizInfo(o), watch: S.watch?.[o], gsc: S.data.get("gsc:" + o), rivals: S.data.get("rivals:" + o), updates: googleUpdates() }) : []; };
+const allMoves = (o) => { const s = S.sites.get(o); return s ? movesFor({ site: s, scan: scanOf(o), trend: trend(o), area: S.data.get("area:" + o), kwpos: kwpos(o), ai: S.data.get("ai:" + o), biz: bizInfo(o), watch: S.watch?.[o], gsc: S.data.get("gsc:" + o), rivals: S.data.get("rivals:" + o), updates: googleUpdates(), suggest: askAbout(biggest(o), competitorsOf(o)) }) : []; };
+/** The biggest competitors of one of your businesses, from its area map, its audit and the ones you track. */
+const biggest = (o) => bigRivals({ origin: o, area: S.data.get("area:" + o), audit: S.data.get("baudit:" + o), tracked: competitorsOf(o), not: S.data.get("rivals:" + o)?.not || [], own: owned().filter((x) => x.origin !== o).flatMap((x) => [x.origin, x.name]) });
 /** Google's ranking updates, read from its status page twice a day. */
 const googleUpdates = () => { try { return JSON.parse(localStorage.getItem("sgm.updates") || "null"); } catch { return null; } };
 async function refreshUpdates() { const was = googleUpdates(), u = await readUpdates(was); if (u && u !== was) localStorage.setItem("sgm.updates", JSON.stringify(u)); }
@@ -555,7 +558,7 @@ async function refreshRivals() {
     const k = "rivals:" + s.origin, was = S.data.get(k) || null, watched = rivalsOf(s.origin, competitorsOf(s.origin), S.data.get("area:" + s.origin), S.data.get("baudit:" + s.origin)), list = rivalsDue(watched, was);
     if (!list.length) continue;
     const got = await lookAtRivals(list, was, { watched });
-    if (got && S.sites.has(s.origin)) { S.data.set(k, got); await putData([k]); }
+    if (got && S.sites.has(s.origin)) { S.data.set(k, { ...got, ...keepSaid(S.data.get(k)) }); await putData([k]); }
   }
 }
 /** Write down what happened to each business, for the monthly report. */
@@ -1030,11 +1033,45 @@ function siteKeywords(s, o) {
 }
 
 function siteCompetitors(s, o) {
-  const rivals = competitorsOf(o), linked = linkedTo(o);
-  return `${rivals.length ? compareTable(s, rivals) : `<p class="lede">No competitors linked yet. Add the businesses you compete with to see who's ahead.</p>`}
+  const rivals = competitorsOf(o), linked = linkedTo(o), big = ["mine", "client"].includes(s.role) ? biggest(o) : [];
+  return `${bigRivalsHtml(big, rivalBase(o), (x) => rivalCtx(o, x), { canStudy: canSearch(), busy: S.studying?.of === o ? S.studying.text : null, open: S.studying?.of === o ? S.studying.x : S.brOpen || null })}
+    ${big.length ? `<h2 class="sec">Tracked <small>${rivals.length}</small></h2>` : ""}${rivals.length ? compareTable(s, rivals) : `<p class="lede">No competitors linked yet. Add the businesses you compete with to see who's ahead.</p>`}
     <div class="btns">${canSearch() ? `<button id="findcomp" class="primary needsweb">Find competitors automatically</button>` : ""}<button id="addcomp"${canSearch() ? "" : ` class="primary"`}>Add a competitor</button>${rivals.length ? `<button id="gocompare">Rankings and map</button>` : ""}</div>
     ${pickable(o).length ? `<div class="btns stack"><button id="areapick">Pick competitors from the area scan (${pickable(o).length})</button></div>` : ""}
     ${linked.length ? `<h2 class="sec">Linked sites <small>${linked.length}</small></h2><div class="tlist">${linked.map(card).join("")}</div>` : ""}`;
+}
+
+const rivalBase = (o) => ({ area: S.data.get("area:" + o), audit: S.data.get("baudit:" + o), scan: scanOf(o) });
+const rivalCtx = (o, x) => ({ theirs: x.origin ? scanOf(x.origin) : null, study: x.origin ? S.data.get("rivals:" + o)?.study?.[x.origin] || null : null });
+/** Change what's saved about a business's competitors (what you decided, what was studied). */
+async function saveRivals(o, change) { const k = "rivals:" + o; S.data.set(k, { list: {}, ...(S.data.get(k) || {}), ...change(S.data.get(k) || {}) }); await putData([k]); }
+/** Read one competitor's pages and the websites that link to it, next to yours. */
+async function studyCompetitor(o, x) {
+  if (S.studying) return;
+  const reveal = (why) => { if (!why) return; haptic("warn"); say(why); };
+  const b = bizInfo(o), s = S.sites.get(o), area = S.data.get("area:" + o), say = (t) => { if (S.studying) S.studying.text = t; const el = $("brprog"); if (el) el.lastChild.textContent = t; jobNotice({ text: t }); };
+  S.studying = { of: o, x: x.origin, text: "Starting…" }; S.brOpen = x.origin; render();
+  await keepRunning(`Looking at ${x.name}`, "Keeps going in the background. This goes away when it's done.");
+  try {
+    await withBrowser(`Looking at ${x.name}`, async (job) => {
+      const town = b.locations?.[0] || area?.home?.label || "";
+      const st = await stoppable(studyRival({ name: x.name, origin: x.origin, town }, { name: b.name || s.name, origin: o, town }, { onProgress: say,
+        search: job.guard(async (qs) => { const got = await searchGoogle(qs, readGoogle, say, reveal); return qs.map((q) => ({ q, serp: got.find((g) => g.q === q)?.serp ?? null })); }) }), job);
+      if (!st.pages && !st.links) throw new Error(`Couldn't read ${hostOf(x.origin)} or Google. Try again later.`);
+      if (!S.sites.has(o)) return;
+      await saveRivals(o, (r) => ({ study: { ...(r.study || {}), [x.origin]: st } }));
+      toast(`${x.name}: done`);
+    });
+  } catch (e) { fail(e); }
+  finally { S.studying = null; stopKeepRunning(); render(); }
+}
+function bindBigRivals(o) {
+  const big = biggest(o), s = S.sites.get(o), each = (k, fn) => document.querySelectorAll(`[data-br-${k}]`).forEach((b) => (b.onclick = () => { const x = big[+b.getAttribute(`data-br-${k}`)]; if (x) fn(x); }));
+  document.querySelectorAll("[data-br]").forEach((d) => (d.ontoggle = () => { if (d.open) S.brOpen = d.dataset.br; else if (S.brOpen === d.dataset.br) S.brOpen = null; }));
+  each("study", (x) => studyCompetitor(o, x));
+  each("track", (x) => trackRival(o, x.origin, x.name).then(() => render()).catch(fail));
+  each("copy", (x) => copy(beatPrompt({ name: s.name, origin: o }, x, rivalBase(o), rivalCtx(o, x)), "Plan copied"));
+  each("not", async (x) => { await saveRivals(o, (r) => ({ not: [...new Set([...(r.not || []), ...(x.origin ? [x.origin] : []), x.name])] })).catch(fail); toast(`${x.name} won't be suggested again`); render(); });
 }
 
 function siteSettings(s, o) {
@@ -1059,6 +1096,7 @@ function bindSite(s, o) {
   on("planarea", () => planArea(s, o));
   on("sitearea", () => findCompetitors(o));
   on("findcomp", () => findCompetitors(o));
+  if (S.stab === "competitors") bindBigRivals(o);
   on("areapick", () => areaPicker(o, S.data.get("area:" + o)));
   on("monthly", () => monthSheet(s));
   if (S.stab === "google") bindGsc($("view"), (p) => { S.gscUi = { ...S.gscUi, ...p }; const y = scrollY; render(); scrollTo(0, y); });
@@ -2147,7 +2185,7 @@ function render() {
   $("pill").style.setProperty("--tab", TABS.indexOf(S.tab));
   // Redrawing the same screen keeps what you typed, the sections you opened and where you were scrolled.
   const v = $("view"), keep = screenKey() === lastScreen ? { typed: [...v.querySelectorAll("[data-typed][id]")].map((i) => [i.id, i.value]),
-    open: [...v.querySelectorAll("details[open] > summary")].map((x) => x.firstChild?.textContent.trim()), tab: v.querySelector('[data-batab][aria-selected="true"]')?.dataset.batab, y: scrollY } : null;
+    open: [...v.querySelectorAll("details[open] > summary")].map(foldName), tab: v.querySelector('[data-batab][aria-selected="true"]')?.dataset.batab, y: scrollY } : null;
   const after = () => { if (keep) restore(keep); animateScreen(); paintBusy(); };
   if (S.tab === "compare") renderCompare();
   else if (S.tab === "prospect") renderProspect();
@@ -2156,10 +2194,12 @@ function render() {
   else renderSites();
   after();
 }
+/** What a fold is called: its bold name, or its first words (not the count after them). */
+const foldName = (x) => (x.querySelector("b")?.textContent || x.firstChild?.textContent || "").trim();
 function restore(k) {
   const v = $("view");
   for (const [id, val] of k.typed) { const el = v.querySelector("#" + CSS.escape(id)); if (el && el.value !== val) { el.value = val; el.dataset.typed = "1"; } }
-  v.querySelectorAll("details > summary").forEach((x) => { if (k.open.includes(x.firstChild?.textContent.trim())) x.parentElement.open = true; });
+  v.querySelectorAll("details > summary").forEach((x) => { if (k.open.includes(foldName(x))) x.parentElement.open = true; });
   if (k.tab) v.querySelector(`[data-batab="${k.tab}"][aria-selected="false"]`)?.click(); // the part of the audit you were reading
   if (k.tab || Math.abs(scrollY - k.y) > 2) scrollTo(0, k.y);
 }

@@ -10,6 +10,8 @@ When you press **Scan**, the extension reads the page you're viewing and request
 
 Page speed is measured from the site itself: the extension looks at the homepage it already loaded (how big it is, scripts and stylesheets that hold up the page, and whether lower images load only when needed). No outside speed service is contacted.
 
+**See what they do (only when you press it, in both apps):** it reads the page lists (sitemaps) of that competitor and of your site, searches Google four times for their name and web address and yours, and opens up to ten of the pages found to check for a link. Nothing about you is sent to those pages.
+
 **Compete view (only when you use it):** it reads the Google search results page or Google Maps page you have open (what's on screen), loads the web pages ranking there to compare them with yours, and sends the keyword you type to Google autocomplete (`suggestqueries.google.com`) for keyword ideas. It never runs Google searches by itself.
 
 **Site watch (every 6 hours, for your own and clients' websites; off in Settings or Account):** the extension or the phone opens each homepage and robots.txt to see that the site is up and Google may read it. When a site doesn't answer, it also opens an empty Google page (gstatic.com) to see whether the internet works at all. Nothing is sent anywhere else.

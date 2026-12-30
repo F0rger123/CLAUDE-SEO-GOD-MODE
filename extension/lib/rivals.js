@@ -78,6 +78,8 @@ export function rivalsDue(rivals, saved, now = Date.now()) {
   return rivals.filter((r) => { const x = saved?.list?.[r.origin], t = x && (x.t || saved.t); return !t || now - Date.parse(t) > RIVALS_EVERY; });
 }
 
+/** What you decided and what was studied (bigrivals.js) is saved in the same record and outlives each look. */
+export const keepSaid = (x) => ({ ...(x?.study ? { study: x.study } : {}), ...(x?.not ? { not: x.not } : {}) });
 /**
  * Look at these competitors (rivals: [{ origin, name }]). watched: all of them, also the ones this device may not read:
  * what is known about those stays. Returns what to save, or null when nothing could be read (offline).
@@ -86,7 +88,7 @@ export async function lookAtRivals(rivals, saved = null, { alive = () => true, w
   const keep = new Set(watched.map((r) => r.origin)), at = Date.now();
   const list = Object.fromEntries(Object.entries(saved?.list || {}).filter(([o]) => keep.has(o)).map(([o, x]) => [o, x.t || !saved.t ? x : { ...x, t: saved.t }])), todo = rivals.slice(0, MAX_RIVALS);
   await Promise.all([0, 1, 2].map(async () => { while (todo.length && alive()) { const r = todo.shift(), was = list[r.origin] || null; list[r.origin] = await lookAt(r, was).catch(() => was || { name: r.name, events: [] }); } }));
-  return Object.values(list).some((x) => Date.parse(x.t) >= at) ? { t: new Date().toISOString(), list } : null;
+  return Object.values(list).some((x) => Date.parse(x.t) >= at) ? { ...keepSaid(saved), t: new Date().toISOString(), list } : null;
 }
 
 const listOf = (xs, n = 3) => (xs.length > n ? `${xs.slice(0, n).join(", ")} and ${xs.length - n} more` : xs.length < 2 ? xs.join("") : xs.slice(0, -1).join(", ") + " and " + xs.at(-1));

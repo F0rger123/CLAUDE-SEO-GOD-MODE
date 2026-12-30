@@ -73,6 +73,8 @@ Add any website and it's scanned straight away. Every whole-site scan of a track
 
 **Google Search Console:** connect it once under **Settings > Google Search Console** (steps in [CONNECT.md](../docs/CONNECT.md)). Each business and client then shows clicks, times shown, click rate and average spot with charts, the searches and pages behind them, and whether its main pages are in Google. Real drops become alerts; small ups and downs stay quiet.
 
+**Your biggest competitors:** opening a business in Track lists them with the reason for each, where they're ahead and what to do. **See what they do** compares their pages with yours and looks for websites that link to them and not to you (it needs access to all sites, and searches Google four times in a background tab).
+
 **Competitor news:** every 3 days it checks the competitors of each business for new pages, a new homepage title or a new website, and tells you.
 
 **Monthly report:** press **Monthly report** on a business to save a PDF or web page for any month: clicks, rankings, website health, wins, what competitors did and next steps, with your name and a note.

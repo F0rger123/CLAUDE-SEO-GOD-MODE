@@ -19,6 +19,7 @@ import { techBlock, techProfile } from "./lib/tech.js";
 import { breakdown, OFF_PAGE } from "./lib/breakdown.js";
 import * as T from "./lib/track.js";
 import * as K from "./lib/kwcheck.js";
+import { beatPrompt, bigRivals, bigRivalsHtml, studyRival } from "./lib/bigrivals.js";
 import * as U from "./lib/update.js";
 import { cloud } from "./lib/sync.js";
 import { newCode } from "./lib/cloud.js";
@@ -655,7 +656,7 @@ async function compareBlock(s, list) {
   v.cmp = { s, rivals, byCheck, me };
   const theirs = rows.filter(({ x }) => x.origin !== s.origin).map(({ p }) => p?.overall).filter((n) => n != null);
   const ahead = me?.overall != null && theirs.length && theirs.every((n) => n <= me.overall);
-  return `<h2 class="sec">You vs competitors <small>${rivals.length}</small></h2>
+  return `${await bigRivalsBlock(s, list)}<h2 class="sec">You vs competitors <small>${rivals.length}</small></h2>
     ${ahead ? `<p class="verdict">${esc(s.name)} scores ${me.overall}, at or above every tracked competitor (best of theirs ${Math.max(...theirs)}). ${OFF_PAGE}</p>` : ""}
     ${rivals.length ? `<table class="mini"><tr><th>Site</th><th>Overall</th><th>SEO</th><th>AEO</th><th>GEO</th></tr>${rows.map(({ x, p }) => `<tr class="${x.origin === s.origin ? "me" : ""}"><td>${esc(x.name)}</td>${x.origin === s.origin ? `<td>${p?.overall ?? "–"}</td><td>${p?.seo ?? "–"}</td><td>${p?.aeo ?? "–"}</td><td>${p?.geo ?? "–"}</td>` : cell(p?.overall, me?.overall) + cell(p?.seo, me?.seo) + cell(p?.aeo, me?.aeo) + cell(p?.geo, me?.geo)}</tr>`).join("")}</table>
       ${hist.some((h) => h.length) ? chart : ""}
@@ -665,6 +666,40 @@ async function compareBlock(s, list) {
       <div class="btns stack"><button id="rescangroup" class="run">Rescan ${esc(s.name)} and ${rivals.length} competitor${rivals.length === 1 ? "" : "s"}</button></div>`
     : `<p class="lede">No competitors linked yet. Add one, or use “+ Track” on a Google results page in Compete.</p>`}
     <div class="btns"><button id="addcomp">Add a competitor</button></div>`;
+}
+
+/** The biggest competitors, from the area map, the business audit and the ones you track, with a plan for each. */
+async function bigRivalsBlock(s, list) {
+  const o = s.origin, d = await chrome.storage.local.get(["area:" + o, "baudit:" + o, "binfo:" + o, "rivals:" + o]), tracked = T.competitorsOf(o, list), said = d["rivals:" + o] || {};
+  const big = bigRivals({ origin: o, area: d["area:" + o], audit: d["baudit:" + o], tracked, not: said.not || [], own: list.filter((x) => T.isOwned(x) && x.origin !== o).flatMap((x) => [x.origin, x.name]) });
+  const last = async (x) => (x ? (await history(x + "/", "site")).list[0] || null : null), scans = Object.fromEntries(await Promise.all(big.filter((x) => x.origin).map(async (x) => [x.origin, await last(x.origin)])));
+  const base = { area: d["area:" + o], audit: d["baudit:" + o], scan: await last(o) }, ctx = (x) => ({ theirs: scans[x.origin] || null, study: said.study?.[x.origin] || null });
+  v.big = { o, big, base, ctx, biz: d["binfo:" + o] || {} };
+  return bigRivalsHtml(big, base, ctx, { busy: v.studying?.of === o ? v.studying.text : null, open: v.brOpen || null });
+}
+function bindBigRivals(el, s) {
+  const b = v.big; if (!b || b.o !== s.origin) return;
+  const each = (k, fn) => el.querySelectorAll(`[data-br-${k}]`).forEach((x) => (x.onclick = () => { const r = b.big[+x.getAttribute(`data-br-${k}`)]; if (r) fn(r); }));
+  const again = () => { if (v.detail === s.origin && document.body.dataset.mode === "track") renderSiteDetail(s.origin); };
+  const save = async (change) => { const k = "rivals:" + s.origin, was = (await chrome.storage.local.get(k))[k] || {}; await chrome.storage.local.set({ [k]: { list: {}, ...was, ...change(was) } }); };
+  el.querySelectorAll("[data-br]").forEach((d) => (d.ontoggle = () => { if (d.open) v.brOpen = d.dataset.br; else if (v.brOpen === d.dataset.br) v.brOpen = null; }));
+  each("copy", (x) => ui.copy(beatPrompt({ name: s.name, origin: s.origin }, x, b.base, b.ctx(x)), "Plan copied"));
+  each("track", async (x) => { await T.trackSite(x.origin, x.name, "competitor", s.origin); ui.toast(`Tracking ${x.name} as a competitor`); again(); });
+  each("not", async (x) => { await save((r) => ({ not: [...new Set([...(r.not || []), ...(x.origin ? [x.origin] : []), x.name])] })); ui.toast(`${x.name} won't be suggested again`); again(); });
+  each("study", async (x) => {
+    if (v.studying) return;
+    // The pages that link to them are on any website, so reading them needs access to all sites.
+    if (!(await access(["https://*/*", "http://*/*"], "Reading their pages and the websites that link to them needs access to all sites. Press the button again and choose Allow."))) return;
+    const say = (t) => { if (v.studying) v.studying.text = t; const p = $("brprog"); if (p) p.lastChild.textContent = t; };
+    v.studying = { of: s.origin, text: "Starting…" }; v.brOpen = x.origin; again();
+    try {
+      const town = locationsOf(b.biz)[0] || b.base.area?.home?.label || "";
+      const st = await studyRival({ name: x.name, origin: x.origin, town }, { name: b.biz.name || s.name, origin: s.origin, town }, { onProgress: say, search: async (qs) => { const { results } = await K.googleSearch(qs, { onProgress: say }); return qs.map((q) => results.find((r) => r.q === q) || { q, serp: null }); } });
+      if (!st.pages && !st.links) throw new Error(`Couldn't read ${hostOf(x.origin)} or Google. Try again later.`);
+      await save((r) => ({ study: { ...(r.study || {}), [x.origin]: st } })); ui.toast(`${x.name}: done`);
+    } catch (e) { ui.toast(String(e.message || e)); }
+    finally { v.studying = null; again(); }
+  });
 }
 
 function comparePrompt(c) {
@@ -727,6 +762,7 @@ async function renderSiteDetail(origin) {
   const rg = $("rescangroup"); if (rg) rg.onclick = () => rescan([origin, ...T.competitorsOf(origin, list).map((r) => r.origin)]);
   const cc = $("cmpcopy"); if (cc) cc.onclick = () => ui.copy(comparePrompt(v.cmp), "Fix prompt copied");
   const ac = $("addcomp"); if (ac) ac.onclick = () => startWizard({ role: "competitor", of: origin, back: origin });
+  bindBigRivals(el, s);
   $("opensite").onclick = () => chrome.tabs.create({ url: origin + "/" });
   $("kwadd").onsubmit = async (e) => { e.preventDefault(); await T.setKeywords(origin, [...s.keywords, ...$("kwnew").value.split(",")]); renderSiteDetail(origin); };
   $("removesite").onclick = () => confirmRemove($("removebox"), origin, s.name, () => { v.detail = null; renderTrack(ui); });

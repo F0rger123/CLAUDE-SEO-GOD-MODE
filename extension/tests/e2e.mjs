@@ -540,7 +540,8 @@ for (const b of [badBase, goodBase, lookBase, rival]) await phone.route(b + "/**
 // New businesses set themselves up (scan + business audit); most steps here test other things, so that waits until the end.
 await phone.addInitScript(() => { window.sgmTestNoAutoSetup = true; });
 await phone.addInitScript(({ mine, rival }) => { const serp = (q, rest) => ({ kind: "serp", query: q, readAt: new Date().toISOString(), paa: [], related: [], local: [], ...rest });
-  const google = (q) => /site:/.test(q) ? serp(q, { organic: [{ position: 1, url: "https://www.yelp.com/biz/hi-roofing-york", title: "Hi Roofing - York, PA - Yelp", snippet: "Roofing. Call (717) 555-0199." }] })
+  const google = (q) => (/^"Keystone/.test(q) || q.startsWith(`"${new URL(rival).hostname}`)) && /-site:/.test(q) ? serp(q, { organic: [{ position: 1, url: "https://chamber.example/members/keystone", title: "Keystone Ridge Roofing - York Chamber member", snippet: "" }] })
+    : /site:/.test(q) ? serp(q, { organic: [{ position: 1, url: "https://www.yelp.com/biz/hi-roofing-york", title: "Hi Roofing - York, PA - Yelp", snippet: "Roofing. Call (717) 555-0199." }] })
     : /^Hi Roofing/.test(q) ? serp(q, { organic: [], business: { name: "Hi Roofing", category: "Roofing contractor", rating: 3.9, reviews: 14, phone: "(717) 555-0100", hasHours: false, claimed: false, photos: 0 },
         local: [{ name: "Keystone Ridge Roofing", rating: 4.9, reviews: 212 }, { name: "Keystone Roofers", rating: 4.6, reviews: 87 }] })
     : /^roofing contractor/.test(q) ? serp(q, { organic: [{ position: 1, url: rival + "/", title: "Keystone Ridge Roofing: Roof Repair & Replacement, York PA", snippet: "" }], local: [{ name: "Keystone Ridge Roofing", rating: 4.9, reviews: 212 }] })
@@ -847,6 +848,20 @@ await phone.click("#fmap");
 await phone.waitForSelector(".heatlbl");
 assert.match(await phone.$eval("#view", (e) => e.textContent), /Where you show up/);
 assert.match(await phone.$eval("#view", (e) => e.textContent), /Your area/);
+// Biggest competitors: picked by themselves, with why, what they do that you don't, and where their links come from.
+await phone.route("https://chamber.example/**", (r) => r.fulfill({ status: 200, headers: { "access-control-allow-origin": "*", "content-type": "text/html" }, body: `<html><body><h1>Members</h1><p>Keystone Ridge Roofing <a href="${rival}/">Website</a></p></body></html>` }));
+await phone.click('#mode [data-tab="sites"]'); await phone.click(`[data-open="${badBase}"]`); await phone.click('[data-stab="competitors"]');
+await phone.waitForSelector(`[data-br="${rival}"]`);
+assert.match(await phone.$eval("#view", (e) => e.textContent), /Your biggest competitors.*(Above you|Shows up) in \d+/s);
+await phone.click(`[data-br="${rival}"] summary`); await phone.click(`[data-br="${rival}"] [data-br-study]`);
+await phone.waitForFunction(() => /Links and listings they have/.test(document.getElementById("view").textContent), null, { timeout: 60000 }).catch(async (e) => { throw new Error((await phone.evaluate(() => [...document.querySelectorAll("#notice, #toast, #view")].map((x) => x.id + ": " + x.textContent.slice(0, 700)).join("\n"))) + e); });
+const brText = await phone.$eval(`[data-br="${rival}"]`, (e) => (e.querySelectorAll("details").forEach((d) => (d.open = true)), e.textContent));
+assert.match(brText, /chamber\.example\s*Links to them.*Join or sponsor/s, brText); assert.match(brText, /Google reviews: 212/);
+await phone.waitForTimeout(600); await phone.screenshot({ path: path.join(repo, "assets", "mobile-competitors.png") });
+await phone.click(`[data-br="Penn Roof Pros"] summary`); await phone.click(`[data-br="Penn Roof Pros"] [data-br-not]`);
+await phone.waitForFunction(() => !document.querySelector('[data-br="Penn Roof Pros"]'));
+await phone.click('#mode [data-tab="compare"]');
+await phone.waitForSelector(".heatlbl").catch(() => {});
 // The ranking plan prompt is built from the area scan.
 assert.match(await phone.evaluate(async () => { const { areaPrompt } = await import("./lib/prompts.js"); const db = await new Promise((r) => { const q = indexedDB.open("sgm", 1); q.onsuccess = () => r(q.result); });
   // Saved one record per key ("d:" + key).

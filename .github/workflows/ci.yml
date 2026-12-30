@@ -62,6 +62,7 @@ jobs:
           node extension/tests/watch.test.mjs
           node extension/tests/keep.test.mjs
           node extension/tests/sync.test.mjs
+          node extension/tests/bigrivals.test.mjs
           node extension/tests/gsc.test.mjs
       - name: Install Playwright Chromium
         run: |

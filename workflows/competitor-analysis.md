@@ -40,6 +40,8 @@ Do not crawl competitor sites in full. 60 pages shows architecture and templates
 
 - **Keyword/content gaps**: services or questions they cover that the client does not (and the client really offers).
 - **Proof gaps**: client has better proof (more reviews, longer history) but does not show it.
+- **Backlink gap (free)**: search for each competitor's name with its town and for its web address (WebSearch, never automated Google pages), plus its suppliers' dealer lists, local chambers, associations and news. Put the page addresses in a file and run `python scripts/links/link_gap.py --you <client> --rival <competitor> --pages urls.txt`. It opens each page and reports which really link to them and not to the client. Pages that refuse robots (many chambers, BBB, Yelp) are listed to check by hand. Report "found", never "all". Never copy self-made pages on free site builders or bought links: they are link spam.
+- **Same address or phone as the client?** Then it may be the owner's other business, not a competitor. Ask before comparing, and check both aren't fighting for one Google profile.
 - **Backlink opportunities**: associations, suppliers, local organizations linking to competitors that the client could also earn.
 - **Positioning**: what the client can credibly claim that competitors do not.
 
