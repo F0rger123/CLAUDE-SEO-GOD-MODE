@@ -75,6 +75,8 @@ def main():
     url_issues = []
     for e in entries[: a.check_limit]:
         r = common.fetch(e["loc"])
+        if r["status"] is None:  # no answer once can be a hiccup: only twice counts
+            r = common.fetch(e["loc"])
         issue = None
         if r["status"] is None:
             issue = f"error: {r['error']}"

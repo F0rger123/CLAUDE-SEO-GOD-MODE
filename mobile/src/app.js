@@ -164,6 +164,9 @@ async function flush() {
 }
 
 /** Fetch everything changed since the last sync. */
+/** Same value? The server gives keys back in another order. */
+const same = (a, b) => { const j = (v) => JSON.stringify(v ?? null, (_, x) => (x && typeof x === "object" && !Array.isArray(x) ? Object.fromEntries(Object.entries(x).sort(([p], [q]) => (p < q ? -1 : 1))) : x)); return j(a) === j(b); };
+const siteSame = (a, b) => !!a && a.name === b.name && a.role === b.role && (a.competitorOf || null) === (b.competitorOf || null) && same(a.keywords || [], b.keywords || []);
 async function pull({ quiet = true } = {}) {
   // Already syncing: go again right after, so a change saved meanwhile isn't left waiting.
   if (S.busy) { S.again = true; return; }
@@ -176,13 +179,23 @@ async function pull({ quiet = true } = {}) {
   try {
     // Fetch first, send after: readings made on two devices are put together before either is sent.
     const sites = await cloud.changes("sites", S.cursor.sites);
-    for (const r of sites) if (!S.pending.sites[r.origin]) r.deleted_at ? S.sites.delete(r.origin) : S.sites.set(r.origin, siteFromRow(r));
+    // This phone's own changes come back too: they are not news, so the screen isn't drawn again for them.
+    let news = 0;
+    for (const r of sites) {
+      if (S.pending.sites[r.origin]) continue;
+      if (r.deleted_at) { if (S.sites.delete(r.origin)) news++; continue; }
+      const s = siteFromRow(r); if (!siteSame(S.sites.get(r.origin), s)) { S.sites.set(r.origin, s); news++; }
+    }
     if (sites.length) S.cursor.sites = sites[sites.length - 1].updated_at;
     const data = await cloud.changes("site_data", S.cursor.data);
     for (const r of data) {
-      if (!S.pending.keys.includes(r.key)) { r.deleted_at || r.value == null ? S.data.delete(r.key) : S.data.set(r.key, r.value); continue; }
-      // Changed on both: scores and positions keep both devices' readings; anything else, this phone's change is next.
-      const both = r.deleted_at ? null : mergeReadings(r.key, S.data.get(r.key), r.value);
+      const mine = S.data.get(r.key), gone = r.deleted_at || r.value == null, stamp = (x) => String(x?.page?.scannedAt || x?.t || x?.at || "");
+      if (gone ? mine == null : same(mine, r.value)) continue;
+      news++;
+      // Changed on both: scores and positions keep both devices' readings, anything else the newer one.
+      if (S.pending.keys.includes(r.key) && !gone && stamp(r.value) && stamp(r.value) > stamp(mine) && !Array.isArray(r.value)) S.pending.keys = S.pending.keys.filter((k) => k !== r.key);
+      if (!S.pending.keys.includes(r.key)) { gone ? S.data.delete(r.key) : S.data.set(r.key, r.value); continue; }
+      const both = gone ? null : mergeReadings(r.key, mine, r.value);
       if (both) { S.data.set(r.key, both); ver.set(r.key, (ver.get(r.key) || 0) + 1); }
     }
     if (data.length) S.cursor.data = data[data.length - 1].updated_at;
@@ -190,8 +203,8 @@ async function pull({ quiet = true } = {}) {
     await flush();
     S.lastSync = Date.now(); S.error = null;
     await saveCache();
-    if (sites.length || data.length) updateWidget();
-    if (sites.length || data.length || !quiet) quiet ? softRender() : render();
+    if (news) updateWidget();
+    if (news || !quiet) quiet ? softRender() : render();
   } catch (e) {
     S.error = e.notReady ? "notready" : e.paused ? "paused" : String(e.message || e);
     if (e.paused) S.pausedAt = Date.now();
@@ -2134,7 +2147,7 @@ function render() {
   $("pill").style.setProperty("--tab", TABS.indexOf(S.tab));
   // Redrawing the same screen keeps what you typed, the sections you opened and where you were scrolled.
   const v = $("view"), keep = screenKey() === lastScreen ? { typed: [...v.querySelectorAll("[data-typed][id]")].map((i) => [i.id, i.value]),
-    open: [...v.querySelectorAll("details[open] > summary")].map((x) => x.firstChild?.textContent.trim()), y: scrollY } : null;
+    open: [...v.querySelectorAll("details[open] > summary")].map((x) => x.firstChild?.textContent.trim()), tab: v.querySelector('[data-batab][aria-selected="true"]')?.dataset.batab, y: scrollY } : null;
   const after = () => { if (keep) restore(keep); animateScreen(); paintBusy(); };
   if (S.tab === "compare") renderCompare();
   else if (S.tab === "prospect") renderProspect();
@@ -2147,7 +2160,8 @@ function restore(k) {
   const v = $("view");
   for (const [id, val] of k.typed) { const el = v.querySelector("#" + CSS.escape(id)); if (el && el.value !== val) { el.value = val; el.dataset.typed = "1"; } }
   v.querySelectorAll("details > summary").forEach((x) => { if (k.open.includes(x.firstChild?.textContent.trim())) x.parentElement.open = true; });
-  if (Math.abs(scrollY - k.y) > 2) scrollTo(0, k.y);
+  if (k.tab) v.querySelector(`[data-batab="${k.tab}"][aria-selected="false"]`)?.click(); // the part of the audit you were reading
+  if (k.tab || Math.abs(scrollY - k.y) > 2) scrollTo(0, k.y);
 }
 /** A redraw nobody asked for (sync, a lookup finishing): waits while you're typing in a field, until you leave it. */
 function softRender() {

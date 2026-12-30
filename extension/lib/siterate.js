@@ -371,7 +371,8 @@ export async function rateSite(siteUrl, { maxPages = 30, onProgress = () => {}, 
   if (entries.some((e) => !sameSite(e.loc, sitemap))) problems.push("URL(s) on a different host than the sitemap");
   if (entries.length !== new Set(entries.map((e) => e.loc)).size) problems.push("duplicate URL(s) in sitemap");
   const urlIssues = (await pLimit(entries.slice(0, 60), 4, async (e) => {
-    const r = await get(e.loc);
+    let r = await get(e.loc);
+    if (r.status == null) { cache.delete(e.loc); r = await get(e.loc); } // no answer once can be a hiccup: only twice counts
     if (r.status == null) return { url: e.loc, issue: "error" };
     if (r.chain.length > 1) return { url: e.loc, issue: "redirects" };
     if (r.status !== 200) return { url: e.loc, issue: `status ${r.status}` };

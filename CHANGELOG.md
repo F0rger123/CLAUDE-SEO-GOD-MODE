@@ -1,5 +1,10 @@
 # Changelog
 
+## 2.15.1 (2026-12-30): one slow page load no longer counts as a sitemap problem
+
+- **Phone app**: a sync in the background no longer redraws the screen for the phone's own changes, so an open confirmation stays open, and a redraw keeps the audit tab you were reading. The newer of two versions wins here too.
+- A page in the sitemap that doesn't answer is asked once more before the rating calls the sitemap unclean.
+
 ## 2.15.0 (2026-12-30): rankings against real businesses, area scans that set themselves up, and a Google update watcher
 
 - **Rankings count businesses only**: forums, articles, videos, directories and national stores no longer take a place in the list. Each result that was skipped is shown with the reason, and Google's own position stays visible next to it. Old area maps are recounted; old and new counts are never compared as a rise or a drop.
