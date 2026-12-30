@@ -13,10 +13,10 @@ Everything to paste into the Chrome Web Store Developer Dashboard. Upload file: 
 ```
 Find out why a site isn't showing up in Google or AI answers, fix it, and prove it worked. 100% free: no account, no paid tier, no upsell.
 
-SEO God Mode rates a whole site (it crawls up to 30 pages and scores 39 checks) or the page you're on (78 checks), and adds 8 tools: a Google result preview, share preview, heading outline, schema inspector, AI-crawler access table, links and images tables, and quick links. After each scan it writes a short plain-English summary: how the site is doing, the biggest wins, and what you should set up.
+SEO God Mode rates a whole site (it crawls up to 30 pages and scores 39 checks) or the page you're on (75 checks), and adds 8 tools: a Google result preview, share preview, heading outline, schema inspector, AI-crawler access table, links and images tables, and quick links. After each scan it writes a short plain-English summary: how the site is doing, the biggest wins, and what you should set up.
 
 • SEO: title, meta description, headings, canonical, indexing, robots.txt, sitemap, real 404s, HTTPS, image alt text, social share tags, load speed in your visit.
-• AEO (answer engines): whether Google can quote the page, question-style headings, a direct answer near the top, FAQ content that matches its schema, and content that's readable without JavaScript.
+• AEO (answer engines): whether Google can quote the page, whether it answers customer questions, a direct answer near the top, and content that's readable without JavaScript.
 • GEO (AI search): whether ChatGPT, Perplexity and Claude search crawlers can reach the page, business details, profile links, location, contact details, sources, author and date.
 
 What you get:

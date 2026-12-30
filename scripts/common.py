@@ -389,13 +389,13 @@ class Robots:
 
     @classmethod
     def from_response(cls, r: dict) -> "Robots":
-        # 4xx: no restrictions. 5xx: Google treats the site as fully disallowed for a while.
+        # 4xx except 429: no restrictions. 429 and 5xx: Google stops crawling (after 12 hours it uses its last good copy).
         # No answer at all (network error, timeout): unknown. Crawl as if allowed, and don't score the bot rules.
         if r["status"] is None:
             rb = cls("")
             rb.unknown = True
             return rb
-        if 400 <= r["status"] < 500:
+        if 400 <= r["status"] < 500 and r["status"] != 429:
             return cls("")
         if r["status"] != 200:
             return cls("User-agent: *\nDisallow: /")

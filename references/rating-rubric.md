@@ -1,4 +1,4 @@
-# Rating rubric v2.1 (scripts/rate_site.py)
+# Rating rubric v2.2 (scripts/rate_site.py)
 
 Published so every score is explainable and repeatable. Each check earns `ratio × weight` points. A score is points earned ÷ points possible × 100, counted only over checks that could be measured. UNKNOWN checks are left out; they are never scored as a pass or a fail.
 
@@ -20,14 +20,14 @@ Published so every score is explainable and repeatable. Each check earns `ratio 
 | | Canonical tag on every page | 2 | share |
 | | No broken or redirected internal links | 3 | −10% per broken or redirecting target |
 | | Server-rendered content | 2 | pages not flagged as JS-only |
-| On-page | Titles 25–60 chars and unique | 7 | in-range share × uniqueness |
-| | Meta descriptions 70–170 chars | 4 | share |
-| | Exactly one H1 | 4 | share |
-| | Logical heading order | 2 | no skipped levels, including a page that starts at H3 |
+| On-page | Titles descriptive and unique | 7 | share with 10+ characters × uniqueness (length over 60 is only noted: Google sets no limit) |
+| | Meta descriptions present and unique | 4 | share with 50+ characters that no other page repeats |
+| | Clear main heading (H1) | 4 | share with a non-empty H1 |
+| | Heading order | 0 | reported for accessibility; Google says order doesn't matter for Search |
 | | Image alt attributes | 3 | share of images |
 | | Viewport + html lang | 3 | share |
 | | Social cards (og:title, og:description, og:image) | 2 | share |
-| Content | 250+ words on indexable pages | 8 | share (INFERRED: length isn't quality) |
+| Content | Short pages (under 250 words) | 0 | listed to look at; Google has no word-count target |
 | | 2+ internal inlinks | 4 | share, excluding the homepage |
 | | HTML response < 1 s | 3 | share |
 | Structured data | Organization/LocalBusiness on homepage | 5 | JSON-LD types |
@@ -40,10 +40,10 @@ Published so every score is explainable and repeatable. Each check earns `ratio 
 | Check | Weight | How measured |
 |---|---|---|
 | Snippet eligibility (no noindex/nosnippet/max-snippet:0) | 25 | observed blockers |
-| Question-style headings | 20 | pages with at least one question H2/H3 (INFERRED) |
-| Direct answer near the top (25–90 word opener) | 20 | opening paragraph length (INFERRED heuristic) |
-| FAQ content; FAQ schema matches visible text | 15 | 1.0 matching FAQ schema; 0.5 schema with a mismatch; 0.6 three or more question headings without schema |
-| Scannable structure (2+ H2 sections) | 10 | share (INFERRED) |
+| Question-style headings | 5 | pages with at least one question H2/H3 (INFERRED: a readability habit) |
+| Direct answer near the top (25–90 word opener) | 5 | opening paragraph length (INFERRED: a readability habit) |
+| Answers customer questions (FAQ) | 10 | 1.0 with three or more question headings, or FAQ schema that matches the page; 0.5 when the schema doesn't match |
+| Scannable structure (2+ H2 sections) | 5 | share (INFERRED: a readability habit) |
 | Content in raw HTML | 10 | not JS-only |
 
 ## GEO (generative AI search readiness)
@@ -69,6 +69,7 @@ Rankings, clicks, impressions, queries, index status, backlinks, brand mentions,
 
 ## Changelog
 
+- **v2.2 (December 2026, after checking every rule against Google's documentation):** stopped scoring what Google says it doesn't use: title and description length, exactly one H1, heading order, word count and FAQ markup (FAQ results ended in May 2026). Answer-format habits (question headings, short opener, H2 sections) went from half of AEO to a quarter, because Google says AI features need no special format. A robots.txt that answers 429 now counts as blocked, as Google treats it. Scores from v2.1 and v2.2 can't be compared: rescan once to get a new starting point.
 - **v2.1:** added two local-business checks to GEO: the business schema's phone matches the homepage (NAP), and opening hours are declared.
 - **v2.0:** added canonical host, soft 404, canonical tag, contact details, og:description, start-of-page heading skips, estimated performance, fix kits, and potential score. Rebalanced GEO (Bing 10→5, contact details 5).
 - **v1.0:** initial rubric.

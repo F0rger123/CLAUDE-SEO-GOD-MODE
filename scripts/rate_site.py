@@ -32,7 +32,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import common  # noqa: E402
 
 S = Path(__file__).resolve().parent
-RUBRIC_VERSION = "2.1"
+RUBRIC_VERSION = "2.2"
 PHONE_RE = re.compile(r"(?<![\w+])(?:\+?1[\s.-]?)?\(?\d{3}\)?[\s.-]?\d{3}[\s.-]?\d{4}\b")
 SEARCH_BOTS = {  # robots token -> user-agent string used for the live CDN/WAF probe
     "Googlebot": "Mozilla/5.0 (compatible; Googlebot/2.1; +http://www.google.com/bot.html)",
@@ -225,7 +225,8 @@ def main():
     rb = common.Robots.fetch(site)
     # robots.txt didn't answer at all: what it allows is unknown, not "blocked".
     c.add("crawl", "Homepage crawlable by Googlebot and Bingbot", None if rb.unknown else 1.0 if rb.can_fetch("Googlebot", site) and rb.can_fetch("Bingbot", site) else 0.0, 6,
-          f"robots.txt HTTP {robots.get('status')}" + (" (couldn't be fetched, so unknown)" if rb.unknown else ""), "Remove robots.txt rules that block Googlebot/Bingbot from the homepage.", impact="High")
+          f"robots.txt HTTP {robots.get('status')}" + (" (couldn't be fetched, so unknown)" if rb.unknown else ""), "Make robots.txt answer 200 or 404: while it returns 429 or 5xx, Google stops crawling the site." if robots.get("status") == 429 or (robots.get("status") or 0) >= 500 else
+          "Remove robots.txt rules that block Googlebot/Bingbot from the homepage.", impact="High")
     c.add("crawl", "HTTPS", 1.0 if site.startswith("https://") else 0.0, 3, site, "Serve the whole site over HTTPS and 301 http to https.", impact="High")
     variants = {"http://" + host + "/"}
     variants.add(("https://" + host[4:] if host.startswith("www.") else "https://www." + host) + "/")
@@ -249,7 +250,7 @@ def main():
     bad200 = failing(reached, lambda p: p["status"] == 200)
     c.add("crawl", "Pages return 200", share(reached, lambda p: p["status"] == 200), 5,
           f"{len(reached) - len(bad200)}/{len(reached)} crawled URLs returned 200{eg(bad200)}",
-          "Fix or 301-redirect URLs that return 4xx/5xx, and update links pointing to them.", impact="High", pages=bad200)
+          "Fix pages that return 5xx. For removed pages, 301 only to a close replacement; otherwise leave the 404/410 and remove links and sitemap entries. Never send them all to the homepage.", impact="High", pages=bad200)
     notidx = failing(pages, lambda p: p.get("indexable"))
     c.add("crawl", "Pages are indexable", share(pages, lambda p: p.get("indexable")), 6,
           f"{len(idx)}/{len(pages)} HTML pages indexable{eg(notidx)}", "Remove unintended noindex tags and make canonicals self-referencing.",
@@ -257,7 +258,7 @@ def main():
     bogus = common.fetch(common.normalize_url(f"/zz-{secrets.token_hex(5)}-not-a-page", site), timeout=15)
     c.add("crawl", "Missing pages return a real 404", None if bogus["status"] is None else 1.0 if bogus["status"] in (404, 410) else 0.0, 3,
           "the test address didn't answer, so unknown" if bogus["status"] is None else f"random URL returned HTTP {bogus['status']}" + (" (soft 404)" if bogus["status"] == 200 else ""),
-          "Make unknown URLs return HTTP 404/410 instead of 200, so junk URLs don't get indexed.", impact="Medium")
+          "Make unknown URLs return HTTP 404/410 instead of 200, so Google doesn't waste crawling on them.", impact="Medium")
     nocanon = failing(pages, lambda p: p.get("canonical"))
     c.add("crawl", "Canonical tag on every page", share(pages, lambda p: p.get("canonical")), 2,
           f"{len(pages) - len(nocanon)}/{len(pages)} pages{eg(nocanon)}", "Add a self-referencing <link rel=canonical> to every indexable page.",
@@ -273,36 +274,40 @@ def main():
           "Server-render or prerender main content; many crawlers and AI bots don't run JavaScript.", impact="High", pages=js)
 
     # ================================================================ SEO: on-page
-    title_ok = lambda p: 25 <= len(p.get("title", "")) <= 60
+    # Google sets no length limit for titles or descriptions (it cuts them to fit the screen), so length is only noted.
+    title_ok = lambda p: len(p.get("title", "").strip()) >= 10
     titles = [p.get("title", "").lower() for p in pages if p.get("title")]
     dup_titles = {t for t in titles if titles.count(t) > 1}
     uniq = len(set(titles)) / max(1, len(pages))
     bad = failing(pages, title_ok)
-    c.add("onpage", "Titles 25–60 chars and unique", (share(pages, title_ok) or 0) * uniq, 7,
-          f"{len(pages) - len(bad)}/{len(pages)} in range; {len(dup_titles)} duplicated{eg(bad)}",
-          "Give every page a unique, descriptive title of ~50–60 characters: topic first, brand last.", impact="High", pages=bad)
+    c.add("onpage", "Titles descriptive and unique", (share(pages, title_ok) or 0) * uniq, 7,
+          f"{len(pages) - len(bad)}/{len(pages)} descriptive; {len(dup_titles)} duplicated; {sum(1 for p in pages if len(p.get('title', '')) > 60)} may be cut off in results (over 60 characters, not scored){eg(bad)}",
+          "Give every page its own descriptive title: topic first, brand last. Long titles may be cut off, so put the important words first.", impact="High", pages=bad)
     if bad:
         kits.append({"title": "Titles to rewrite (current → length)", "lang": "text",
                      "body": "\n".join(f"{path_of(p['url'])}  [{len(p.get('title', ''))} chars]  {p.get('title', '') or '(missing)'}"
                                        for p in pages if not title_ok(p))[:3000]})
-    desc_ok = lambda p: 70 <= len(p.get("meta_description", "")) <= 170
+    descs = [p.get("meta_description", "").strip().lower() for p in pages]
+    desc_ok = lambda p: len(p.get("meta_description", "").strip()) >= 50 and descs.count(p["meta_description"].strip().lower()) == 1
     bad = failing(pages, desc_ok)
-    c.add("onpage", "Meta descriptions 70–170 chars", share(pages, desc_ok), 4,
-          f"{len(pages) - len(bad)}/{len(pages)} in range{eg(bad)}",
-          "Write a unique 120–160 character description per page: benefit, proof, call to action.", impact="Medium", pages=bad)
+    c.add("onpage", "Meta descriptions present and unique", share(pages, desc_ok), 4,
+          f"{len(pages) - len(bad)}/{len(pages)} pages{eg(bad)}",
+          "Write a unique description per page: benefit, proof, call to action. Google cuts long ones to fit, so lead with what matters.", impact="Medium", pages=bad)
     if bad:
         kits.append({"title": "Meta descriptions to rewrite (current → length)", "lang": "text",
                      "body": "\n".join(f"{path_of(p['url'])}  [{len(p.get('meta_description', ''))} chars]  {p.get('meta_description', '') or '(missing)'}"
                                        for p in pages if not desc_ok(p))[:3000]})
-    bad = failing(pages, lambda p: len(p.get("h1", [])) == 1)
-    c.add("onpage", "Exactly one H1", share(pages, lambda p: len(p.get("h1", [])) == 1), 4,
-          f"{len(pages) - len(bad)}/{len(pages)} pages{eg(bad)}", "Use one clear H1 per page that says what the page is about.",
+    h1_ok = lambda p: any(h.strip() for h in p.get("h1", []))
+    bad = failing(pages, h1_ok)
+    c.add("onpage", "Clear main heading (H1)", share(pages, h1_ok), 4,
+          f"{len(pages) - len(bad)}/{len(pages)} pages{eg(bad)}", "Give every page a clear main heading (H1) that says what the page is about.",
           impact="Medium", pages=bad)
     skips = [(path_of(p["url"]), skipped_levels(p.get("heading_levels", []))) for p in pages]
     bad = [u for u, s in skips if s]
-    c.add("onpage", "Logical heading order", share(skips, lambda x: not x[1]), 2,
+    # Google: heading order doesn't matter for Search. Screen readers do use it, so it is reported.
+    c.add("info", "Heading order (accessibility, not scored)", None, 0,
           (f"skips: " + "; ".join(f"{u} ({', '.join(sorted(set(s)))})" for u, s in skips if s)[:300]) if bad else "no skipped levels",
-          "Don't skip heading levels (H2 then H4); use headings as an outline.", impact="Low", pages=bad)
+          pages=bad)
     imgs = [i for p in pages for i in p.get("images", []) if i.get("src")]
     c.add("onpage", "Images have alt text", (sum(1 for i in imgs if i.get("alt") is not None) / len(imgs)) if imgs else 1.0, 3,
           f"{sum(1 for i in imgs if i.get('alt') is not None)}/{len(imgs)} images",
@@ -324,10 +329,10 @@ def main():
                              f'<meta property="og:url" content="{p0["url"]}">\n<meta name="twitter:card" content="summary_large_image">'})
 
     # ================================================================ SEO: content
+    # Google has no preferred word count: short pages are listed to look at, never scored.
     bad = failing(idx, lambda p: p.get("word_count", 0) >= 250)
-    c.add("content", "Pages have substantial text (250+ words)", share(idx, lambda p: p.get("word_count", 0) >= 250), 8,
-          f"{len(idx) - len(bad)}/{len(idx)} indexable pages{eg(bad)}", tag="INFERRED",
-          tip="Expand thin pages with specifics customers need (process, pricing factors, proof, FAQs) or merge them.", impact="Medium", pages=bad)
+    c.add("info", "Short pages to look at (not scored)", None, 0,
+          f"{len(bad)} indexable page(s) under 250 words{eg(bad)}. Google has no word-count target; add to a page only if a visitor would still have questions", tag="INFERRED", pages=bad)
     others = [p for p in idx if p["url"] != site]
     # With only a few pages crawled, most links point at pages that were never fetched, so a page's inlink count
     # is mostly missing data, not a site problem: report it as unknown instead of failing it.
@@ -387,23 +392,24 @@ def main():
           f"{len(blocked_pages)} page(s) with a snippet/index blocker", "Remove nosnippet / max-snippet:0 / noindex from pages you want quoted.", impact="High",
           pages=[path_of(u) for u in blocked_pages])
     bad = failing(rows, lambda r: r.get("question_headings", 0) >= 1)
-    c.add("aeo", "Question-style headings (what/how/why/cost…)", share(rows, lambda r: r.get("question_headings", 0) >= 1), 20,
+    c.add("aeo", "Question-style headings (what/how/why/cost…)", share(rows, lambda r: r.get("question_headings", 0) >= 1), 5,
           f"{len(rows) - len(bad)}/{len(rows)} pages{eg(bad)}", tag="INFERRED",
-          tip="Add the real questions customers ask as H2/H3 headings on key pages.", impact="Medium", pages=bad)
+          tip="Where customers really ask it, use the question as a heading and answer it right below. A readability habit: Google says AI features need no special format.", impact="Medium", pages=bad)
     lead_ok = lambda r: 25 <= r.get("lead_words", 0) <= 90
     bad = failing(rows, lead_ok)
-    c.add("aeo", "Direct answer near the top (25–90 word opener)", share(rows, lead_ok), 20,
+    c.add("aeo", "Direct answer near the top (25–90 word opener)", share(rows, lead_ok), 5,
           f"{len(rows) - len(bad)}/{len(rows)} pages{eg(bad)}", tag="INFERRED",
-          tip="Open key pages with a plain 1–3 sentence answer to the page's main question, then the detail.", impact="Medium", pages=bad)
+          tip="Open key pages with a plain 1–3 sentence answer to the page's main question, then the detail. It helps readers; Google asks for no special format.", impact="Medium", pages=bad)
     faq_bad = [f for f in ans["findings"] if "FAQPage question not in visible text" in f["finding"]]
     has_faq = "FAQPage" in all_types
-    c.add("aeo", "FAQ content (and FAQ schema matches visible text)", (1.0 if has_faq and not faq_bad else 0.5 if has_faq else
-          (0.6 if any(r.get("question_headings", 0) >= 3 for r in rows) else 0.0)), 15,
+    # The answers count, not the markup: Google shows no FAQ rich results any more (May 2026). Wrong markup still costs.
+    c.add("aeo", "Answers customer questions (FAQ; any FAQ schema matches the page)", (0.5 if has_faq and faq_bad else 1.0 if has_faq or
+          any(r.get("question_headings", 0) >= 3 for r in rows) else 0.0), 10,
           f"FAQPage schema: {'yes' if has_faq else 'no'}; mismatches: {len(faq_bad)}",
-          "Add an FAQ section with real customer questions; FAQ schema only if it matches the visible Q&A.", impact="Low")
+          "Answer real customer questions on the page. FAQPage schema is optional, earns no Google rich result, and must match the visible text.", impact="Low")
     two_h2 = lambda p: sum(1 for l in p.get("heading_levels", []) if l == 2) >= 2
     bad = failing(pages, two_h2)
-    c.add("aeo", "Scannable structure (2+ H2 sections)", share(pages, two_h2), 10,
+    c.add("aeo", "Scannable structure (2+ H2 sections)", share(pages, two_h2), 5,
           f"{len(pages) - len(bad)}/{len(pages)} pages{eg(bad)}", "Break long pages into sections with H2s, lists, and tables.",
           tag="INFERRED", impact="Low", pages=bad)
     c.add("aeo", "Content in raw HTML (no JS-only rendering)", share(pages, lambda p: not p.get("js_shell_suspect")), 10,
@@ -505,13 +511,14 @@ def main():
     potential = min(100, overall + round(sum(t.get("gain", 0) for t in tips[:5])))
     unknown = ["Rankings, clicks, impressions, and queries (needs Google Search Console)",
                "Whether pages are actually indexed (needs Search Console URL Inspection)",
+               "Whether Search Console > Settings > Search generative AI includes this site (it does by default; if switched off, the site can't appear in AI Overviews or AI Mode)",
                "Bing index coverage and Copilot/ChatGPT search traffic (needs Bing Webmaster Tools)",
                "Backlinks and brand mentions (needs a backlink data source)",
                "Whether AI assistants cite the site today (needs prompt checks or a tracker)",
                "Google Business Profile completeness (manual check)"]
     page_rows = [{"path": path_of(p["url"]), "title_len": len(p.get("title", "")), "desc_len": len(p.get("meta_description", "")),
                   "h1": len(p.get("h1", [])), "words": p.get("word_count", 0), "indexable": bool(p.get("indexable")),
-                  "schema": ", ".join(p.get("jsonld_types", [])[:4]), "issues": sum(1 for x in c.checks if path_of(p["url"]) in x["pages"])}
+                  "schema": ", ".join(p.get("jsonld_types", [])[:4]), "issues": sum(1 for x in c.checks if x["category"] != "info" and path_of(p["url"]) in x["pages"])}
                  for p in pages]
     result = {"site": site, "host": host, "date": common.today(), "rubric_version": RUBRIC_VERSION, "pages_rated": len(pages),
               "hit_page_limit": crawl["summary"]["hit_page_limit"],

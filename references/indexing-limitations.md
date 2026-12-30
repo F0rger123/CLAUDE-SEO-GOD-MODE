@@ -15,7 +15,7 @@ Read this before telling a client anything about "getting indexed".
 | Pages (coverage) report totals | **No** (API) | Read in UI or export manually |
 | Force or guarantee indexing | **Impossible** | Google decides based on quality, duplication, crawl demand |
 
-What actually drives Google indexing: the page is crawlable (200, not blocked, in raw HTML), linked internally from indexed pages, in a clean sitemap, unique and useful, not a duplicate of another page, and the site has enough quality and demand that Google wants to crawl it.
+What actually drives Google indexing: the page is crawlable (200, not blocked; Google renders JavaScript, other crawlers often don't), linked internally from indexed pages, in a clean sitemap, unique and useful, not a duplicate of another page, and the site has enough quality and demand that Google wants to crawl it.
 
 ## Bing and IndexNow engines
 

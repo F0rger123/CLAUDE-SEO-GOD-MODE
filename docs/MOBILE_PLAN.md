@@ -14,7 +14,7 @@ An Android app (APK) with the same black-and-white look as the extension:
 
 ## What stays on the computer
 
-- **Checking Google positions** stays in the Chrome extension. Google blocks automated searches from apps and servers and shows robot checks. The phone shows the positions the extension recorded.
+- **Checking Google positions** started in the Chrome extension only; since app 2.x the Android app can do it too, in a browser window on the phone. It is automated searching, which Google's policies don't allow without permission; Search Console gives your own positions without it.
 - **Hover cards on Google** are extension-only.
 
 ## How it fits together

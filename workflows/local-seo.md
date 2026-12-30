@@ -80,7 +80,7 @@ Priority: data aggregators and the platforms above first, then industry and loca
 
 ### Local links and mentions
 
-Sponsorships, local associations, supplier/manufacturer dealer locators, local news (projects, community work), partner businesses. Log ideas as recommendations.
+Sponsorships, local associations, supplier/manufacturer dealer locators, local news (projects, community work), partner businesses. Sponsor for the local exposure, and ask for `rel="sponsored"` on any link that comes with payment (Google's link spam policy). Log ideas as recommendations.
 
 ## Outputs
 

@@ -21,7 +21,7 @@ Neither tool has a public API; this is a manual step or done in a browser by Cla
 |---|---|
 | Homepage | `Organization` (or the LocalBusiness subtype), `WebSite` |
 | Contact / location page | LocalBusiness subtype with NAP, geo, hours, `areaServed` |
-| Service pages | `Service` (provider -> business `@id`), `BreadcrumbList`, `FAQPage` if visible FAQs |
+| Service pages | `Service` (provider -> business `@id`), `BreadcrumbList` (`FAQPage` is optional: no Google rich result) |
 | Blog posts | `Article`/`BlogPosting` with author, dates |
 | Projects | `BreadcrumbList`; images with good alt text |
 
@@ -45,7 +45,8 @@ The script lists missing facts on stderr. Do not invent values.
 ## Rules
 
 - Markup must describe content visible on the page. No hidden FAQs, no fake reviews.
-- No self-serving `Review`/`AggregateRating` markup for LocalBusiness/Organization about the business itself; Google ignores it for rich results.
+- No self-serving `Review`/`AggregateRating` markup for LocalBusiness/Organization about the business itself; Google ignores it for rich results. That includes embedded Google or Facebook review widgets the business controls.
+- No fake reviews and none with an undisclosed incentive. Don't mark up ratings collected from other sites.
 - Google stopped showing FAQ rich results in May 2026, for every site. FAQPage markup is still valid and helps machines read Q&A. Do not promise FAQ rich results.
 - One consistent business entity across pages.
 - Prefer the platform's SEO plugin output where it is correct (Yoast, Rank Math), and add only what is missing. Avoid duplicate conflicting entities from multiple plugins.

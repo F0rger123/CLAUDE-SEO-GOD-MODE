@@ -264,10 +264,10 @@ def main():
 
     p = sub.add_parser("performance")
     p.add_argument("--site", required=True)
-    p.add_argument("--dimensions", default="query", help="comma list: query,page,date,device,country,searchAppearance")
+    p.add_argument("--dimensions", default="query", help="comma list: query,page,date,device,country,searchAppearance,brandedClassification (not every property has the last one)")
     p.add_argument("--days", type=int, default=28)
     p.add_argument("--start"); p.add_argument("--end")
-    p.add_argument("--type", default="web", choices=["web", "image", "video", "news", "discover", "googleNews"])
+    p.add_argument("--type", default="web", choices=["web", "image", "video", "news", "discover", "googleNews", "webMultimodal"])
     p.add_argument("--scope", default="", choices=["", "generativeAi"], help="generativeAi: only Google's AI features (AI Overviews, AI Mode); no positions; data from 2026-05-18")
     p.add_argument("--filter", action="append", help="dim~operator~expr (operators: contains, equals, notContains, notEquals, includingRegex, excludingRegex)")
     p.add_argument("--limit", type=int, default=25000)
@@ -291,6 +291,8 @@ def main():
     p.set_defaults(fn=cmd_inspect)
 
     a = ap.parse_args()
+    if getattr(a, "scope", "") and "query" in [d.strip() for d in a.dimensions.split(",")]:
+        ap.error("Google doesn't break AI-feature numbers down by query: use page, country, device or date with --scope generativeAi")
     a.fn(a)
 
 

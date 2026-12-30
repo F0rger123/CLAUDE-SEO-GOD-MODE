@@ -11,6 +11,8 @@ import { SITE_CHECKS } from "./siterate.js";
 import { checkById } from "./rubric.js";
 import { gscMoves, lastMonth } from "./gsc.js";
 import { reviewsIn, rivalMoves } from "./rivals.js";
+import { upgradeArea } from "./localscan.js";
+import { settling } from "./gupdates.js";
 
 const DAY = 864e5;
 const listOf = (xs) => (xs.length < 2 ? xs.join("") : xs.slice(0, -1).join(", ") + " and " + xs[xs.length - 1]);
@@ -24,7 +26,7 @@ export const scanMark = (scan) => (scan?.scores ? { t: scan.page?.scannedAt || n
   checks: Object.fromEntries((scan.results || []).filter((r) => r.ratio != null).map((r) => [r.id, Math.round(r.ratio * 100) / 100])) } : null);
 
 /** What to remember of an area map: each town's spot, where it was read, and the searches it was for. */
-export const areaMark = (a) => (a?.towns ? { t: a.t, searches: a.searches || [a.keyword], ...reviewsIn(a),
+export const areaMark = (a) => (a?.towns ? { t: a.t, ...(a.biz ? { biz: 1 } : {}), searches: a.searches || [a.keyword], ...reviewsIn(a),
   towns: Object.fromEntries(a.towns.filter((t) => t.read).map((t) => [t.label, { rank: t.rank || null, src: t.src ? "google" : "maps", via: !!t.viaMaps, above: t.above || [] }])) } : null);
 
 /**
@@ -42,6 +44,8 @@ const sameSearches = (a, b) => { const k = (x) => [...(x || [])].map((s) => Stri
 export function townMoves(area, was = area?.was) {
   const out = { down: [], up: [] };
   if (!area?.towns || !was?.towns || !sameSearches(area.searches || [area.keyword], was.searches)) return out;
+  // Places used to count forums and directories too: a map counted that way can't be compared with one that doesn't.
+  if (!!area.biz !== !!was.biz && area.towns.some((t) => t.src)) return out;
   for (const t of area.towns) {
     const w = was.towns[t.label];
     if (!w || !t.read || w.src !== (t.src ? "google" : "maps")) continue;
@@ -74,11 +78,11 @@ export function checkMoves(scan, was = scan?.was) {
 }
 
 /** The newest and the one-before reading of each tracked keyword. */
-function keywordMoves(rows, keywords) {
+function keywordMoves(rows, keywords, at) {
   const out = [];
   for (const q of keywords || []) {
     const xs = (rows || []).filter((r) => r.q === q), now = xs.at(-1), then = xs.at(-2);
-    if (!now || !then) continue;
+    if (!now || !then || at - Date.parse(now.t) > 30 * 864e5) continue; // a month-old reading isn't news
     const a = then.pos ?? null, b = now.pos ?? null;
     if (a != null && a <= 10 && (b == null || b - a >= 3 || (a <= 3 && b > 3))) out.push({ q, from: a, to: b, t: now.t, down: true });
     else if (b != null && b <= 10 && (a == null || a - b >= 3 || (b <= 3 && a > 3))) out.push({ q, from: a, to: b, t: now.t, down: false });
@@ -92,7 +96,8 @@ function keywordMoves(rows, keywords) {
  * watch: what the site watch (lib/watch.js) found wrong right now, if anything.
  */
 export function movesFor(d) {
-  const { site, scan = null, trend = [], area = null, kwpos = [], ai = null, biz = {}, watch = null, gsc = null, rivals = null, now = Date.now() } = d;
+  const { site, scan = null, trend = [], area = null, kwpos = [], ai = null, biz = {}, watch = null, gsc = null, rivals = null, updates = null, now = Date.now() } = d;
+  upgradeArea(area);
   const out = [], add = (kind, key, weight, title, why, how = "") => out.push({ id: `${site.origin}|${key}`, origin: site.origin, site: site.name, kind, weight, title, why, how });
   const age = (t) => (t ? (now - Date.parse(t)) / DAY : Infinity), at = (t) => String(t || "").slice(0, 10);
   const day = (t) => new Date(t).toLocaleDateString("en-US", { month: "short", day: "numeric" });
@@ -145,7 +150,7 @@ export function movesFor(d) {
   }
 
   // ---- keywords checked one by one
-  const km = keywordMoves(kwpos, site.keywords), kd = km.filter((k) => k.down), ku = km.filter((k) => !k.down);
+  const km = keywordMoves(kwpos, site.keywords, now), kd = km.filter((k) => k.down), ku = km.filter((k) => !k.down);
   const kline = (k) => `“${k.q}” (${spot(k.from, "google")} to ${spot(k.to, "google")})`;
   if (kd.length) add("alert", `kw:${at(kd[0].t)}`, 85, `${kd.length === 1 ? "A keyword" : `${kd.length} keywords`} dropped`, `${some(kd.map(kline))}.`, "Open Keywords: it shows the page that ranks and what the ones above it do better.");
   if (ku.length) add("win", `kwup:${at(ku[0].t)}`, 35, `${ku.length === 1 ? "A keyword" : `${ku.length} keywords`} climbed`, `${some(ku.map(kline))}.`);
@@ -167,6 +172,15 @@ export function movesFor(d) {
   if (!scan) add("do", "scan", 75, "Scan the website", "It hasn't been rated yet, so there is nothing to compare or fix.", "Press Scan the site.");
   else if (age(scan.page?.scannedAt) > 30) add("do", `rescan:${at(scan.page?.scannedAt)}`, 42, "Rescan the website", `The last scan is ${Math.floor(age(scan.page.scannedAt))} days old, so anything that broke since isn't showing.`);
   if (area && age(area.t) > 30) add("do", `rearea:${at(area.t)}`, 41, "Scan the area again", `The map is ${Math.floor(age(area.t))} days old. A new one shows which towns moved.`);
+  // ---- a Google core update: said once, and next to every drop it could explain
+  const g = settling(updates, now);
+  if (g) {
+    const when = g.end ? `It finished ${day(g.end + "T12:00")}` : `It started ${day(g.start + "T12:00")} and is still rolling out`, name = g.name.replace(/^\w+ \d{4} /, "");
+    const ranks = out.filter((m) => m.kind === "alert" && /^(down|kw|gsc)/.test(m.id.split("|")[1]));
+    for (const m of ranks) m.how = `Google's ${name} may be behind this. ${when}: compare again ${g.until ? `after ${day(new Date(g.until))}` : "a week after it ends"} before changing pages. ${m.how}`;
+    add("do", `google:${g.name}:${g.end ? "done" : "on"}`, ranks.length ? 89 : 44, g.end ? `Google just finished its ${name}` : `Google is rolling out a ${name}`,
+      `${when}. Spots move for everyone during one${ranks.length ? ", so yours may too" : ""}.`, "Don't rewrite pages because of a drop this week. Keep adding real jobs, photos and reviews, and compare again a week after it ends.");
+  }
   return out.sort((a, b) => b.weight - a.weight);
 }
 
@@ -177,6 +191,17 @@ export const LATER = 7 * DAY, DONE = 60 * DAY;
 export const hideMove = (hidden, id, ms, now = Date.now()) => ({ ...Object.fromEntries(Object.entries(hidden || {}).filter(([, t]) => t > now)), [id]: now + ms });
 
 /** One line for a notification: what got worse first, else what got better, else null (nothing worth a buzz). */
+/**
+ * The moves that haven't been announced yet. told: { id: when it was last true } (or a list of ids). One that goes away
+ * and comes back within two weeks isn't news again. Returns { fresh, told }: save told.
+ */
+export function freshMoves(moves, told = null, now = Date.now()) {
+  const was = Array.isArray(told) ? Object.fromEntries(told.map((id) => [id, now])) : told || {};
+  const next = Object.fromEntries(Object.entries(was).filter(([, t]) => now - t < 14 * 864e5));
+  const fresh = moves.filter((m) => !(m.id in next));
+  for (const m of moves) next[m.id] = now;
+  return { fresh, told: next };
+}
 export function newsLine(moves) {
   const a = moves.filter((m) => m.kind === "alert"), c = moves.filter((m) => m.kind === "rival"), w = moves.filter((m) => m.kind === "win"), pick = a.length ? [...a, ...c] : c.length ? c : w;
   if (!pick.length) return null;

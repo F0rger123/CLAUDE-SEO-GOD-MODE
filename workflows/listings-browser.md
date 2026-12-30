@@ -15,7 +15,7 @@ For platforms with no usable API (Nextdoor, Bing Places, Apple Business Connect,
 2. **Apple Business Connect** (businessconnect.apple.com): claim the place card, set category, hours, phone, website (UTM `apple`), and logo; for a service-area business, set the service area instead of a street address.
 3. **Yelp for Business** (biz.yelp.com): claim, match name/phone/hours, set "Serves customers at their location", add services and photos. Never ask customers for Yelp reviews (Yelp forbids soliciting them).
 4. **Nextdoor** (business.nextdoor.com): claim the business page, match the details, add photos. Owner-approved neighborhood posts only, about real recent work.
-5. **Google Business Profile** (business.google.com): services with descriptions, weekly posts with a real job photo, and replies to every review that name the service and town naturally.
+5. **Google Business Profile** (business.google.com): services with descriptions, weekly posts with a real job photo, and replies to reviews where there is something useful to add (always to negative ones). Keep them personal and brief; don't insert services or towns for SEO.
 6. **Facebook / Instagram**: about info matching the profile, website link with UTM; posts via Buffer or a Meta connector if set up (`references/social-and-listings.md`).
 
 ## After

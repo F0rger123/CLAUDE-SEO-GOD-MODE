@@ -159,7 +159,7 @@ assert.equal(await bs.panel.$eval('#tabs [data-tab="prompt"]', (e) => e.textCont
 await noClaude(bs.panel, "site view");
 await bs.panel.click('#tabs button[data-tab="issues"]');
 const siteIssues = await bs.panel.$$eval("#tab-issues .issue .name", (els) => els.map((e) => e.textContent));
-for (const want of ["Titles 25–60 chars and unique", "AI search crawlers allowed in robots.txt", "No CDN/WAF blocking of AI crawler user-agents", "Pages return 200"]) assert.ok(siteIssues.includes(want), `site lists "${want}"`);
+for (const want of ["Titles descriptive and unique", "AI search crawlers allowed in robots.txt", "No CDN/WAF blocking of AI crawler user-agents", "Pages return 200"]) assert.ok(siteIssues.includes(want), `site lists "${want}"`);
 await bs.panel.click('#tab-issues .issue[data-id="site-200"] summary');
 assert.match(await bs.panel.$eval('#tab-issues .issue[data-id="site-200"] .pages', (e) => e.textContent), /\/missing\//);
 await bs.panel.click('#tab-issues .issue[data-id="site-200"] [data-copy]');
@@ -185,7 +185,7 @@ await noClaude(b.panel, "page view");
 
 await b.panel.click('#tabs button[data-tab="issues"]');
 const fixNames = await b.panel.$$eval("#tab-issues .issue .name", (els) => els.map((e) => e.textContent));
-for (const want of ["Title tag 25–60 characters", "Exactly one H1", "AI search crawlers allowed", "Business/organization schema", "Says what it is ('X is…')", "Canonical tag present", "Lists or tables", "Links to About and Contact"]) assert.ok(fixNames.includes(want), `bad lists "${want}"`);
+for (const want of ["Descriptive title", "AI search crawlers allowed", "Business/organization schema", "Says what it is ('X is…')", "Canonical tag present", "Lists or tables", "Links to About and Contact"]) assert.ok(fixNames.includes(want), `bad lists "${want}"`);
 const prompt = await b.panel.$eval("#tab-prompt pre", (e) => e.textContent);
 for (const t of ["serp", "outline", "schema", "crawlers", "links", "images", "facts", "quick"]) {
   await b.panel.click('#tabs button[data-tab="tools"]'); await b.panel.click(`[data-tool="${t}"]`);
@@ -816,11 +816,24 @@ assert.ok(sb.tables.data.some((r) => r.key === "baudit:" + goodBase), "new busin
 assert.match(await phone.$eval("#view", (e) => e.textContent), /Double-checked/);
 await phone.click(`[data-open="${badBase}"]`).catch(() => {});
 await phone.click('#mode [data-tab="sites"]'); await phone.click(`[data-open="${badBase}"]`);
+// A website above you is opened once: a shop without a local address isn't a rival business; an unreadable one still counts.
+assert.deepEqual(await phone.evaluate(async () => {
+  const { checkBusiness } = await import("./lib/realbiz.js"), real = window.fetch, text = "Permanent outdoor lights for every home. ".repeat(20);
+  const pages = { "https://shop.example/": `<script src="https://cdn.shopify.com/x.js"></script><p>${text} Free shipping. Add to cart.</p>`, "https://local.example/": `<p>${text} Call (717) 555-0100</p>`, "https://blog.example/": `<p>${text}</p>` };
+  window.fetch = async (u) => { u = String(u); if (!pages[u]) throw new Error("no such page"); const r = new Response(`<html><body>${pages[u]}</body></html>`, { headers: { "content-type": "text/html" } }); Object.defineProperty(r, "url", { value: u }); return r; };
+  try { return await Promise.all(["shop.example", "local.example", "blog.example", "gone.example"].map((h) => checkBusiness(h, { state: "PA" }))); } finally { window.fetch = real; }
+}), ["an online store", null, "a website with no phone or address", null]);
 // Find competitors automatically: the area scan searches Google Maps town by town, ranks you in each, and rates the
 // competitors in your line of work (an electrician in the results is left out).
 await phone.click('[data-stab="competitors"]');
 await phone.click("#findcomp");
-await phone.waitForSelector("#fgo"); await phone.fill("#fkw", "roofing contractor"); await phone.click("#fgo");
+await phone.waitForSelector("#fgo");
+// Everything is worked out: the form is folded away, and the town and searches are shown to confirm.
+assert.ok(await phone.$(".fsum"), "what the scan will use is shown: " + (await phone.$eval("#sheet", (e) => e.textContent)).slice(0, 400));
+assert.equal(await phone.$eval("#fedit", (e) => e.open), false, "nothing to fill in");
+await phone.screenshot({ path: path.join(os.tmpdir(), "sgm-area-form.png") });
+await phone.evaluate(() => (document.getElementById("fedit").open = true));
+await phone.fill("#fkw", "roofing contractor"); await phone.click("#fgo");
 await phone.waitForFunction(() => /around you|No competitors found|Couldn.t scan/.test(document.getElementById("sheettitle")?.textContent || ""), null, { timeout: 240000 });
 const areaText = await phone.$eval("#sheet", (e) => e.textContent);
 assert.match(areaText, /2 competitors around you.*Summit Roofers.*Penn Roof Pros/s, areaText.slice(0, 300));

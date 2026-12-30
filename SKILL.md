@@ -78,6 +78,7 @@ Client data never lives in this repository: `$SEO_CLIENTS_DIR` (default `~/seo-c
 | schema / JSON-LD | `workflows/schema.md` |
 | report | `workflows/reporting.md` |
 | recurring work | `workflows/recurring-maintenance.md` |
+| "did Google change anything?", Google algorithm or guideline updates | `workflows/google-updates.md` (`scripts/google_watch.py`) |
 
 MCP: if the `seo-god-mode` MCP server is connected, prefer its tools (`seo_*`, `gsc_*`, `bing_*`) over shelling out to scripts; they are the same code. Tool list: `docs/MCP.md`.
 

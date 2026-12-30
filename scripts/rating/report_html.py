@@ -145,7 +145,7 @@ footer {{ color:var(--muted); font-size:12px; text-align:center; margin-top:28px
 
 <section class="panel"><h2>Page by page</h2><div class="tablewrap"><table>
 <tr><th>Page</th><th>Title</th><th>Desc.</th><th>H1</th><th>Words</th><th>Indexable</th><th>Schema</th><th>Issues</th></tr>{pages}</table></div>
-<p class="meta">Title target 25–60 characters, description 70–170, exactly one H1. Red = outside target.</p></section>
+<p class="meta">Titles over about 60 characters and descriptions over about 160 may be cut off in results; that is not scored. Red = missing or very short.</p></section>
 
 <section class="panel"><details class="more"><summary>All {len(r['checks'])} checks</summary><div class="tablewrap"><table>
 <tr><th></th><th>Area</th><th>Check</th><th>Score</th><th>Evidence</th><th>Detail</th></tr>{checks}</table></div></details></section>

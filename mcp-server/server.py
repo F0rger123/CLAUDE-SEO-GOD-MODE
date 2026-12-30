@@ -165,7 +165,7 @@ def seo_rate_site(site: str, max_pages: int = 30) -> str:
     """Rate any website from its URL: Overall, SEO, AEO and GEO scores out of 100 with grades, top fixes with point
     gains and affected pages, what's working, and what can't be known without account access. No credentials needed.
     Rubric: references/rating-rubric.md."""
-    host = (site.split("//")[-1].split("/")[0] or "site").lower()
+    host = (site.split("//")[-1].split("/")[0] or "site").lower().replace(":", "_")  # Windows allows no ":" in a folder name
     out = Path(tempfile.gettempdir()) / f"rating-{host}-{common.today()}"
     args = [site, "--max-pages", str(max_pages), "--out", str(out)]
     text = _run("rate_site.py", *args, timeout=1800)
@@ -231,9 +231,9 @@ def seo_ai_answer_check(site: str, urls: list[str] | None = None, client: str = 
     with tempfile.TemporaryDirectory() as d:
         args = ["--site", site, "--out", d] + (["--urls", *urls] if urls else []) + \
                (["--client", client] if client else []) + (["--queries", gsc_query_page_csv] if gsc_query_page_csv else [])
-        _run("ai_answer/answer_check.py", *args)
+        log = _run("ai_answer/answer_check.py", *args)
         md = Path(d) / "answer-check.md"
-        return _cap(md.read_text(encoding="utf-8")) if md.exists() else "ERROR: no output"
+        return _cap(md.read_text(encoding="utf-8")) if md.exists() else f"ERROR: no report was made.\n{log}"
 
 
 # ------------------------------------------------------------------ Google Search Console (official API)

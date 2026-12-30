@@ -18,11 +18,14 @@ const SCANS = /^sitescans:(https?:\/\/.+)$/;
 const synced = (k) => k === "tracked" || DATA.test(k) || SCANS.test(k);
 // Values this worker just wrote from the cloud, so saving them doesn't send them straight back.
 const applying = new Map();
-const json = (v) => JSON.stringify(v ?? null);
+// Chrome gives saved objects back with their keys in another order, so they are compared with sorted keys.
+const json = (v) => JSON.stringify(v ?? null, (_, x) => (x && typeof x === "object" && !Array.isArray(x) ? Object.fromEntries(Object.entries(x).sort(([a], [b]) => (a < b ? -1 : 1))) : x));
+// When a value was made: a scan, an area map, an audit. Business details have no date.
+const stamp = (x) => String(x?.page?.scannedAt || x?.t || x?.at || "");
 // What changed here and isn't on the server yet: sites by origin, and keys with how many times each changed. Kept in
 // storage too, so a change made offline (or just before Chrome closes) is still sent later.
 const queue = { sites: new Map(), keys: new Map() };
-let timer = null, loaded = null, line = Promise.resolve();
+let timer = null, loaded = null, joining = false, line = Promise.resolve();
 const load = () => (loaded ||= chrome.storage.local.get("syncDirty").then(({ syncDirty: d }) => {
   for (const [o, x] of d?.sites || []) if (!queue.sites.has(o)) queue.sites.set(o, x);
   for (const k of d?.keys || []) if (!queue.keys.has(k)) queue.keys.set(k, 1);
@@ -104,7 +107,12 @@ export async function pull() {
     const map = new Map(tracked.map((x) => [x.origin, x]));
     const added = new Set(phoneAdded);
     for (const r of sites) {
-      if (queue.sites.has(r.origin)) continue; // changed here too and not sent yet: this device's change is next
+      if (queue.sites.has(r.origin)) { // changed here too and not sent yet: this device's change is next
+        const mine = map.get(r.origin);
+        // Sync was just turned on: neither side has seen the other, so the keywords of both are kept.
+        if (joining && mine && !r.deleted_at) { const both = { ...mine, keywords: [...new Set([...(mine.keywords || []), ...(r.keywords || [])])] }; map.set(r.origin, both); queue.sites.set(r.origin, { site: both }); }
+        continue;
+      }
       if (r.deleted_at) { map.delete(r.origin); added.delete(r.origin); continue; }
       if (!map.has(r.origin)) added.add(r.origin);
       map.set(r.origin, { ...map.get(r.origin), ...siteFromRow(r) });
@@ -123,13 +131,16 @@ export async function pull() {
       const k = "sitescans:" + m[1];
       const list = (await chrome.storage.local.get(k))[k] || [];
       if (list.some((x) => x.id === r.value.id)) continue;
-      await write(k, [r.value, ...list].sort((a, b) => String(b.id).localeCompare(String(a.id))).slice(0, 26));
+      const base = (await chrome.storage.local.get("baseline:" + k))["baseline:" + k];
+      // The newest ones, and always the scan marked "before" (lib/proof.js).
+      await write(k, [r.value, ...list].sort((a, b) => String(b.id).localeCompare(String(a.id))).filter((x, i) => i < 25 || x.id === base));
     } else if (DATA.test(r.key)) {
       if (!queue.keys.has(r.key)) await write(r.key, r.deleted_at ? null : r.value);
-      // Changed on both: scores and positions keep both devices' readings; anything else, this device's change is next.
+      // Changed on both: scores and positions keep both devices' readings, anything else the newer one.
       else if (!r.deleted_at) {
-        const both = mergeReadings(r.key, (await chrome.storage.local.get(r.key))[r.key], r.value);
+        const mine = (await chrome.storage.local.get(r.key))[r.key], both = mergeReadings(r.key, mine, r.value);
         if (both) { await write(r.key, both); touch(r.key); }
+        else if (stamp(r.value) && stamp(r.value) > stamp(mine)) { await write(r.key, r.value); queue.keys.delete(r.key); }
       }
     }
     // The phone says hello when it pairs, so the pairing steps can show it worked.
@@ -155,7 +166,8 @@ async function syncOnce({ force = false } = {}) {
 export async function startSync() {
   await chrome.storage.local.remove(["syncState", "phoneSeen"]);
   await pushAll();
-  const r = await syncNow({ force: true });
+  joining = true;
+  const r = await syncNow({ force: true }).finally(() => { joining = false; });
   if (r.ok) await chrome.alarms.create("sync", { periodInMinutes: 1 });
   return r;
 }

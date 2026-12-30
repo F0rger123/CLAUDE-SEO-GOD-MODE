@@ -77,11 +77,16 @@ public class SgmWatch extends JobService {
             String origin = s.getString("origin"), name = s.optString("name", origin);
             JSONObject was = state.optJSONObject(origin);
             String[] r = check(origin);
-            if (r != null && !r[0].equals("cert")) {
+            if (r != null && r != UNKNOWN && !r[0].equals("cert")) {
                 // Once more after half a minute: a hiccup isn't news. No answer at all only counts if the internet works.
                 Thread.sleep(30_000);
                 r = check(origin);
-                if (r != null && r[0].equals("down") && !online()) { if (was != null) next.put(origin, was); continue; }
+                if (r != null && (r[0].equals("down") || r[0].equals("ssl")) && !online()) r = UNKNOWN;
+            }
+            // Can't tell: what was known stands, for three days at most.
+            if (r == UNKNOWN) {
+                if (was != null && System.currentTimeMillis() - was.optLong("at") < 3 * 86_400_000L) next.put(origin, was);
+                continue;
             }
             JSONObject now = new JSONObject().put("at", System.currentTimeMillis());
             if (r != null) {
@@ -92,11 +97,16 @@ public class SgmWatch extends JobService {
                 tell(origin, name + " is fine again", "The homepage opens and Google can list it.", i);
             }
             next.put(origin, now);
+            // Saved after each site, so a check that Android cuts short doesn't say the same thing again next time.
+            state.put(origin, now);
+            p.edit().putString("state", state.toString()).apply();
         }
         if (!stopped) p.edit().putString("state", next.toString()).apply();
     }
 
-    /** { problem, what it means, headline } or null when the homepage is fine. */
+    private static final String[] UNKNOWN = { "unknown", "", "" };
+
+    /** { problem, what it means, headline }, null when the homepage is fine, or UNKNOWN. */
     private String[] check(String origin) {
         HttpURLConnection c = null;
         try {
@@ -107,7 +117,7 @@ public class SgmWatch extends JobService {
             int code = c.getResponseCode();
             if (code >= 500 || code == 404 || code == 410)
                 return new String[] { "error", "The homepage answers with error " + code + ", so visitors and Google can't open it. Check the hosting.", "the website is showing an error" };
-            if (code >= 400) return null; // 401, 403, 429: the site turns away automatic visits, which says nothing about people
+            if (code >= 400) return UNKNOWN; // 401, 403, 429: the site turns away automatic visits, which says nothing about people
             String header = c.getHeaderField("X-Robots-Tag");
             if ((header != null && !OTHER_BOT.matcher(header).find() && NOINDEX.matcher(header).find()) || hidden(head(c.getInputStream())))
                 return new String[] { "noindex", "The homepage tells Google not to list it (noindex). Turn that off, or it drops out of search.", "hidden from Google" };

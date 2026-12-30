@@ -43,8 +43,10 @@ import { drawMap, geocode } from "./lib/map.js";
 import { bindGsc, connectHtml, gscHtml, makeGsc } from "./lib/gsc.js";
 import { logMoves, lookAtRivals, rivalsDue, rivalsOf } from "./lib/rivals.js";
 import { monthData, monthsWith, reportFile, reportForm, reportPdf } from "./lib/clientreport.js";
-import { areaMark, DONE, hideMove, keepWas, LATER, movesFor, movesHtml, newsLine, scanMark, visibleMoves } from "./lib/moves.js";
-import { areaSummary, mentionAt, scanArea, suggestSearches, townNames } from "./lib/localscan.js";
+import { areaMark, DONE, hideMove, keepWas, LATER, movesFor, movesHtml, freshMoves, newsLine, scanMark, visibleMoves } from "./lib/moves.js";
+import { areaSummary, keepTowns, mentionAt, scanArea, suggestSearches, townNames } from "./lib/localscan.js";
+import { checkBusiness } from "./lib/realbiz.js";
+import { readUpdates } from "./lib/gupdates.js";
 import { placeFromEntity, scoreMapHtml, showScoreMap, withArea } from "./lib/scoremap.js";
 
 installNativeFetch([SB_URL]);
@@ -503,7 +505,10 @@ const bindOpen = () => { document.querySelectorAll("[data-open]").forEach((b) =>
 
 // ------------------------------------------------------------------ next moves (lib/moves.js): what changed, what to do
 const hiddenMoves = () => { try { return JSON.parse(localStorage.getItem("sgm.moves") || "{}"); } catch { return {}; } };
-const allMoves = (o) => { const s = S.sites.get(o); return s ? movesFor({ site: s, scan: scanOf(o), trend: trend(o), area: S.data.get("area:" + o), kwpos: kwpos(o), ai: S.data.get("ai:" + o), biz: bizInfo(o), watch: S.watch?.[o], gsc: S.data.get("gsc:" + o), rivals: S.data.get("rivals:" + o) }) : []; };
+const allMoves = (o) => { const s = S.sites.get(o); return s ? movesFor({ site: s, scan: scanOf(o), trend: trend(o), area: S.data.get("area:" + o), kwpos: kwpos(o), ai: S.data.get("ai:" + o), biz: bizInfo(o), watch: S.watch?.[o], gsc: S.data.get("gsc:" + o), rivals: S.data.get("rivals:" + o), updates: googleUpdates() }) : []; };
+/** Google's ranking updates, read from its status page twice a day. */
+const googleUpdates = () => { try { return JSON.parse(localStorage.getItem("sgm.updates") || "null"); } catch { return null; } };
+async function refreshUpdates() { const was = googleUpdates(), u = await readUpdates(was); if (u && u !== was) localStorage.setItem("sgm.updates", JSON.stringify(u)); }
 /** One business's moves, without the ones marked done or put off. Only for businesses and clients. */
 const siteMoves = (o) => (["mine", "client"].includes(S.sites.get(o)?.role) ? visibleMoves(allMoves(o), hiddenMoves()) : []);
 /** The home screen: the most important across every business, at most two each so one can't fill the list. */
@@ -534,10 +539,10 @@ async function refreshGsc({ force = false, only = null } = {}) {
 /** Look at each business's competitors every 3 days: new pages, a new title, a new website. */
 async function refreshRivals() {
   for (const s of owned()) {
-    const k = "rivals:" + s.origin, was = S.data.get(k) || null, list = rivalsDue(was) ? rivalsOf(s.origin, competitorsOf(s.origin), S.data.get("area:" + s.origin), S.data.get("baudit:" + s.origin)) : [];
+    const k = "rivals:" + s.origin, was = S.data.get(k) || null, watched = rivalsOf(s.origin, competitorsOf(s.origin), S.data.get("area:" + s.origin), S.data.get("baudit:" + s.origin)), list = rivalsDue(watched, was);
     if (!list.length) continue;
-    const got = await lookAtRivals(list, was);
-    if (S.sites.has(s.origin)) { S.data.set(k, got); await putData([k]); }
+    const got = await lookAtRivals(list, was, { watched });
+    if (got && S.sites.has(s.origin)) { S.data.set(k, got); await putData([k]); }
   }
 }
 /** Write down what happened to each business, for the monthly report. */
@@ -549,7 +554,7 @@ let freshAt = 0;
 async function refreshAll() {
   if (Date.now() - freshAt < 3600e3 || navigator.onLine === false || S.job || S.scanning || S.weekly || S.setup) return;
   freshAt = Date.now();
-  for (const f of [refreshGsc, refreshRivals, keepLog]) await f().catch(() => {});
+  for (const f of [refreshUpdates, refreshGsc, refreshRivals, keepLog]) await f().catch(() => {});
   softRender();
 }
 /** The Google tab of a site: charts and lists, or how to get them. */
@@ -776,8 +781,8 @@ async function weeklyCheck({ asked = false, fromReminder = false } = {}) {
       const scan = await scanSite(s.origin, { quiet: true });
       if (scan) rows.push({ name: s.name, origin: s.origin, before: before?.overall ?? null, after: scan.scores.overall });
     }
-    // Then the area maps that are a week old: where each business ranks, town by town.
-    const maps = weeklyAreas() && canSearch() ? due.filter((s) => S.data.get("area:" + s.origin) && Date.now() - Date.parse(S.data.get("area:" + s.origin).t) > WEEK) : [];
+    // Then the area maps that are a week old, or never made: where each business ranks, town by town.
+    const maps = weeklyAreas() && canSearch() ? due.filter((s) => { const a = S.data.get("area:" + s.origin); return !a || Date.now() - Date.parse(a.t) > WEEK; }) : [];
     if (maps.length && !me.stopped) await withBrowser("Weekly check", async (job) => {
       for (const [i, s] of maps.entries()) {
         if (!job.alive()) break;
@@ -795,8 +800,11 @@ async function weeklyCheck({ asked = false, fromReminder = false } = {}) {
   localStorage.setItem("sgm.weeklyResult", JSON.stringify({ t: new Date().toISOString(), rows }));
   const line = (r) => { const d = r.before == null ? null : r.after - r.before; return `${r.name} ${r.after}${d ? ` (${d > 0 ? "+" : "−"}${Math.abs(d)})` : ""}`; };
   // Say what happened (a town lost, a check that broke), not just the scores.
-  const news = newsLine(due.flatMap((s) => siteMoves(s.origin)));
-  notify(news ? `Weekly check: ${news.title[0].toLowerCase()}${news.title.slice(1)}` : "Weekly check: nothing got worse", news ? news.body : rows.map(line).join(", ") + (rows.length < due.length && !me.stopped ? `. Couldn't read ${due.filter((s) => !rows.some((r) => r.origin === s.origin)).map((s) => s.name).join(", ")}` : ""));
+  // Each thing is announced once.
+  const all = due.flatMap((s) => siteMoves(s.origin)), told = (() => { try { return JSON.parse(localStorage.getItem("sgm.told") || "null"); } catch { return null; } })();
+  const said = freshMoves(all.filter((m) => m.kind !== "do"), told), news = newsLine(said.fresh);
+  localStorage.setItem("sgm.told", JSON.stringify(said.told));
+  notify(news ? `Weekly check: ${news.title[0].toLowerCase()}${news.title.slice(1)}` : "Weekly check: nothing new got worse", news ? news.body : rows.map(line).join(", ") + (rows.length < due.length && !me.stopped ? `. Couldn't read ${due.filter((s) => !rows.some((r) => r.origin === s.origin)).map((s) => s.name).join(", ")}` : ""));
   toast(`Weekly check done: ${rows.length} rescanned`);
   updateWidget(); render();
 }
@@ -987,6 +995,7 @@ function siteOverview(s, o) {
 /** Where a site ranks: the score map, then the Google Maps ranks town by town (folded) when its area was scanned. */
 const mapSection = (name, o) => {
   const area = S.data.get("area:" + o);
+  if (!area && S.areaRunning === o && S.areaText) return `<h2 class="sec">Where it ranks</h2>${scanBox("Scanning the area", "areaprog", S.areaText, "Google is searched in the towns around it. This keeps going with the screen off.", false)}${jobBar("areaprog")}`;
   return `<h2 class="sec">Where it ranks <small>${area ? `${area.towns.some((t) => t.src) ? "Google" : "Google Maps"}, ${when(area.t)}` : "by website score"}</small></h2>${scoreMapHtml("sitemap", name, { metric: S.metric, view: S.mapView, area, search: S.mapSearch ?? -1 })}
     ${area ? `<details class="fold"><summary>Town by town <small>${esc(areaSummary(area).headline)}</small></summary><div class="pad">${areaTowns(area, o)}</div></details>`
       : `<p class="unknowns">${canSearch() ? "Scan the area to see where it ranks on Google Maps in each town around it." : "Scanning where it ranks on Google Maps needs the Android app."}</p>`}`;
@@ -995,9 +1004,9 @@ const mapSection = (name, o) => {
 function siteKeywords(s, o) {
   const kws = s.keywords, report = S.data.get("kwreport:" + o);
   const weak = report ? report.rows.filter((r) => group(r.pos) !== "top") : [];
-  return `${kws.length ? `<table class="mini"><tr><th>Search</th><th>Position</th><th></th></tr>${kws.map((q) => { const r = latestPos(o, q); return `<tr><td>${esc(q)}${r ? `<small class="when">${when(r.t)}</small>` : ""}</td><td class="${r ? posStatus(r.pos) : ""}"><b class="posn">${r ? (r.pos ? "#" + r.pos : "not top " + (r.of || 10)) : "not checked"}</b></td><td><button class="tdel inline" data-rmkw="${esc(q)}" aria-label="Remove ${esc(q)}">×</button></td></tr>`; }).join("")}</table>
+  return `${kws.length ? `<table class="mini"><tr><th>Search</th><th>Position</th><th></th></tr>${kws.map((q) => { const r = latestPos(o, q); return `<tr><td>${esc(q)}${r ? `<small class="when">${when(r.t)}</small>` : ""}</td><td class="${r ? posStatus(r.pos) : ""}"><b class="posn">${r ? (r.pos ? "#" + r.pos : "not top " + (r.of || 10)) : "not checked"}</b>${r?.biz && r.biz < r.pos ? `<small class="when">#${r.biz} among businesses</small>` : ""}</td><td><button class="tdel inline" data-rmkw="${esc(q)}" aria-label="Remove ${esc(q)}">×</button></td></tr>`; }).join("")}</table>
       ${S.checking?.origin === o ? scanBox("Checking Google…", "checkprog", S.checking.text)
-        : canSearch() ? `<div class="btns stack"><button id="checkkw" class="primary needsweb">Check positions on Google</button></div><p class="unknowns">Opens Google on this phone and searches each keyword. If Google asks for a robot check, solve it there and the check carries on.</p>`
+        : canSearch() ? `<div class="btns stack"><button id="checkkw" class="primary needsweb">Check positions on Google</button></div><p class="unknowns">Opens Google on this phone and searches each keyword. If Google asks for a robot check, solve it there and the check carries on. These are automatic Google searches, which Google's rules don't allow without its permission. It may ask for a robot check or block searches for a while. For your own sites, Search Console shows your average spot without searching.</p>`
         : `<p class="unknowns">Checking positions needs the Android app.</p>`}` : `<p class="lede">Add the searches this site should show up for. Then check where it ranks on Google.</p>`}
     <form id="addkw" class="field"><label for="kwin">Add keywords (comma separated)</label><div class="row"><input id="kwin" class="search" placeholder="roof repair york pa"><button>Add</button></div></form>
     ${report?.rows?.length ? `<h2 class="sec">Keyword report <small>${when(report.t)}</small></h2>
@@ -1088,6 +1097,7 @@ function bindSite(s, o) {
   };
   on("untrack", () => {
     $("untrackbox").innerHTML = `<div class="confirm"><p><b>Stop tracking ${esc(s.name)}?</b> It's removed from the extension too at its next sync. Its history stays on the computer until then.</p><div class="btns"><button id="unyes" class="danger solid">Stop tracking</button><button id="unno">Keep it</button></div></div>`;
+    $("untrackbox").scrollIntoView({ block: "center", behavior: "instant" }); // it opens at the end of the page, under the bar
     $("unno").onclick = () => ($("untrackbox").innerHTML = "");
     $("unyes").onclick = () => { S.open = null; putSite(s, true).then(() => toast(`Stopped tracking ${s.name}`)).catch(fail); };
   });
@@ -1195,6 +1205,8 @@ async function autoSetup(o) {
     await autoDetect(o);
     if (canSearch()) await auditSite(o, { auto: true });
   } finally { S.setup = null; S.setupT0 = null; stopKeepRunning(); render(); }
+  // Then where it ranks, town by town, with no form to fill in.
+  if (!S.setupStopped) await autoArea(o);
 }
 async function trackRival(of, origin, name) {
   if (!/^https?:\/\//i.test(origin)) return;
@@ -1207,9 +1219,10 @@ const rankBadge = (t) => !t.read ? `<span class="rankb s-none">not read</span>` 
 const townTag = (t) => t.home ? "your town" : t.otherState ? `${t.state}, another state` : t.otherCounty && t.county ? t.county : t.km ? `${t.km} km` : "";
 /** Which search found it, when it wasn't the main one; or how many searches were tried when none did. */
 const townFound = (t, kw) => {
+  if (t.kept) return ` · from ${when(t.kept)}, Google couldn't be read this time${townFound({ ...t, kept: null }, kw)}`;
   if (t.src) {
     const q = t.q && t.q.endsWith(" " + t.label) ? t.q.slice(0, -(t.label.length + 1)) : t.q;
-    const bits = [t.ai ? `AI answer #${t.ai}` : t.aiNamed ? "named in AI answer" : "", t.site ? `website #${t.site}` : "", t.pack ? `map box #${t.pack}` : "", t.maps?.read ? (t.maps.rank ? `Maps #${t.maps.rank}` : `not in Maps' first ${t.maps.count}`) : ""].filter(Boolean);
+    const bits = [t.ai ? `AI answer #${t.ai}` : t.aiNamed ? "named in AI answer" : "", t.site ? `website #${t.site}${t.gpos > t.site ? ` (Google result ${t.gpos})` : ""}` : "", t.pack ? `map box #${t.pack}` : "", t.maps?.read ? (t.maps.rank ? `Maps #${t.maps.rank}` : `not in Maps' first ${t.maps.count}`) : ""].filter(Boolean);
     return (t.rank && q && q !== kw ? ` · for “${q}”` : !t.rank && t.tried?.length > 1 ? ` · ${t.tried.length} searches tried` : "") + (bits.length ? " · " + bits.join(" · ") : "");
   }
   const main = t.results?.[0], best = t.q && t.q !== `${kw} ${t.label}` ? t.q.slice(0, -(t.label.length + 1)) : "";
@@ -1232,10 +1245,10 @@ function openTown(o, label, back = null) {
   const g = (q) => `https://www.google.com/search?${new URLSearchParams({ q })}`;
   const badge = (r, none) => !r.read ? `<span class="rankb s-none">not read</span>` : r.rank ? `<span class="rankb ${r.rank <= 3 ? "s-pass" : r.rank <= 10 ? "s-part" : "s-fail"}">#${r.rank}</span>` : `<span class="rankb s-fail">${none}</span>`;
   const webSecs = !web ? "" : `<h2 class="sec">Google Search <small>what most customers see</small></h2>` + t.results.map((r, i) => `<section class="proofq"><div class="row"><b>${i === 0 ? "Main search" : `Search ${i + 1}`}: “${esc(kw(r.q))}”</b>${badge(r, "not on page 1")}</div>
-      <small class="unknowns">${!r.read ? esc(r.why || "Not read") : `${r.aiList || r.aiNamed ? `AI answer: ${r.ai ? `#${r.ai} of ${r.aiList.length} businesses it lists` : r.aiNamed ? "names you" : "doesn't name you"}. ` : ""}Your website: ${r.site ? `#${r.site} in the results` : r.count ? `not in the top ${r.count}` : "the results under the map box couldn't be read"}. Map box: ${r.pack ? `#${r.pack} of ${r.box.length}` : r.box?.length ? "not in it" : "Google showed none"}.`} <a href="${g(r.q)}" target="_blank" rel="noopener">Check on Google</a></small>
+      <small class="unknowns">${!r.read ? esc(r.why || "Not read") : `${r.aiList || r.aiNamed ? `AI answer: ${r.ai ? `#${r.ai} of ${r.aiList.length} businesses it lists` : r.aiNamed ? "names you" : "doesn't name you"}. ` : ""}Your website: ${r.site ? `#${r.site} of the businesses in the results${r.gpos > r.site ? ` (Google result ${r.gpos}: ${r.gpos - r.site} above it ${r.gpos - r.site === 1 ? "isn't another business" : "aren't other businesses"})` : ""}` : r.count ? `not in the top ${r.count}` : "the results under the map box couldn't be read"}. Map box: ${r.pack ? `#${r.pack} of ${r.box.length}` : r.box?.length ? "not in it" : "Google showed none"}.`} <a href="${g(r.q)}" target="_blank" rel="noopener">Check on Google</a></small>
       ${r.aiList?.length ? `<p class="unknowns">AI answer (top of the page):</p><ol class="proof">${r.aiList.map((p) => `<li class="${p.me ? "me" : ""}"><b>${esc(p.n)}</b>${p.me ? " <i>you</i>" : ""}</li>`).join("")}</ol>` : ""}
       ${r.box?.length ? `<p class="unknowns">Map box:</p><ol class="proof">${r.box.map((p) => `<li class="${p.me ? "me" : ""}"><b>${esc(p.n)}</b>${p.me ? " <i>you</i>" : ""}${p.r != null ? `<small>${p.r}★</small>` : ""}</li>`).join("")}</ol>` : ""}
-      ${r.list?.length ? `<p class="unknowns">Results:</p><ol class="proof">${r.list.map((p) => `<li class="${p.me ? "me" : ""}" value="${p.p}"><b>${esc(p.n || p.w)}</b>${p.me ? " <i>you</i>" : ""}<small>${esc(p.w || "")}</small></li>`).join("")}</ol>` : ""}</section>`).join("")
+      ${r.list?.length ? `<p class="unknowns">Results:</p><ol class="proof">${r.list.map((p) => `<li class="${p.me ? "me" : p.x ? "notbiz" : ""}" value="${p.p}"><b>${esc(p.n || p.w)}</b>${p.me ? " <i>you</i>" : ""}<small>${esc(p.w || "")}${p.x ? ` · ${esc(p.x)}, not counted` : ""}</small></li>`).join("")}</ol>` : ""}</section>`).join("")
     + `<h2 class="sec">Google Maps <small>${t.maps?.read ? (t.maps.rank ? `#${t.maps.rank}` : `not in the first ${t.maps.count}`) : "not read"}</small></h2>`;
   const verdict = web ? (!t.read ? "Google couldn't be read here, so this town is unknown, not a miss."
     : t.rank ? `On Google, your best spot here is #${t.rank}${t.rank === t.ai ? " in the AI answer at the top" : t.rank === t.pack ? " in the map box" : " in the results"}, for “${kw(t.q)}”.${t.site && t.pack ? ` Website #${t.site}, map box #${t.pack}.` : ""}${t.maps?.rank ? ` Google Maps: #${t.maps.rank}.` : ""}`
@@ -1251,7 +1264,7 @@ function openTown(o, label, back = null) {
       <small class="unknowns">${!r.read ? esc(r.why || "Not read") : r.one ? "Maps went straight to one business for this search." : `Maps listed ${r.count} places (ads left out).`} <a href="${maps(r.q)}" target="_blank" rel="noopener">Check in Google Maps</a></small>
       ${list(r)}</section>`).join("")
     : `<p class="unknowns">This scan didn't keep the lists Maps showed. Run the area scan again to see the proof for each town. <a href="${maps(t.q || `${a.keyword} ${t.label}`)}" target="_blank" rel="noopener">Check in Google Maps</a></p>`}
-    <p class="unknowns">Results change with time and with where the search is made from. Ads are left out of every position.</p>`;
+    <p class="unknowns">Results change with time and with where the search is made from. Ads are left out of every position, and so are forums, directories, news and big stores: your place is among businesses.</p>`;
   openSheet(me);
   sheet.classList.add("full");
   sheet.onclick = (e) => { if (e.target === sheet) close(); };
@@ -1268,7 +1281,7 @@ function areaTowns(a, o) {
   const sort = (xs) => [...xs].sort((x, y) => (x.rank || 99) - (y.rank || 99) || x.km - y.km);
   const near = a.towns.filter((t) => t.home || (!t.otherCounty && !t.otherState)), far = a.towns.filter((t) => !near.includes(t));
   const google = a.towns.some((t) => t.src);
-  return `<p class="lede"><b>${esc(sum.headline)}</b> on ${google ? "Google Search" : "Google Maps"}${qs.length ? `, best of ${qs.length} searches` : ` for “${esc(a.keyword)}”`}. Each town is searched the way customers there search, with the town in the search. ${google ? "Your spot is your best place on the page: the AI answer at the top, the map box, or your website in the results." : ""}</p>
+  return `<p class="lede"><b>${esc(sum.headline)}</b> on ${google ? "Google Search" : "Google Maps"}${qs.length ? `, best of ${qs.length} searches` : ` for “${esc(a.keyword)}”`}. Each town is searched the way customers there search, with the town in the search. ${google ? "Your spot is your best place on the page: the AI answer at the top, the map box, or your website in the results. Only businesses count: forums, directories and big stores above you are skipped." : ""}</p>
     ${sum.beyond ? `<p class="verdict">${esc(sum.beyond)}.</p>` : ""}
     ${sum.mapsOnly ? `<p class="unknowns">Google Search couldn't be read in ${sum.mapsOnly} of ${a.towns.length} towns, so those show the Google Maps rank. Tap a town to see why. Running the scan again usually gets them.</p>` : ""}
     <h2 class="sec">Your area <small>${esc(near[0]?.county || "your county")}</small></h2><div class="ba-list">${sort(near).map(row).join("")}</div>
@@ -1282,7 +1295,10 @@ function areaTowns(a, o) {
  */
 async function areaScanRun(o, biz, keyword, job, progress, searches = null, confirmed = false) {
   const s = S.sites.get(o), full = { ...bizInfo(o), ...biz };
-  const res = await stoppable(scanArea({ biz: full, keyword, also: s?.keywords || [], searches, onProgress: progress,
+  // The towns it already shows up for: its Search Console searches and the towns its pages name.
+  const evidence = { gsc: S.data.get("gsc:" + o) || null, places: full.areas || [] };
+  const res = await stoppable(scanArea({ biz: full, keyword, also: s?.keywords || [], searches, evidence, onProgress: progress,
+    checkSite: job.guard((h, x) => checkBusiness(h, x)),
     searchMaps: job.guard((q, x = {}) => searchMaps(q, readGoogle, progress, null, { list: x.full !== false })),
     // The towns Google read: one quick Maps search each, all in one window.
     searchMapsAll: job.guard(async (qs, step) => { let k = 0; return searchMaps(qs, readGoogle, (x) => step(Math.min(k++, qs.length - 1), x), null, { quick: true, list: 20 }); }),
@@ -1296,7 +1312,7 @@ async function areaScanRun(o, biz, keyword, job, progress, searches = null, conf
     throw new Error(`Google couldn't be read in ${readOf(res) ? "most" : "any"} of the towns (it asked for a robot check, or the connection dropped).${old ? " Your last map is kept." : ""} Try again in an hour or so.`);
   S.areaScans = new Map(res.competitors.filter((c) => c.rated).map((c) => [c.origin, c.rated]));
   res.competitors.forEach((c) => delete c.rated);
-  if (old) res.was = keepWas(old, areaMark(old));
+  if (old) { keepTowns(res, old); res.was = keepWas(old, areaMark(old)); }
   if (confirmed) res.confirmed = true; // the searches were checked in the scan form: a rescan keeps them
   S.data.set("area:" + o, res);
   await putData(["area:" + o]);
@@ -1309,7 +1325,7 @@ async function areaScanRun(o, biz, keyword, job, progress, searches = null, conf
  * When an update makes scores or rankings more accurate, the home screen offers to rescan every business and client
  * once. To offer it again after a later update, give UPDATE a new id and say what changed.
  */
-const UPDATE = { id: "2.13-moves", title: "It now tells you what to do next", text: "Next moves shows what got worse, what to do first and what you won, for every business. The phone also checks every few hours that your websites are up, even with the app closed. Rescan once so it has something to compare with." };
+const UPDATE = { id: "2.15-businesses", title: "Rankings now count businesses only", text: "Forums, articles, directories and big stores no longer push you down the list. The area map finds your town and the towns around it by itself, and scores follow Google's December 2026 guidance. Rescan once: old and new numbers can't be compared." };
 const updateDue = () => owned().length && localStorage.getItem("sgm.updateSeen") !== UPDATE.id;
 function updateCard() {
   if (S.rescan) return scanBox("Rescanning after the update", "rescanprog", S.rescan.text || "Starting…", `${S.rescan.i} of ${S.rescan.n}: each site's score, then its area map where it has one. Keeps going with the app closed.`, false) + jobBar("rescanprog");
@@ -1319,13 +1335,44 @@ function updateCard() {
     <small>${n} site${n === 1 ? "" : "s"}${areas ? `, ${areas} area map${areas === 1 ? "" : "s"}` : ""}. About ${((m) => `${m} minute${m === 1 ? "" : "s"}`)(Math.max(1, Math.round(n * 0.5 + areas * 5)))}.</small>
     <div class="btns"><button id="updgo" class="primary needsweb">Rescan all ${n}</button><button id="updno">Not now</button></div></div>`;
 }
-/** Make a business's area map again with its saved details. Throws if it couldn't. */
+/**
+ * A business's missing details, worked out: from its website, then (still no town) from its Google profile. Saved.
+ * job: a withBrowser job, for the Google part.
+ */
+async function fillBiz(o, b, job = null) {
+  try { b = mergeBiz(b, await detectBusiness(o)); } catch {}
+  if (!b.locations.length && b.name && job && canSearch()) {
+    const g = await stoppable(lookupOnGoogle(b, async (qs) => [{ q: qs[0], serp: await searchMaps(qs[0], readGoogle, () => {}, null, { quick: true }).catch(() => null) }]), job).catch((e) => { if (e?.stopped) throw e; return null; });
+    if (g && !g.none) b = mergeBiz(b, g);
+  }
+  await saveBizInfo(o, b);
+  return b;
+}
+/** The first area map of a new business, made on its own after its setup: nothing to fill in. Quiet when it can't. */
+async function autoArea(o) {
+  const s = S.sites.get(o);
+  if (!s || !canSearch() || S.job || S.data.get("area:" + o) || !["mine", "client"].includes(s.role)) return;
+  S.areaRunning = o; S.areaText = "Working out where it is…"; render();
+  await keepRunning(`Scanning ${s.name}'s area`, "Finds its towns and searches Google in each. This goes away when it's done.");
+  let ok = false;
+  try {
+    await withBrowser(`The area scan of ${s.name}`, async (job) => {
+      const t0 = Date.now();
+      await refreshArea(s, job, (t, p) => { S.areaText = t; const el = $("areaprog"); if (el) el.textContent = t; const pct = p?.total ? Math.min(99, (100 * p.done) / p.total) : -1, left = p ? timeLeft(t0, p.done, p.total) : ""; paintBar("areaprog", pct, left); jobNotice({ text: t, pct, left }); });
+      ok = true;
+    });
+    if (ok) { const line = areaSummary(S.data.get("area:" + o)).headline; toast(`Area scan done: ${line}`); notify(`${s.name}'s area map is ready`, `${line}.`); }
+  } catch (e) { if (!e?.stopped) notice(`Couldn't make ${esc(s.name)}'s area map: ${esc(e.message || e)}`); }
+  finally { S.areaRunning = null; S.areaText = ""; stopKeepRunning(); render(); }
+  if (ok) autoAsk(o, { after: true });
+}
+/** Make a business's area map (again) with its saved details; what's missing is worked out. Throws if it couldn't. */
 async function refreshArea(s, job, progress) {
-  const area = S.data.get("area:" + s.origin);
+  const area = S.data.get("area:" + s.origin) || {};
   // Details still missing (the towns it serves, what it sells): read them off the website first. Searches you
   // checked in the scan form are kept; older scans get the ones worked out from the website.
   let b = bizInfo(s.origin);
-  if (!b.services.length || !b.areas.length || !b.locations.length) { try { b = mergeBiz(b, await detectBusiness(s.origin)); await saveBizInfo(s.origin, b); } catch {} }
+  if (!b.services.length || !b.areas.length || !b.locations.length) b = await fillBiz(s.origin, b, job);
   const sugg = area.confirmed ? [] : suggestSearches(b, s.keywords || [], 3, await townNames().catch(() => null));
   const qs = sugg.length ? sugg : area.searches || null;
   return areaScanRun(s.origin, b, qs?.[0] || area.keyword, job, progress, qs, area.confirmed && !sugg.length);
@@ -1393,23 +1440,31 @@ function findCompetitors(o) {
     if (!S.data.get("binfo:" + o) || !b.locations.length || !b.services.length || !b.areas.length) {
       box.innerHTML = `${head(`Scan ${esc(s.name)}'s area?`)}<p class="qd-note"><span class="sweep mini"></span>Reading ${esc(hostOf(o))} to fill this in…</p>`;
       $("fclose").onclick = close;
-      try { b = mergeBiz(b, await detectBusiness(o)); await saveBizInfo(o, b); found = true; } catch {}
+      try {
+        // The website first; still no town: its Google profile, when nothing else is using the Google window.
+        b = await fillBiz(o, b);
+        if (!b.locations.length && !S.job && canSearch()) b = (await withBrowser("Finding the business on Google", (job) => fillBiz(o, b, job))) || b;
+        found = true;
+      } catch {}
       if (!mine()) return;
     }
     // The searches: worked out from the website and the keywords you track. The last scan's are one tap away.
     const sugg = suggestSearches(b, s.keywords || [], 3, await townNames().catch(() => null));
     const last = prev?.searches?.length ? prev.searches : prev?.keyword ? [prev.keyword] : [];
     const main = sugg[0] || b.category || "", also = sugg.slice(1);
+    const areas = (b.areas || []).filter((x) => !/\bcounty\b|\bregion\b/i.test(x)), base = b.locations[0] || areas[0] || "", ready = !!(base && main);
     const differs = last.length && last.join("|").toLowerCase() !== [main, ...also].join("|").toLowerCase();
     box.innerHTML = `${head(`Scan ${esc(s.name)}'s area?`)}
       <p class="lede">Searches Google in the towns you serve and the biggest towns around you, the way customers there search, and shows where you come up. Where you show up at the edge, it keeps going further out. Rates the competitors that show up.</p>
-      <p class="qd-note">${found ? `Filled in from ${esc(hostOf(o))}` : "Filled in from what's saved for this business"}${(s.keywords || []).length ? " and the keywords you track" : ""}. Check it and change anything that's wrong.</p>
-      <form id="fform">${bizFields(b, "f")}
+      ${ready ? `<dl class="fsum"><div><dt>Based in</dt><dd>${esc(base)}</dd></div><div><dt>Searches</dt><dd>${[main, ...also].map(esc).join(", ")}</dd></div><div><dt>Towns</dt><dd>${areas.length ? `${esc(areas.slice(0, 5).join(", "))}${areas.length > 5 ? ` and ${areas.length - 5} more` : ""}, plus the towns around you` : "The biggest towns around you"}${S.data.get("gsc:" + o)?.queries?.length ? ", and the ones Search Console shows you for" : ""}</dd></div></dl>`
+        : `<p class="qd-note">Couldn't work out ${!base ? "which town the business is in" : "what the business does"}. Fill it in once and it's remembered.</p>`}
+      <form id="fform"><details class="fold" id="fedit"${ready ? "" : " open"}><summary>Change something</summary><div class="pad">
+      <p class="qd-note">${found ? `Filled in from ${esc(hostOf(o))}` : "Filled in from what's saved for this business"}${(s.keywords || []).length ? " and the keywords you track" : ""}.</p>${bizFields(b, "f")}
       <div class="field"><label for="fareas">Towns you serve <small>each one is searched; comma between</small></label><input id="fareas" class="search" placeholder="York PA, Hanover PA" value="${esc((b.areas || []).filter((x) => !/county|township|region/i.test(x)).join(", "))}"></div>
       <div class="field"><label for="fkw">Main search</label><input id="fkw" class="search" placeholder="roofing contractor" value="${esc(main)}"></div>
       <div class="field"><label for="fkw2">Also search (up to 2, comma between)</label><input id="fkw2" class="search" placeholder="roof repair, roof replacement" value="${esc(also.join(", "))}"><small class="unknowns">Without the town: it's added for each town. Each town shows your best spot over these searches.</small></div>
-      ${differs ? `<p class="unknowns">Last scan searched “${last.map(esc).join("”, “")}”. <button type="button" id="flast" class="linkish">Use those</button></p>` : ""}
-      <div class="btns stack"><button id="fgo" class="primary needsweb">Scan the area</button></div></form>`;
+      ${differs ? `<p class="unknowns">Last scan searched “${last.map(esc).join("”, “")}”. <button type="button" id="flast" class="linkish">Use those</button></p>` : ""}</div></details>
+      <div class="btns stack"><button id="fgo" class="primary needsweb">Scan the area</button></div><p class="unknowns">These are automatic Google searches, which Google's rules don't allow without its permission. It may ask for a robot check or block searches for a while. For your own sites, Search Console shows your average spot without searching.</p></form>`;
     if ($("flast")) $("flast").onclick = () => { $("fkw").value = last[0] || ""; $("fkw2").value = last.slice(1).join(", "); $("flast").closest("p").remove(); };
     $("fclose").onclick = close;
     $("fform").onsubmit = async (e) => {
@@ -1696,7 +1751,7 @@ function planArea(s, o) {
  */
 async function rateAll(s, all) {
   if (S.ratingAll) return;
-  const list = unratedOf(s, all);
+  const list = unratedOf(s, all), failed = [];
   S.ratingAll = "Starting…"; render();
   await keepRunning(`Rating ${list.length} competitor websites`, "Keeps going in the background. This goes away when it's done.");
   const keys = new Set();
@@ -1705,7 +1760,7 @@ async function rateAll(s, all) {
       S.ratingAll = `Rating ${x.name} (${i + 1} of ${list.length})…`;
       if ($("rateall")) { $("rateall").textContent = S.ratingAll; $("rateall").disabled = true; }
       const r = await rateSite(x.origin + "/").catch(() => null);
-      if (!r?.scores) continue;
+      if (!r?.scores) { failed.push(x.name); continue; }
       const scores = { overall: r.scores.overall, seo: r.scores.seo, aeo: r.scores.aeo, geo: r.scores.geo };
       if (S.sites.has(x.origin)) { await keepScan(x.origin, scanFrom(r, x.origin)); continue; }
       for (const k of ["area:", "baudit:"]) {
@@ -1718,7 +1773,7 @@ async function rateAll(s, all) {
       AUTO.set(x.origin, { ...AUTO.get(x.origin), point: { ...scores, t: new Date().toISOString() } });
     }
     if (keys.size) await putData([...keys]);
-    toast("Competitors rated");
+    toast(failed.length ? `Rated ${list.length - failed.length} of ${list.length}. Couldn't read ${failed.slice(0, 3).join(", ")}${failed.length > 3 ? ` and ${failed.length - 3} more` : ""}` : "Competitors rated");
   } catch (e) { fail(e); }
   finally { S.ratingAll = null; stopKeepRunning(); lastScreen = null; render(); }
 }

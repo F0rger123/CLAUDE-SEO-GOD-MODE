@@ -33,6 +33,7 @@ jobs:
           python -m unittest tests/test_loop.py -v
           python -m unittest tests/test_robust.py -v
           python -m unittest tests/test_gsc_alerts.py -v
+          python -m unittest tests/test_google_watch.py -v
       - name: Extension updater helper tests (offline)
         run: python -m unittest tests/test_updater.py -v
       - name: Install MCP server dependencies
@@ -55,10 +56,12 @@ jobs:
         run: |
           node extension/tests/accuracy.test.mjs
           node extension/tests/areascan.test.mjs
+          node extension/tests/realbiz.test.mjs
           node extension/tests/pageorder.test.mjs
           node extension/tests/moves.test.mjs
           node extension/tests/watch.test.mjs
           node extension/tests/keep.test.mjs
+          node extension/tests/sync.test.mjs
           node extension/tests/gsc.test.mjs
       - name: Install Playwright Chromium
         run: |

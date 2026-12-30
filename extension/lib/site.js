@@ -74,7 +74,7 @@ export async function collectSiteFacts(pageUrl) {
   ]);
   const rawFollow = raw.type === "opaqueredirect" ? await get(pageUrl) : raw;
   // No answer at all (status null): unknown. Each bot is null, never "blocked" (robotsStatus null tells the checks).
-  const groups = robots.status === 200 ? parseRobots(robots.text) : robots.status == null || (robots.status >= 400 && robots.status < 500) ? [] : [[["*"], [[false, "/"]]]];
+  const groups = robots.status === 200 ? parseRobots(robots.text) : robots.status == null || (robots.status >= 400 && robots.status < 500 && robots.status !== 429) ? [] : [[["*"], [[false, "/"]]]];
   const allBots = [...SEARCH_BOTS, ...OTHER_BOTS, ...TRAINING_BOTS];
   const bots = Object.fromEntries(allBots.map((b) => [b, robots.status == null ? null : robotsAllows(groups, b, pageUrl)]));
   const sitemaps = robots.status === 200 ? [...robots.text.matchAll(/^\s*sitemap:\s*(\S+)/gim)].map((m) => m[1]) : [];

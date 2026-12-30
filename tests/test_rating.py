@@ -112,11 +112,11 @@ class RatingTest(unittest.TestCase):
         self.assertGreaterEqual(g["geo"], 80)
 
     def test_specific_checks(self):
-        for check in ("Titles", "Meta descriptions", "Exactly one H1", "Canonical tag", "Missing pages return a real 404",
+        for check in ("Titles", "Meta descriptions", "Clear main heading (H1)", "Canonical tag", "Missing pages return a real 404",
                       "Organization/LocalBusiness", "Consistent identity", "Contact details", "AI search crawlers allowed",
                       "Question-style headings", "Direct answer near the top", "Social cards"):
             self.assertEqual(self.check("good", check)["ratio"], 1.0, f"good: {check}")
-        for check in ("Titles", "Exactly one H1", "Organization/LocalBusiness", "Logical heading order", "Social cards"):
+        for check in ("Titles", "Organization/LocalBusiness", "Social cards"):
             self.assertLess(self.check("bad", check)["ratio"], 0.5, f"bad: {check}")
         self.assertAlmostEqual(self.check("bad", "AI search crawlers allowed")["ratio"], 0.6)
 

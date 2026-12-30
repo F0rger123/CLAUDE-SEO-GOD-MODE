@@ -29,7 +29,7 @@ The first scan of each site asks for access to that site (both its `www` and non
 
 ## Four views
 
-- **Site** (default): crawls up to 30 pages the way the skill does, then scores 39 checks with rubric v2.0. Fixes are ranked the same way as the skill (points gained × impact) and list the affected pages. Shows your score now and your potential score after the fixes, plus the site's **hosting and tech**. **Just this page** switches to 78 detailed checks on the page you're viewing, plus 8 tools.
+- **Site** (default): crawls up to 30 pages the way the skill does, then scores 39 checks with rubric v2.2. Fixes are ranked the same way as the skill (points gained × impact) and list the affected pages. Shows your score now and your potential score after the fixes, plus the site's **hosting and tech**. **Just this page** switches to 78 detailed checks on the page you're viewing, plus 8 tools.
 - **Compete:** where you rank for every search you've made, suggested keywords, and three tools: why other pages outrank you, keyword ideas, and a Google Business Profile audit (below).
 - **Next moves** (top of Track): for each of your sites, what got worse, what to do first and what you won, with the first step. **Site watch** checks every 6 hours that your websites are up and open to Google, and tells you once if not.
 - **Track:** the websites you follow, with score history, keyword positions, hosting and tech. **Track new site** adds one step by step, and **+ Quick add** in the header adds the site in the current tab as a client, your own website or a competitor (then asks whose).
@@ -94,11 +94,11 @@ After a scan the panel types out a short verdict ("This site looks good, with a 
 
 | Area | Checks |
 |---|---|
-| **SEO** | Crawl & index: homepage crawlable, HTTPS, one canonical host, clean sitemap, pages return 200, indexable, real 404, canonicals, no broken/redirected internal links, server-rendered. On-page: titles, descriptions, one H1, heading order, alt text, viewport + lang, social cards. Content: 250+ words, 2+ internal links, HTML under 1 s. Schema: business entity, valid JSON-LD, page-level schema. Performance: page speed from the homepage itself (HTML size, render-blocking scripts, stylesheets, lazy-loaded images) |
-| **AEO** | Snippet eligibility, question headings, a direct answer up top, FAQ matching its schema, H2 sections, content in raw HTML |
-| **GEO** | AI search crawlers in robots.txt, CDN/firewall blocking of AI crawler user-agents (tested live), business name on the homepage, location, sameAs, About and Contact, contact details, cited sources, Bing access, llms.txt (info only) |
+| **SEO** | Crawl & index: homepage crawlable, HTTPS, one canonical host, clean sitemap, pages return 200, indexable, real 404, canonicals, no broken/redirected internal links, server-rendered. On-page: titles, descriptions, a clear H1, alt text, viewport + lang, social cards. Content: 2+ internal links, HTML under 1 s. Schema: business entity, valid JSON-LD, page-level schema. Performance: page speed from the homepage itself (HTML size, render-blocking scripts, stylesheets, lazy-loaded images) |
+| **AEO** | Snippet eligibility, content in raw HTML, customer questions answered, and small readability checks (question headings, a direct answer up top, H2 sections) |
+| **GEO** | AI search crawlers in robots.txt, CDN/firewall blocking of AI crawler user-agents (tested live), business name on the homepage, location, sameAs, About and Contact, contact details, cited sources, Bing access, llms.txt (info only). Reported but not scored, because Google says it doesn't use them: heading order and page length |
 
-**This page (78 checks):**
+**This page (75 checks):**
 
 | Area | Checks |
 |---|---|

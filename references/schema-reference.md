@@ -45,7 +45,7 @@ Use the most specific subtype: `GeneralContractor`, `HomeAndConstructionBusiness
 
 ## Review snippets
 
-Allowed for reviews of products, recipes, courses, software, books, etc., not self-reviews of the business itself.
+Allowed for reviews of products, recipes, courses, software, books, etc., not self-reviews of the business itself (embedded Google or Facebook review widgets count as self-controlled). Google's July 2026 rules: no fake reviews, no undisclosed incentives, no ratings collected from other sites.
 
 ## Entity graph pattern
 

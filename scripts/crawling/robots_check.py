@@ -30,7 +30,7 @@ def main():
     findings = []
     result = {"robots_url": url, "status": r["status"], "error": r["error"], "sitemaps": [], "tests": {}, "findings": findings}
     if r["status"] != 200:
-        findings.append(f"robots.txt returned {r['status']} — crawlers treat 4xx as 'allow all'; 5xx can pause crawling.")
+        findings.append(f"robots.txt returned {r['status']} — 4xx except 429 means no restrictions. 429 or 5xx makes Google stop crawling, then use its last good copy for up to 30 days: fix the server or its rate limit.")
         lines = []
     else:
         lines = r["body"].splitlines()

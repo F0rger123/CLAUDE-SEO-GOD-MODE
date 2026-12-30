@@ -3,6 +3,8 @@
  * history fit). Every whole-site scan of a tracked site adds a score point; every Google results page you analyze
  * records where each tracked site ranks for that search. Export/import moves history between computers.
  */
+import { placeOnPage } from "./realbiz.js";
+
 const LIST = "tracked";
 const trendKey = (origin) => "trend:" + origin;
 const posKey = (origin) => "kwpos:" + origin;
@@ -119,7 +121,9 @@ export function addReading(rows, serp, origin) {
     if (!hit || near.some((r) => r.pos != null && r.pos < hit.position)) return rows;
   }
   const out = rows.filter((r) => !(r.q === q && Math.abs(new Date(r.t) - new Date(t)) < 3600e3));
-  out.push({ t, q, pos: hit ? hit.position : null, of: serp.organic.length, url: hit?.url || null, top: serp.organic.slice(0, 3).map((o) => (/\.invalid$/.test(hostOf(o.url)) ? decodeURIComponent(new URL(o.url).hash.slice(1)) : hostOf(o.url))) });
+  // biz: its place among businesses (forums, directories and big stores above it skipped). Google's own position stays pos.
+  const biz = hit && !(serp.organic[0]?.position > 1) ? placeOnPage(serp.organic, origin) : null;
+  out.push({ t, q, pos: hit ? hit.position : null, ...(biz ? { biz } : {}), of: serp.organic.length, url: hit?.url || null, top: serp.organic.slice(0, 3).map((o) => (/\.invalid$/.test(hostOf(o.url)) ? decodeURIComponent(new URL(o.url).hash.slice(1)) : hostOf(o.url))) });
   return out.slice(-MAX_POINTS * 5);
 }
 
@@ -153,7 +157,7 @@ export async function exportAll() {
 export async function importAll(text) {
   const parsed = JSON.parse(text);
   if (parsed.app !== "seo-god-mode" || typeof parsed.data !== "object") throw new Error("That file isn't an SEO God Mode export.");
-  const cur = await chrome.storage.local.get(Object.keys(parsed.data));
+  const cur = await chrome.storage.local.get(Object.keys(parsed.data).flatMap((k) => [k, "baseline:" + k]));
   const merged = {};
   for (const [k, v] of Object.entries(parsed.data)) {
     if (k !== LIST && !HISTORY.test(k)) continue;
@@ -162,7 +166,7 @@ export async function importAll(text) {
       const m = new Map([...v, ...(cur[k] || [])].map((x) => [(x.t || x.id || JSON.stringify(x)) + "|" + (x.q || (/^log:/.test(k) ? x.id : "")), x]));
       const rows = [...m.values()].sort((a, b) => String(a.t || a.id).localeCompare(String(b.t || b.id)));
       // Saved scans are kept newest first, everything else oldest first.
-      merged[k] = /^(scans|sitescans):/.test(k) ? rows.reverse().slice(0, 25) : rows;
+      merged[k] = /^(scans|sitescans):/.test(k) ? rows.reverse().filter((x, i) => i < 25 || x.id === (cur["baseline:" + k] || parsed.data["baseline:" + k])) : rows;
     }
     else if (!(k in cur)) merged[k] = v;
   }

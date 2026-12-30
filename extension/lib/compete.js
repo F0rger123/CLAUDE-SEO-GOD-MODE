@@ -8,7 +8,7 @@
  */
 import { parseJsonld, parsePage, schemaTypes } from "./pyparse.js";
 
-export const DIRECTORIES = /(^|\.)(yelp|angi|angieslist|homeadvisor|houzz|thumbtack|bbb|facebook|instagram|linkedin|nextdoor|yellowpages|mapquest|porch|bark|reddit|youtube|wikipedia|amazon|tripadvisor|indeed|glassdoor|twitter|x|tiktok|pinterest|quora|manta|chamberofcommerce|expertise|networx|homeguide|buildzoom|google)\.[a-z.]+$/i;
+export const DIRECTORIES = /(^|\.)(yelp|angi|angieslist|homeadvisor|houzz|thumbtack|bbb|facebook|instagram|linkedin|nextdoor|yellowpages|mapquest|porch|bark|reddit|youtube|wikipedia|amazon|tripadvisor|indeed|glassdoor|twitter|x|tiktok|pinterest|quora|manta|chamberofcommerce|expertise|networx|homeguide|buildzoom|google|birdeye|threebestrated|superpages|dexknows|merchantcircle|cylex-usa|hotfrog|trustpilot|homestars|checkatrade|bestprosintown|loc8nearme|alignable|craigslist|ziprecruiter|upcity|clutch|provenexpert|homeyou|improvenet)\.[a-z.]+$/i;
 const STOP = new Set("a an the and or of for to in on at by with is are be can do does how what why when where which who my i me you your near best vs from this that it its me us our".split(" "));
 const QUESTION = /^(how|what|why|when|where|which|who|can|do|does|is|are|should|will)\b|\?$/i;
 export const terms = (s) => (String(s || "").toLowerCase().match(/[a-z0-9]+/g) || []).filter((w) => !STOP.has(w) && (w.length > 2 || /\d/.test(w)));
@@ -224,7 +224,7 @@ export function auditBusiness(b, { keyword = "", mySite = "", local = [] } = {})
     C("category", "Primary category matches what you sell", b.category ? (ts.length ? has(b.category, ts) > 0 || null : null) : null,
       b.category ? `Category: ${b.category}` : "No category seen (not checked)", "Set the primary category to your main service (the closest exact match Google offers); add secondary categories for other services.", 3),
     C("rating", "Rating 4.5 or higher", b.rating == null ? null : b.rating >= 4.5, b.rating == null ? "Rating not visible" : `${b.rating} stars` + (peerRating ? ` (map pack median ${peerRating})` : ""),
-      "Ask every happy customer for a review (a short link in texts and invoices), and reply to every review, including bad ones.", 2),
+      "Ask every happy customer for a review (a short link in texts and invoices), and reply where you can add something useful, always to bad ones.", 2),
     C("reviews", "Review count competitive", b.reviews == null ? null : peerReviews ? b.reviews >= peerReviews : b.reviews >= 25,
       b.reviews == null ? "Review count not visible" : `${b.reviews} reviews` + (peerReviews ? ` vs map pack median ${peerReviews}` : ""), "Set a steady review habit (a few a week beats a burst). Never buy or gate reviews.", 2),
     C("website", "Website link points to your site", b.website ? (mySite ? sameDomain(b.website, mySite) : true) : null,
@@ -235,9 +235,8 @@ export function auditBusiness(b, { keyword = "", mySite = "", local = [] } = {})
     C("photos", "Photos (10+)", b.photos ? b.photos >= 10 : null, b.photos ? `${b.photos} visible on this screen` : "Photo count not visible", "Upload real photos of work, team, vehicles and storefront; add new ones monthly.", 1),
     C("description", "Business description mentions your services", b.description ? (ts.length ? has(b.description, ts) >= 0.5 : true) : null,
       b.description ? `"${b.description.slice(0, 90)}${b.description.length > 90 ? "…" : ""}"` : "Description not visible here (open the profile's About tab)",
-      "Write a 600–750 character description: what you do, where, and what makes you different. No links, no keyword stuffing.", 1),
+      "Write a description: what you do, where, and what makes you different. No links, no keyword stuffing.", 1),
     C("updates", "Posts or updates", b.hasUpdates || null, b.hasUpdates ? "Updates visible" : "No recent updates visible", "Post an update, offer or project photo every 1–2 weeks.", 1),
-    C("qa", "Questions & answers", b.hasQA || null, b.hasQA ? "Q&A visible" : "No Q&A seen", "Add and answer common customer questions yourself.", 1),
     C("name", "Business name has no keyword stuffing", /[|]|\b(best|cheap|#1|near me)\b/i.test(b.name) || (ts.length > 1 && has(b.name, ts) >= 1 && b.name.split(" ").length > 4) ? false : true,
       b.name, "Use your real business name only. Adding keywords or cities to the name breaks Google's guidelines and risks suspension.", 1),
   ];

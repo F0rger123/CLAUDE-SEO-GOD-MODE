@@ -18,7 +18,7 @@ Source: Google Search Central, "Optimizing your website for generative AI featur
 - **Things Google says to skip:** llms.txt and "special" markup (Google Search does not use them), "chunking" content into tiny pieces, rewriting content just for AI systems, seeking inauthentic mentions, overfocusing on structured data. There is "no ideal page length".
 - **Spam warning:** creating pages for fan-out queries primarily to manipulate rankings violates Google's scaled content abuse policy.
 - **Local:** Google Business Profiles help products and services show in AI responses and other Search results.
-- **Measurement:** Search Console's **Generative AI performance report**.
+- **Measurement:** Search Console's **Generative AI performance report** (clicks, impressions and CTR since December 2026), then the AI query groups in Insights.
 
 ### Where this workflow goes beyond Google's text
 
@@ -90,7 +90,7 @@ Track clicks and impressions for the changed pages (OBSERVED) plus the same with
 
 ## Crawler allowlist (robots.txt)
 
-Required allowed: `Googlebot`, `Bingbot`, `OAI-SearchBot`, `PerplexityBot`, `Claude-SearchBot`. Training bots (`GPTBot`, `ClaudeBot`, `Google-Extended`, `CCBot`) are the client's choice. `Google-Extended` does not affect Search or AI Overviews. Also check CDN/WAF bot blocking (robots.txt cannot show it).
+Required allowed: `Googlebot`, `Bingbot`, `OAI-SearchBot`, `PerplexityBot`, `Claude-SearchBot`. Training bots (`GPTBot`, `ClaudeBot`, `Google-Extended`, `CCBot`) are the client's choice. `Google-Extended` does not affect Search or AI Overviews, but blocking it also stops the Gemini app from grounding answers in the site. Also check CDN/WAF bot blocking (robots.txt cannot show it).
 
 ## Local businesses
 

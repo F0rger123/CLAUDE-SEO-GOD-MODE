@@ -44,6 +44,7 @@ from urllib.parse import urlparse
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "integrations"))
 sys.path.insert(0, str(ROOT))
+from google_watch import overlapping, ranking_updates  # noqa: E402
 
 # Rough organic CTR by position (INFERRED; varies by query and SERP features). Used only to spot pages that underperform.
 EXPECTED_CTR = {1: 0.28, 2: 0.15, 3: 0.10, 4: 0.07, 5: 0.05, 6: 0.04, 7: 0.03, 8: 0.025, 9: 0.02, 10: 0.02}
@@ -187,7 +188,7 @@ def find_opportunities(qp: list[dict], pages_now: list[dict], pages_prev: list[d
                 ops.append({"type": "ctr_gap", "page": path_of(r["page"]), "query": top[0]["query"] if top else "",
                             "queries": [x["query"] for x in top], "impressions": r["impressions"], "clicks": r["clicks"],
                             "ctr": round(r["ctr"], 4), "expected_ctr": exp, "position": round(r["position"], 1),
-                            "score": r["impressions"] * gap * 100, "suggest": "Rewrite the title and meta description to match these searches and promise the answer; keep under 60 / 155 characters."})
+                            "score": r["impressions"] * gap * 100, "suggest": "Rewrite the title and meta description to match these searches and promise the answer; put the important words first, because Google cuts long ones."})
 
     # Query-level: striking distance, unanswered, cannibalization.
     by_query: dict[str, list[dict]] = {}
@@ -204,7 +205,7 @@ def find_opportunities(qp: list[dict], pages_now: list[dict], pages_prev: list[d
         if 8 <= best["position"] <= 20 and best["impressions"] >= mi:
             ops.append({"type": "striking", "page": path_of(best["page"]), "query": q, "impressions": best["impressions"],
                         "clicks": best["clicks"], "position": round(best["position"], 1), "score": best["impressions"] * (21 - best["position"]) / 12,
-                        "suggest": "Answer this exact question near the top or in an FAQ, use the wording in a heading, and add 1-2 internal links to this page using it."})
+                        "suggest": "Answer this need better than the current results, with first-hand detail (own jobs, prices, photos). Use the searcher's wording only where it reads naturally, and add 1-2 relevant internal links to this page."})
         elif best["position"] > 20 and imp >= mi and sum(x["clicks"] for x in rows) == 0:
             ops.append({"type": "unanswered", "page": path_of(best["page"]), "query": q, "impressions": imp,
                         "position": round(best["position"], 1), "score": imp * 0.3,
@@ -361,7 +362,14 @@ def judge(before: dict, after: dict) -> str:
 
 
 def cmd_evaluate(a):
+    """Compare each change's 28 days before with the 28 after. A change whose periods overlap a Google core update is
+    marked "confounded" and teaches nothing: the update can move a page more than the edit did."""
     cfg = load_config(a.config)
+    try:
+        updates = ranking_updates()
+    except (RuntimeError, ValueError) as e:
+        print(f"{e}. Nothing evaluated: without it, a Google update could be mistaken for a result. It tries again next run.")
+        return
     hist = read_jsonl(cfg["_state"] / "history.jsonl")
     learn = load_learnings(cfg)
     wait = int(cfg["evaluate_after_days"])
@@ -375,6 +383,13 @@ def cmd_evaluate(a):
             continue
         start = (changed + timedelta(days=4)).isoformat()
         after = page_metrics(cfg, h["page"], start, (changed + timedelta(days=wait + 3)).isoformat())
+        # The before-numbers are the window_days that ended about 3 days before the change (windows()).
+        hits = overlapping(updates, changed - timedelta(days=int(cfg["window_days"]) + 3), end)
+        if hits:
+            h["after"], h["outcome"], h["evaluated"], h["updates"] = after, "confounded", date.today().isoformat(), [u["name"] for u in hits]
+            n += 1
+            print(f"{h['id']}: {h['type']} on {h['page']} -> NOT COUNTED ({', '.join(h['updates'])} overlaps it; before {h['before']}, after {after})")
+            continue
         verdict = judge(h["before"], after)
         h["after"], h["outcome"], h["evaluated"] = after, verdict, date.today().isoformat()
         for key in {h["type"], h.get("opportunity") or h["type"]}:

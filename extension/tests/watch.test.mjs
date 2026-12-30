@@ -16,6 +16,7 @@ assert.equal(p({ ...page(""), robots: "googlebot: noindex" }), "noindex");
 assert.equal(p({ ...page(""), robots: "otherbot: noindex" }), null);
 for (const s of [500, 503, 404, 410]) assert.equal(p({ status: s }), "error");
 for (const s of [401, 403, 429]) assert.equal(p({ status: s }), null, "a blocked robot isn't an outage");
+for (const s of [401, 403, 429]) assert.equal(judge({ status: s }), undefined, "and not proof that it works either");
 assert.equal(p({ failed: true }), "down");
 
 // Announced once, kept while it lasts, and announced again when it's over.

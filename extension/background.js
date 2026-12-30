@@ -105,7 +105,9 @@ chrome.alarms.onAlarm.addListener(async (a) => { if (a.name !== "daily") return;
 chrome.notifications?.onClicked.addListener(async (id) => {
   if (!id.startsWith("sgm-")) return;
   const [tab] = await chrome.tabs.query({ active: true, lastFocusedWindow: true });
-  if (tab) chrome.sidePanel.open({ tabId: tab.id }).catch(() => {});
+  // Chrome opens the panel only right after a click, and may not count this one: then it opens in a tab.
+  const inTab = () => chrome.tabs.create({ url: "sidepanel.html" });
+  if (tab) chrome.sidePanel.open({ tabId: tab.id }).catch(inTab); else inTab();
   const mode = id === "sgm-update" ? "google" : "track";
   await chrome.storage.local.set({ mode, openMode: { mode, at: Date.now() } });
 });

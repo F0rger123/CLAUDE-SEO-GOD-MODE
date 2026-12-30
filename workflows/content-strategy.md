@@ -39,7 +39,7 @@ Facts needed from client: [CONFIRM: ...]
 Proof to include: photos, project, review, credential
 Internal links in: (pages that will link here)
 Internal links out:
-Schema: Service / FAQPage / Article / BreadcrumbList
+Schema: Service / Article / BreadcrumbList
 CTA:
 ```
 

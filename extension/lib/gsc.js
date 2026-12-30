@@ -116,8 +116,11 @@ async function readSite(call, sites, origin, { was = null, list = null, now = Da
   const days = fillDays(await q(plus(today, -486), today, ["date"], { rowLimit: 25000 }), today);
   const end = days.at(-1)?.[0] || plus(today, -3), a = plus(end, 1 - SPAN), b1 = plus(a, -1), b0 = plus(b1, 1 - SPAN);
   const both = async (dim, n) => pair(...(await Promise.all([q(a, end, [dim]), q(b0, b1, [dim])])), n);
-  const [queries, pages, devices, countries, qp, maps, ai, ai0] = await Promise.all([both("query", 60), both("page", 40), both("device", 5), both("country", 8), q(a, end, ["query", "page"]),
+  // A domain property also lists the pages of its subdomains (a staging site, a shop): only this website's own count.
+  const own = (rows) => rows.filter((x) => { try { return new URL(x.k).hostname.replace(/^www\./, "") === new URL(origin).hostname.replace(/^www\./, ""); } catch { return true; } });
+  const [queries, allPages, devices, countries, qp, maps, ai, ai0] = await Promise.all([both("query", 60), both("page", 40), both("device", 5), both("country", 8), q(a, end, ["query", "page"]),
     call(base + "/sitemaps").catch(() => null), q(a, end, ["date"], { scope: "generativeAi" }).catch(() => null), q(b0, b1, ["date"], { scope: "generativeAi" }).catch(() => null)]);
+  const pages = own(allPages);
   // Which page Google shows for each search: the one seen most.
   const page = new Map(); for (const r of qp) { const [k, u] = r.keys; if (!page.has(k) || page.get(k)[1] < r.impressions) page.set(k, [u, r.impressions]); }
   for (const x of queries) if (page.has(x.k)) x.u = page.get(x.k)[0];
@@ -125,7 +128,7 @@ async function readSite(call, sites, origin, { was = null, list = null, now = Da
   // The last full month, for the client report: asked for once, when Google has finished it.
   const m = lastMonth(today), done = end >= monthEnd(m);
   let month = was?.month?.m === m && was.property === prop.url ? was.month : null;
-  if (!month && done) { const p = shiftMonth(m, -1), get = async (dim) => pair(...(await Promise.all([q(m + "-01", monthEnd(m), [dim]), q(p + "-01", monthEnd(p), [dim])])), 15); month = { m, queries: await get("query"), pages: await get("page"), ai: tot(await q(m + "-01", monthEnd(m), ["date"], { scope: "generativeAi" }).catch(() => null)) }; }
+  if (!month && done) { const p = shiftMonth(m, -1), get = async (dim) => pair(...(await Promise.all([q(m + "-01", monthEnd(m), [dim]), q(p + "-01", monthEnd(p), [dim])])), 15); month = { m, queries: await get("query"), pages: own(await get("page")), ai: tot(await q(m + "-01", monthEnd(m), ["date"], { scope: "generativeAi" }).catch(() => null)) }; }
   // Is it in Google? The homepage and the pages that were seen the most (Google allows 2,000 of these a day).
   const home = origin + "/", seen = [...pages].sort((x, y) => Math.max(y.i, y.pi) - Math.max(x.i, x.pi)).map((x) => x.k).filter((u) => !u.includes("#") && (origin.startsWith("http:") || u.startsWith("https:")));
   const urls = [...new Set([seen.find((u) => { try { return new URL(u).pathname === "/"; } catch { return false; } }) || home, ...seen])].slice(0, 10), index = [];
@@ -185,9 +188,9 @@ export function gscMoves(g) {
     const lost = g.pages.filter((x) => x.c < x.pc && clear(x.c, x.pc)).sort((a, b) => b.pc - b.c - (a.pc - a.c)), fell = g.queries.filter((x) => x.i >= 20 && x.pi >= 20 && x.p != null && x.pp != null && x.pp <= 10 && x.p - x.pp >= 3).sort((a, b) => b.pi - a.pi);
     if (down) add("alert", `clicks:${mo}`, 88, `Fewer clicks from Google: ${num(before.c)} to ${num(now.c)}`, `Last 28 days next to the 28 before. Shown ${times(now.i)}, ${times(before.i)} before.${yr}${season}`,
       now.i < before.i * 0.8 ? "Google showed the site less, so look at the searches that dropped below." : now.i > before.i * 1.2 ? "Google shows the site more, but on searches people click less. Look at which page lost the clicks." : "It was shown about as often but clicked less. Look at the titles and descriptions of the main pages.");
-    if (lost.length) add("alert", `pages:${mo}:${pathOf(lost[0].k)}`, down ? 79 : 84, lost.length === 1 ? `${pathOf(lost[0].k) === "/" ? "The homepage" : pathOf(lost[0].k)} is losing clicks` : `${lost.length} pages are losing clicks`,
+    if (lost.length) add("alert", `pages:${mo}`, down ? 79 : 84, lost.length === 1 ? `${pathOf(lost[0].k) === "/" ? "The homepage" : pathOf(lost[0].k)} is losing clicks` : `${lost.length} pages are losing clicks`,
       `Last 28 days next to the 28 before: ${listOf(lost.map((x) => `${pageName(x.k)} (${x.pc} to ${x.c} clicks)`))}.`, "Check what changed on the page this month, then search its main phrase and see who is above it now.");
-    if (fell.length) add("alert", `fell:${mo}:${fell[0].k}`, 78, fell.length === 1 ? `Dropped on Google for “${fell[0].k}”` : `Dropped on Google for ${fell.length} searches`,
+    if (fell.length) add("alert", `fell:${mo}`, 78, fell.length === 1 ? `Dropped on Google for “${fell[0].k}”` : `Dropped on Google for ${fell.length} searches`,
       `${listOf(fell.map((x) => `“${x.k}” (average spot ${x.pp} to ${x.p})`))}.`, "Bring the page that shows for it up to date: answer that search better than the pages above it.");
     if (up) add("win", `up:${mo}`, 45, `More clicks from Google: ${num(before.c)} to ${num(now.c)}`, `Last 28 days next to the 28 before.${yr}`);
   }

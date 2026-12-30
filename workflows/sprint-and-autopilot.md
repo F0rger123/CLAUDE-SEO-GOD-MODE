@@ -40,7 +40,7 @@ python scripts/state/client_state.py checkpoint <slug> --source gsc --metric "sp
 ### Week 4: measure and decide
 
 - Re-pull the same query/page data for the last 28 days and compare with day 0 (`compare_periods.py`).
-- Report movement as OBSERVED numbers. Attribute it to the sprint only as INFERRED, and name other possible causes (seasonality, algorithm updates, competitor changes).
+- Report movement as OBSERVED numbers. Attribute it to the sprint only as INFERRED, and name other possible causes (seasonality, competitor changes, and Google updates: `google_watch.py updates`).
 - Decide: continue, switch page, or stop. Log the result in state.
 
 ## Part B: daily autopilot (lightweight)

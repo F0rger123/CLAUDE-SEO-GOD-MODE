@@ -12,7 +12,7 @@ Page speed is measured from the site itself: the extension looks at the homepage
 
 **Compete view (only when you use it):** it reads the Google search results page or Google Maps page you have open (what's on screen), loads the web pages ranking there to compare them with yours, and sends the keyword you type to Google autocomplete (`suggestqueries.google.com`) for keyword ideas. It never runs Google searches by itself.
 
-**Site watch (every 6 hours, for your own and clients' websites; off in Settings or Account):** the extension or the phone opens each homepage and robots.txt to see that the site is up and Google may read it. Nothing is sent anywhere else.
+**Site watch (every 6 hours, for your own and clients' websites; off in Settings or Account):** the extension or the phone opens each homepage and robots.txt to see that the site is up and Google may read it. When a site doesn't answer, it also opens an empty Google page (gstatic.com) to see whether the internet works at all. Nothing is sent anywhere else.
 
 **Google Search Console (only if you connect it):** the key file you pick is kept in this browser's or phone's local storage. It is never synced, exported or sent to us; it is only used to sign in to Google (`oauth2.googleapis.com`) for read-only access. The extension or app then reads your own sites' search numbers from Google once a day. The numbers are saved on your device and, if sync is on, sync like the rest of your sites' data. **Disconnect** deletes the key.
 

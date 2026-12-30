@@ -8,7 +8,7 @@
 import { botChallenge, isNoindex, isNosnippet, LOCAL_TYPES, normalizeUrl, parseJsonld, parsePage, sameSite, schemaTypes } from "./pyparse.js";
 import { parseRobots, robotsAllows } from "./site.js";
 
-export const RUBRIC_VERSION = "2.1";
+export const RUBRIC_VERSION = "2.2";
 // The lookbehind stops a phone being read out of a longer number (an order number, a ZIP+4 run).
 const PHONE_RE = /(?<![\w+])(?:\+?1[\s.-]?)?\(?\d{3}\)?[\s.-]?\d{3}[\s.-]?\d{4}\b/g;
 const CRAWL_UA = "AgencyZeroSEO";
@@ -70,30 +70,30 @@ export const SITE_CHECKS = {
   "site-https": { why: "Browsers mark plain-HTTP sites as not secure and search engines prefer HTTPS.", goal: "Serve every page over HTTPS and 301-redirect http to https.", guide: TECH, say: "switch the site to HTTPS", setup: true },
   "site-host": { why: "If http:// and www/non-www versions all load, search engines see duplicate copies and split your links.", goal: "301-redirect http:// and the other www/non-www host to the one canonical https host (in the CDN or host settings if there is one).", guide: TECH, say: "redirect http and www to one address", setup: true },
   "site-sitemap": { why: "A clean sitemap tells search engines which pages exist and should be indexed.", goal: "Publish an XML sitemap listing only 200, indexable, canonical URLs, and reference it in robots.txt.", guide: IDX, say: "publish a clean XML sitemap", setup: true },
-  "site-200": { why: "Links to error pages waste crawling and lose the value of those links.", goal: "Fix or 301-redirect the URLs that return errors and update links pointing at them.", guide: TECH, say: "fix pages that return errors" },
+  "site-200": { why: "Links to error pages waste crawling and lose the value of those links.", goal: "Fix pages that return 5xx. For removed pages, 301 only to a close replacement; otherwise keep the 404/410 and remove the links and sitemap entries pointing at them. Never redirect them all to the homepage.", guide: TECH, say: "fix pages that return errors" },
   "site-indexable": { why: "Pages with noindex or a canonical pointing elsewhere can't show up in Google or AI answers.", goal: "Remove unintended noindex tags and make each page's canonical point to itself.", guide: IDX, say: "make key pages indexable" },
-  "site-404": { why: "If unknown URLs return 200, junk URLs can get indexed as thin duplicate pages.", goal: "Make unknown URLs return HTTP 404 (or 410) instead of 200.", guide: TECH, say: "return a real 404 for missing pages", setup: true },
+  "site-404": { why: "If unknown URLs return 200, Google spends crawling on pages that don't exist and may leave them out as soft 404s.", goal: "Make unknown URLs return HTTP 404 (or 410) instead of 200.", guide: TECH, say: "return a real 404 for missing pages", setup: true },
   "site-canonical": { why: "A self-referencing canonical tells search engines which URL is the main copy.", goal: "Add a self-referencing <link rel=\"canonical\"> to every indexable page.", guide: TECH, say: "add canonical tags" },
   "site-links": { why: "Internal links to broken or redirected URLs waste crawl budget and slow users down.", goal: "Update internal links so they point straight at the final 200 URL.", guide: TECH, say: "fix broken and redirected internal links" },
   "site-ssr": { why: "Many crawlers and AI bots don't run JavaScript, so JS-only content is invisible to them.", goal: "Server-render or prerender the main content of these pages.", guide: TECH, say: "server-render the content" },
-  "site-titles": { why: "The title is the blue link in Google. Too short, too long or duplicated titles lose clicks.", goal: "Give every page a unique, descriptive title of about 50–60 characters: topic first, brand last.", guide: ONP, say: "rewrite page titles" },
-  "site-desc": { why: "The meta description is usually the snippet under the link; a good one earns the click.", goal: "Write a unique 120–160 character meta description for each page: benefit, proof, call to action.", guide: ONP, say: "write meta descriptions" },
-  "site-h1": { why: "One clear H1 tells people and machines what the page is about.", goal: "Give every page exactly one H1 that says what the page is about.", guide: ONP, say: "give each page one H1" },
-  "site-headings": { why: "Headings work as an outline; skipped levels make the structure harder to follow.", goal: "Fix heading order so levels aren't skipped (H2 then H3, not H2 then H4).", guide: ONP, say: "fix heading order" },
+  "site-titles": { why: "The title is the link people see in Google. Missing, vague or duplicated titles lose clicks.", goal: "Give every page its own descriptive title: topic first, brand last. Google sets no length limit but cuts long ones, so put the important words first.", guide: ONP, say: "rewrite page titles" },
+  "site-desc": { why: "The meta description is usually the snippet under the link; a good one earns the click.", goal: "Write a unique meta description for each page: benefit, proof, call to action. Google cuts long ones to fit, so lead with what matters.", guide: ONP, say: "write meta descriptions" },
+  "site-h1": { why: "A clear main heading tells people and Google what the page is about.", goal: "Give every page a clear main heading (H1) that says what the page is about.", guide: ONP, say: "give each page a main heading" },
+  "site-headings": { why: "Screen readers use headings as an outline. Google says their order doesn't matter for Search.", goal: "Fix heading order so levels aren't skipped (H2 then H3, not H2 then H4).", guide: ONP, say: "fix heading order" },
   "site-alt": { why: "Alt text describes images to search engines, AI and screen readers.", goal: "Add descriptive alt text to meaningful images and alt=\"\" to decorative ones.", guide: ONP, say: "add image alt text" },
   "site-mobile": { why: "Google indexes the mobile version; the viewport and language tags are basic requirements.", goal: "Add <meta name=\"viewport\"> and <html lang> on every page.", guide: TECH, say: "add viewport and language tags" },
-  "site-social": { why: "Social cards control how links look when shared in chat apps and social media.", goal: "Add og:title, og:description, og:image (1200×630) and twitter:card to every page.", guide: ONP, say: "add social share cards" },
-  "site-words": { why: "Thin pages rarely rank or get quoted; specifics are what people and AI look for.", goal: "Expand thin pages with real specifics (process, pricing factors, proof, FAQs) or merge them.", guide: ANS, say: "add substance to thin pages" },
+  "site-social": { why: "Social cards control how links look when shared, and Google may use og:image as the thumbnail in Search and Discover.", goal: "Add og:title, og:description, og:image (1200×630) and twitter:card to every page.", guide: ONP, say: "add social share cards" },
+  "site-words": { why: "Google has no word-count target. A short page is fine when it answers everything a visitor came for.", goal: "Look at the short pages: add real specifics only where a visitor would still have questions, or merge them.", guide: ANS, say: "add substance to thin pages" },
   "site-inlinks": { why: "Pages with few internal links look unimportant and get crawled less.", goal: "Link every important page from the navigation or 2–3 related pages with descriptive anchors.", guide: ONP, say: "link to your orphaned pages" },
   "site-ttfb": { why: "Slow HTML slows crawling and every visit.", goal: "Add page caching or a CDN so HTML responds in under a second.", guide: TECH, say: "speed up the server" },
-  "site-entity": { why: "Organization or LocalBusiness schema tells Google and AI who you are, where and how to reach you.", goal: "Add Organization or LocalBusiness JSON-LD to the homepage (name, url, logo, phone, address/areaServed, sameAs).", guide: SCH, say: "add business schema", setup: true },
+  "site-entity": { why: "Organization or LocalBusiness schema helps search engines read your business facts. Google says it isn't required for its AI features.", goal: "Add Organization or LocalBusiness JSON-LD to the homepage (name, url, logo, phone, address/areaServed, sameAs).", guide: SCH, say: "add business schema", setup: true },
   "site-jsonld": { why: "Broken JSON-LD is ignored entirely.", goal: "Fix the JSON syntax errors in structured data.", guide: SCH, say: "fix broken schema" },
   "site-pageschema": { why: "Page-type schema (breadcrumbs, services, articles) helps search engines understand each page.", goal: "Add BreadcrumbList and page-type schema (Service, Product, Article) that matches visible content.", guide: SCH, say: "add page-level schema" },
   "site-perf": { why: "Slow mobile pages lose visitors and rank lower.", goal: "Make the homepage lighter: trim its HTML, add defer to scripts in <head>, combine stylesheets, and lazy-load images below the fold.", guide: TECH, say: "speed up mobile pages" },
   "site-eligible": { why: "nosnippet, max-snippet:0 or noindex stop a page from being quoted in search or AI answers.", goal: "Remove nosnippet, max-snippet:0 and noindex from pages that should be quoted.", guide: ANS, say: "let search engines quote your pages" },
-  "site-questions": { why: "Answer engines match the questions people ask; question headings make answers easy to find.", goal: "Add the real questions customers ask as H2/H3 headings on key pages, each followed by a direct answer.", guide: ANS, say: "add question headings" },
-  "site-lead": { why: "A short direct answer at the top is what gets quoted.", goal: "Open each key page with a plain 1–3 sentence (25–90 word) answer to the page's main question, then the detail.", guide: ANS, say: "open pages with a direct answer" },
-  "site-faq": { why: "FAQ sections answer follow-up questions; FAQ schema must match what's visible.", goal: "Add an FAQ section with real customer questions; add FAQPage schema only if it matches the visible Q&A.", guide: ANS, say: "add an FAQ" },
+  "site-questions": { why: "Headings that say what people ask make answers easy to find. A readability habit: Google says AI features need no special format.", goal: "Add the real questions customers ask as H2/H3 headings on key pages, each followed by a direct answer.", guide: ANS, say: "add question headings" },
+  "site-lead": { why: "A short direct answer at the top helps readers. A readability habit: Google says AI features need no special format.", goal: "Open each key page with a plain 1–3 sentence (25–90 word) answer to the page's main question, then the detail.", guide: ANS, say: "open pages with a direct answer" },
+  "site-faq": { why: "Answering real customer questions helps people decide. FAQ schema is optional: Google stopped showing FAQ results in May 2026.", goal: "Answer real customer questions on the page. If there is FAQPage schema, it must match the visible Q&A word for word.", guide: ANS, say: "add an FAQ" },
   "site-h2": { why: "Sections with H2s make pages scannable and easy to quote in parts.", goal: "Break long pages into sections with H2s, lists and tables.", guide: ANS, say: "break pages into sections" },
   "site-rawhtml": { why: "Answer engines read the raw HTML; JS-only text is often missed.", goal: "Server-render content so answer engines can read it without JavaScript.", guide: ANS, say: "put content in the raw HTML" },
   "site-aibots": { why: "Blocking AI search crawlers keeps you out of ChatGPT search, Perplexity and Claude answers.", goal: "Allow Googlebot, Bingbot, OAI-SearchBot, PerplexityBot and Claude-SearchBot in robots.txt.", guide: GEOW, say: "allow AI search crawlers", setup: true },
@@ -149,7 +149,8 @@ async function pyFetch(url, { timeout = 20000, headers: send, signal = null } = 
 /** No answer at all (network error): unknown, so crawl as if allowed and don't score the bot rules (robotsUnknown). */
 function robotsFrom(r) {
   if (r.status == null) return [];
-  if (r.status >= 400 && r.status < 500) return [];
+  // Google reads 429 like a server error: it stops crawling. Every other 4xx means no rules.
+  if (r.status >= 400 && r.status < 500 && r.status !== 429) return [];
   if (r.status !== 200) return [[["*"], [[false, "/"]]]];
   return parseRobots(r.body);
 }
@@ -448,13 +449,13 @@ export async function rateSite(siteUrl, { maxPages = 30, onProgress = () => {}, 
   if (!smOk) kit("site-sitemap", "Sitemap to publish (URLs this scan found)", "xml", `<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n${idx.map((p) => `  <url><loc>${p.url}</loc></url>`).join("\n")}\n</urlset>\n\nAdd to robots.txt:\nSitemap: ${normalizeUrl("/sitemap.xml", site)}`);
   const bad200 = failing(reached, (p) => p.status === 200);
   add("site-200", "crawl", "Pages return 200", share(reached, (p) => p.status === 200), 5, `${reached.length - bad200.length}/${reached.length} crawled URLs returned 200${eg(bad200)}`,
-    "Fix or 301-redirect URLs that return 4xx/5xx, and update links pointing to them.", "OBSERVED", "High", bad200);
+    "Fix pages that return 5xx. For removed pages, 301 only to a close replacement; otherwise leave the 404/410 and remove links and sitemap entries. Never send them all to the homepage.", "OBSERVED", "High", bad200);
   const notidx = failing(ok, (p) => p.indexable);
   add("site-indexable", "crawl", "Pages are indexable", share(ok, (p) => p.indexable), 6, `${idx.length}/${ok.length} HTML pages indexable${eg(notidx)}`,
     "Remove unintended noindex tags and make canonicals self-referencing.", "OBSERVED", "High", notidx);
   const bogus = await pyFetchS(normalizeUrl(`/zz-${Math.random().toString(16).slice(2, 12)}-not-a-page`, site), { timeout: 15000 });
   add("site-404", "crawl", "Missing pages return a real 404", bogus.status == null ? null : [404, 410].includes(bogus.status) ? 1 : 0, 3, bogus.status == null ? "the test address didn't answer, so unknown" : `random URL returned HTTP ${bogus.status}` + (bogus.status === 200 ? " (soft 404)" : ""),
-    "Make unknown URLs return HTTP 404/410 instead of 200, so junk URLs don't get indexed.", "OBSERVED", "Medium");
+    "Make unknown URLs return HTTP 404/410 instead of 200, so Google doesn't waste crawling on them.", "OBSERVED", "Medium");
   const nocanon = failing(ok, (p) => p.canonical);
   add("site-canonical", "crawl", "Canonical tag on every page", share(ok, (p) => p.canonical), 2, `${ok.length - nocanon.length}/${ok.length} pages${eg(nocanon)}`,
     "Add a self-referencing <link rel=canonical> to every indexable page.", "OBSERVED", "Low", nocanon);
@@ -466,27 +467,31 @@ export async function rateSite(siteUrl, { maxPages = 30, onProgress = () => {}, 
     "Server-render or prerender main content; many crawlers and AI bots don't run JavaScript.", "OBSERVED", "High", js);
 
   // ---- on-page
-  const titleOk = (p) => clen(p.title) >= 25 && clen(p.title) <= 60;
+  // Google sets no length limit for titles or descriptions (it cuts them to fit the screen), so length is only noted.
+  const titleOk = (p) => clen(p.title.trim()) >= 10;
   const titles = ok.filter((p) => p.title).map((p) => p.title.toLowerCase());
   const dupTitles = new Set(titles.filter((t) => titles.indexOf(t) !== titles.lastIndexOf(t)));
   const uniq = new Set(titles).size / Math.max(1, ok.length);
   let bad = failing(ok, titleOk);
-  add("site-titles", "onpage", "Titles 25–60 chars and unique", (share(ok, titleOk) || 0) * uniq, 7, `${ok.length - bad.length}/${ok.length} in range; ${dupTitles.size} duplicated${eg(bad)}`,
-    "Give every page a unique, descriptive title of ~50–60 characters: topic first, brand last.", "OBSERVED", "High", bad);
+  add("site-titles", "onpage", "Titles descriptive and unique", (share(ok, titleOk) || 0) * uniq, 7, `${ok.length - bad.length}/${ok.length} descriptive; ${dupTitles.size} duplicated; ${ok.filter((p) => clen(p.title) > 60).length} may be cut off in results (over 60 characters, not scored)${eg(bad)}`,
+    "Give every page its own descriptive title: topic first, brand last. Long titles may be cut off, so put the important words first.", "OBSERVED", "High", bad);
   if (bad.length) kit("site-titles", "Titles to rewrite (path, length, current title)", "text", ok.filter((p) => !titleOk(p)).map((p) => `${pathOf(p.url)}  [${clen(p.title)} chars]  ${p.title || "(missing)"}`).join("\n").slice(0, 3000));
-  const descOk = (p) => clen(p.meta_description) >= 70 && clen(p.meta_description) <= 170;
+  const descs = ok.map((p) => (p.meta_description || "").trim().toLowerCase());
+  const descOk = (p) => clen((p.meta_description || "").trim()) >= 50 && descs.filter((d) => d === p.meta_description.trim().toLowerCase()).length === 1;
   bad = failing(ok, descOk);
-  add("site-desc", "onpage", "Meta descriptions 70–170 chars", share(ok, descOk), 4, `${ok.length - bad.length}/${ok.length} in range${eg(bad)}`,
-    "Write a unique 120–160 character description per page: benefit, proof, call to action.", "OBSERVED", "Medium", bad);
+  add("site-desc", "onpage", "Meta descriptions present and unique", share(ok, descOk), 4, `${ok.length - bad.length}/${ok.length} pages${eg(bad)}`,
+    "Write a unique description per page: benefit, proof, call to action. Google cuts long ones to fit, so lead with what matters.", "OBSERVED", "Medium", bad);
   if (bad.length) kit("site-desc", "Meta descriptions to rewrite (path, length, current)", "text", ok.filter((p) => !descOk(p)).map((p) => `${pathOf(p.url)}  [${clen(p.meta_description)} chars]  ${p.meta_description || "(missing)"}`).join("\n").slice(0, 3000));
-  bad = failing(ok, (p) => p.h1.length === 1);
-  add("site-h1", "onpage", "Exactly one H1", share(ok, (p) => p.h1.length === 1), 4, `${ok.length - bad.length}/${ok.length} pages${eg(bad)}`,
-    "Use one clear H1 per page that says what the page is about.", "OBSERVED", "Medium", bad);
+  const h1Ok = (p) => p.h1.some((h) => h.trim());
+  bad = failing(ok, h1Ok);
+  add("site-h1", "onpage", "Clear main heading (H1)", share(ok, h1Ok), 4, `${ok.length - bad.length}/${ok.length} pages${eg(bad)}`,
+    "Give every page a clear main heading (H1) that says what the page is about.", "OBSERVED", "Medium", bad);
   const skips = ok.map((p) => [pathOf(p.url), skippedLevels(p.heading_levels)]);
   bad = skips.filter(([, s]) => s.length).map(([u]) => u);
-  add("site-headings", "onpage", "Logical heading order", share(skips, (x) => !x[1].length), 2,
+  // Google: heading order doesn't matter for Search. Screen readers do use it, so it is reported.
+  add("site-headings", "info", "Heading order (accessibility, not scored)", null, 0,
     bad.length ? ("skips: " + skips.filter(([, s]) => s.length).map(([u, s]) => `${u} (${[...new Set(s)].sort().join(", ")})`).join("; ")).slice(0, 300) : "no skipped levels",
-    "Don't skip heading levels (H2 then H4); use headings as an outline.", "OBSERVED", "Low", bad);
+    "", "OBSERVED", "Medium", bad);
   const imgs = ok.flatMap((p) => p.images).filter((i) => i.src);
   const withAlt = imgs.filter((i) => i.alt != null).length;
   add("site-alt", "onpage", "Images have alt text", imgs.length ? withAlt / imgs.length : 1, 3, `${withAlt}/${imgs.length} images`,
@@ -504,8 +509,8 @@ export async function rateSite(siteUrl, { maxPages = 30, onProgress = () => {}, 
 
   // ---- content
   bad = failing(idx, (p) => p.word_count >= 250);
-  add("site-words", "content", "Pages have substantial text (250+ words)", share(idx, (p) => p.word_count >= 250), 8, `${idx.length - bad.length}/${idx.length} indexable pages${eg(bad)}`,
-    "Expand thin pages with specifics customers need (process, pricing factors, proof, FAQs) or merge them.", "INFERRED", "Medium", bad);
+  add("site-words", "info", "Short pages to look at (not scored)", null, 0, `${bad.length} indexable page(s) under 250 words${eg(bad)}. Google has no word-count target; add to a page only if a visitor would still have questions`,
+    "", "INFERRED", "Medium", bad);
   const others = idx.filter((p) => p.url !== site);
   // With only a few pages crawled, most links point at pages that were never fetched, so a page's inlink count is
   // mostly missing data, not a site problem: report it as unknown instead of failing it (rate_site.py does the same).
@@ -554,19 +559,19 @@ export async function rateSite(siteUrl, { maxPages = 30, onProgress = () => {}, 
   add("site-eligible", "aeo", "Pages eligible for snippets (no nosnippet/noindex)", Math.max(0, (share(rows, (r) => r.status === 200) || 0) - blockedPages.length / Math.max(1, rows.length)), 25,
     `${blockedPages.length} page(s) with a snippet/index blocker`, "Remove nosnippet / max-snippet:0 / noindex from pages you want quoted.", "OBSERVED", "High", blockedPages.map(pathOf));
   bad = failing(rows, (r) => (r.question_headings || 0) >= 1);
-  add("site-questions", "aeo", "Question-style headings (what/how/why/cost…)", share(rows, (r) => (r.question_headings || 0) >= 1), 20, `${rows.length - bad.length}/${rows.length} pages${eg(bad)}`,
-    "Add the real questions customers ask as H2/H3 headings on key pages.", "INFERRED", "Medium", bad);
+  add("site-questions", "aeo", "Question-style headings (what/how/why/cost…)", share(rows, (r) => (r.question_headings || 0) >= 1), 5, `${rows.length - bad.length}/${rows.length} pages${eg(bad)}`,
+    "Where customers really ask it, use the question as a heading and answer it right below. A readability habit: Google says AI features need no special format.", "INFERRED", "Medium", bad);
   const leadOk = (r) => (r.lead_words || 0) >= 25 && (r.lead_words || 0) <= 90;
   bad = failing(rows, leadOk);
-  add("site-lead", "aeo", "Direct answer near the top (25–90 word opener)", share(rows, leadOk), 20, `${rows.length - bad.length}/${rows.length} pages${eg(bad)}`,
-    "Open key pages with a plain 1–3 sentence answer to the page's main question, then the detail.", "INFERRED", "Medium", bad);
+  add("site-lead", "aeo", "Direct answer near the top (25–90 word opener)", share(rows, leadOk), 5, `${rows.length - bad.length}/${rows.length} pages${eg(bad)}`,
+    "Open key pages with a plain 1–3 sentence answer to the page's main question, then the detail. It helps readers; Google asks for no special format.", "INFERRED", "Medium", bad);
   const faqBad = findings.filter((f) => f.finding.includes("FAQPage question not in visible text"));
   const hasFaq = allTypes.has("FAQPage");
-  add("site-faq", "aeo", "FAQ content (and FAQ schema matches visible text)", hasFaq && !faqBad.length ? 1 : hasFaq ? 0.5 : rows.some((r) => (r.question_headings || 0) >= 3) ? 0.6 : 0, 15,
-    `FAQPage schema: ${hasFaq ? "yes" : "no"}; mismatches: ${faqBad.length}`, "Add an FAQ section with real customer questions; FAQ schema only if it matches the visible Q&A.", "OBSERVED", "Low");
+  add("site-faq", "aeo", "Answers customer questions (FAQ; any FAQ schema matches the page)", hasFaq && faqBad.length ? 0.5 : hasFaq || rows.some((r) => (r.question_headings || 0) >= 3) ? 1 : 0, 10,
+    `FAQPage schema: ${hasFaq ? "yes" : "no"}; mismatches: ${faqBad.length}`, "Answer real customer questions on the page. FAQPage schema is optional, earns no Google rich result, and must match the visible text.", "OBSERVED", "Low");
   const twoH2 = (p) => p.heading_levels.filter((l) => l === 2).length >= 2;
   bad = failing(ok, twoH2);
-  add("site-h2", "aeo", "Scannable structure (2+ H2 sections)", share(ok, twoH2), 10, `${ok.length - bad.length}/${ok.length} pages${eg(bad)}`,
+  add("site-h2", "aeo", "Scannable structure (2+ H2 sections)", share(ok, twoH2), 5, `${ok.length - bad.length}/${ok.length} pages${eg(bad)}`,
     "Break long pages into sections with H2s, lists, and tables.", "INFERRED", "Low", bad);
   add("site-rawhtml", "aeo", "Content in raw HTML (no JS-only rendering)", share(ok, (p) => !p.js_shell_suspect), 10, "raw HTML text present",
     "Server-render content so answer engines can read it without JavaScript.", "OBSERVED", "High", js);
@@ -655,7 +660,7 @@ export async function rateSite(siteUrl, { maxPages = 30, onProgress = () => {}, 
   const potential = Math.min(100, overall + pyRound(tips.slice(0, 5).reduce((a, t) => a + (t.gain || 0), 0)));
   const cats = Object.fromEntries(SEO_CATS.map((k) => [k, scoreOf([k])]));
   const unknown = ["Rankings, clicks, impressions and queries (needs Google Search Console)", "Whether pages are actually indexed (needs Search Console URL Inspection)",
-    "Bing index coverage and Copilot/ChatGPT search traffic (needs Bing Webmaster Tools)", "Backlinks and brand mentions (needs a backlink data source)",
+    "Whether Search Console > Settings > Search generative AI includes this site (it does by default; if switched off, the site can't appear in AI Overviews or AI Mode)", "Bing index coverage and Copilot/ChatGPT search traffic (needs Bing Webmaster Tools)", "Backlinks and brand mentions (needs a backlink data source)",
     "Whether AI assistants cite the site today (needs prompt checks or a tracker)", "Google Business Profile completeness (manual check)"];
   return {
     site, host, rubric_version: RUBRIC_VERSION, pages_rated: ok.length, hit_page_limit: hitLimit, priority: tips.map((t) => t.id),

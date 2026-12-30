@@ -32,6 +32,10 @@ python scripts/state/client_state.py checkpoint <slug> --source gsc --metric avg
 
 Also note the indexed page count from Search Console > Pages (manual: the API does not expose the coverage report totals) as `--metric indexed_pages`.
 
+## Before comparing two periods
+
+Run `python scripts/google_watch.py updates`. If a core update overlaps either period, or finished less than 7 days before the later one starts, say so and don't credit or blame a change. Google's advice: wait a full week after the update finishes, then compare with a week before it started.
+
 ## Analysis recipes
 
 All from exported CSVs; no extra API calls.
@@ -41,7 +45,7 @@ All from exported CSVs; no extra API calls.
 | Quick wins | Queries with position 4–20 and impressions above the site median: improve the ranking page (on-page workflow). |
 | CTR problems | Position ≤ 5 but CTR far below siblings: rewrite title/description. |
 | Cannibalization | `--dimensions query,page`: same query split across 2+ pages with similar impressions. |
-| Brand vs non-brand | `--filter query~notContains~<brand>` for non-brand performance. |
+| Brand vs non-brand | `--dimensions brandedClassification` where the property has it, else `--filter query~notContains~<brand>`. |
 | Local intent | Filter queries containing city names/"near me". |
 | Decliners | `scripts/reporting/compare_periods.py prev.csv cur.csv` losers list; check for lost pages, indexing, or SERP changes. |
 | Content gaps | Queries with impressions but no good matching page: content plan. |

@@ -84,6 +84,7 @@ The loop stays competitive: once a month it re-rates your top local competitors 
 
 - Every change is stored with its page's 28-day before-numbers.
 - After `evaluate_after_days`, it's compared with the 28 days that follow. It counts as a **win** if clicks are up 25% or more (and by at least 5 clicks), CTR is up 1 point or more (with at least 100 impressions before and after), or average position improves by 2 or more. It's a **loss** for the mirror-image drops; otherwise it's **flat**. Tiny-traffic pages count as flat (noise).
+- A change whose before or after period overlaps a Google core update (or the week after one) is marked **confounded** and teaches nothing: the update can move a page more than the edit did. The dates come from status.search.google.com.
 - `learnings.json` keeps wins and losses per change type and per opportunity type. Scores are multiplied by a smoothed win rate, so the kinds of change that work on this site float to the top and the ones that don't sink.
 - Pages changed within `cooldown_days` are skipped, so each change can be measured cleanly and the site isn't churned.
 

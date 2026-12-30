@@ -135,7 +135,7 @@ export const readFor = (v, q, batch = []) => { const p = pageSearch(v); return !
  * load) or "blocked" (a robot check or sign-in: you deal with it in the window). It never tries to get past one.
  * Returns [{ q, value }] for the jobs done; value is null if that page couldn't be read. Closing the window stops it.
  */
-async function browse(jobs, read, { title, accept, blockedText, headers, revealAfter = 0, onProgress = () => {}, onReveal = () => {}, timeout = 120000, stopOnBlock = false, gap = 2500 }) {
+async function browse(jobs, read, { title, accept, blockedText, headers, revealAfter = 0, onProgress = () => {}, onReveal = () => {}, timeout = 120000, stopOnBlock = false, blockWait = 0, gap = 2500 }) {
   // The app has no bundler, so there's no registerPlugin(): call the plugin through the native bridge directly.
   const call = (method) => (opts = {}) => cap.nativePromise("InAppBrowser", method, opts);
   const browser = { openWebView: call("openWebView"), setUrl: call("setUrl"), executeScript: call("executeScript"), close: call("close"), show: call("show"), hide: call("hide"),
@@ -159,14 +159,14 @@ async function browse(jobs, read, { title, accept, blockedText, headers, revealA
   // The window works hidden behind the app's own progress screen. It only shows when it needs you: a robot check,
   // or (revealAfter) a page that's taking long, like ChatGPT asking you to sign in. It hides again once read.
   let shown = false;
-  const reveal = (why) => { if (shown || closed) return; shown = true; browser.show().catch(() => {}); onReveal(why); };
-  const conceal = () => { if (!shown) return; shown = false; browser.hide().catch(() => {}); onReveal(null); };
+  const reveal = (why) => { if (shown || closed) return; shown = true; browser.show().catch(() => {}); onReveal?.(why); };
+  const conceal = () => { if (!shown) return; shown = false; browser.hide().catch(() => {}); onReveal?.(null); };
   const batch = jobs.map((j) => j.q);
   const one = (url, first, q) => new Promise((resolve) => {
     curQ = q;
     let over = false, stale = 0;
     const done = (v) => { if (over) return; over = true; timer(); slow(); wake = null; conceal(); resolve(v); };
-    const timer = after(timeout, () => done(null));
+    let timer = after(timeout, () => done(null)), waiting = false;
     const slow = revealAfter ? after(revealAfter, () => reveal(blockedText)) : () => {};
     wake = (v) => {
       if (closed || !v) return done(null);
@@ -174,7 +174,11 @@ async function browse(jobs, read, { title, accept, blockedText, headers, revealA
       // this page's own load reads it too.
       if (!readFor(v, q, batch)) { if (++stale <= 6) after(900, run); return; }
       const a = accept(v);
-      if (a === "blocked") { onProgress(blockedText); reveal(blockedText); }
+      if (a === "blocked") {
+        onProgress(blockedText); reveal(blockedText);
+        // A robot check gets its own, longer time to be solved; not solved by then, the job goes on without it.
+        if (blockWait && !waiting) { waiting = true; timer(); timer = after(blockWait, () => done(v)); }
+      }
       else if (a === "done") done(v);
       // again: read the same page once more shortly (Maps adding results as the list scrolls).
       else if (a === "again") after(1300, run);
@@ -213,13 +217,13 @@ export async function searchGoogle(qs, read, onProgress, onReveal, { quick = fal
   const jobs = qs.map((q, i) => ({ q, url: "https://www.google.com/search?" + new URLSearchParams({ q, hl: "en", gl: "us", pws: "0" }), label: `Searching Google for “${q}” (${i + 1} of ${qs.length})…` }));
   // Google's phone pages hide each result's address behind an encrypted redirect; its desktop page links them
   // directly, the same page the Chrome extension reads.
-  // quick (the area scan, often running with the app closed): a robot check ends the searches at once instead of
-  // waiting for you to solve it, and a page that won't load gives up after 30 seconds.
+  // quick (the area scan): a page that won't load gives up after 30 seconds. A robot check with the app on screen is
+  // shown for you to solve (up to 90 seconds) and the scan carries on; with the app closed it ends the searches at once.
   const got = await browse(jobs, read, { title: "Google: solve the check, then this hides again", onProgress, onReveal, headers: { "User-Agent": DESKTOP_UA }, blockedText: "Google is asking for a robot check. Solve it in the window and the check carries on.",
-    ...(quick ? { timeout: 30000, stopOnBlock: true, gap: 1200 } : {}),
+    ...(quick ? { timeout: 30000, stopOnBlock: true, blockWait: 90000, gap: 1200 } : {}),
     // An AI Overview still being written is read again (up to 4 times, about 5 seconds), so the businesses it names count.
     // A page read before its results were on screen (no results yet) is read again too, up to 3 times.
-    accept: (v) => (v.blocked ? (quick ? "done" : "blocked") : v.kind !== "serp" ? "wait"
+    accept: (v) => (v.blocked ? (quick && document.hidden ? "done" : "blocked") : v.kind !== "serp" ? "wait"
       : (v.aiPending || !v.organic?.length) && (aiReads[v.url] = (aiReads[v.url] || 0) + 1) <= (v.aiPending ? 4 : 3) ? "again" : "done") });
   return got.map(({ q, value }) => ({ q, serp: value }));
 }
@@ -254,7 +258,7 @@ export async function searchMaps(q, read, onProgress, onReveal, { list = false, 
     label: /^https?:/.test(x) ? "Opening your Google profile…" : `Finding “${x}” on Google Maps${qs.length > 1 ? ` (${i + 1} of ${qs.length})` : ""}…` }));
   const got = await browse(jobs, once,
     { title: "Google Maps: solve the check, then this hides again", onProgress: announce, onReveal, headers: { "User-Agent": DESKTOP_UA }, blockedText: "Google is asking for a robot check. Solve it in the window and the check carries on.",
-      ...(quick ? { timeout: 30000, stopOnBlock: true, gap: 1200 } : {}), accept: (v) => (quick && v.blocked ? "done" : settle(v)) });
+      ...(quick ? { timeout: 30000, stopOnBlock: true, blockWait: 90000, gap: 1200 } : {}), accept: (v) => (quick && v.blocked && document.hidden ? "done" : settle(v)) });
   if (!Array.isArray(q)) return got[0]?.value || null;
   return qs.map((x) => got.find((g) => g.q === x)?.value || null);
 }

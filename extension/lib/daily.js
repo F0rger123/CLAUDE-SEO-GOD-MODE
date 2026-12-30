@@ -3,11 +3,12 @@
  * Shared by the background worker (alarms) and the side panel (buttons), so a button never depends on
  * the worker being awake or on the same version as the panel.
  */
+import { readUpdates } from "./gupdates.js";
 import { makeGsc } from "./gsc.js";
 import { logMoves, lookAtRivals, rivalsDue, rivalsOf } from "./rivals.js";
 import { competitorsOf, isOwned, positionHistory, scoreHistory, trackedSites } from "./track.js";
 import { history } from "./proof.js";
-import { movesFor, newsLine, scanMark, visibleMoves } from "./moves.js";
+import { movesFor, freshMoves, newsLine, scanMark, visibleMoves } from "./moves.js";
 import { watchNews, watchSite } from "./watch.js";
 import { checkUpdate } from "./update.js";
 
@@ -53,10 +54,10 @@ export async function dueSites(days) {
 
 /** Next moves (lib/moves.js) for one tracked business, from what's saved here (its phone data included, when synced). */
 export async function siteMoves(site, { hidden = null } = {}) {
-  const o = site.origin, d = await chrome.storage.local.get(["area:" + o, "binfo:" + o, "ai:" + o, "gsc:" + o, "rivals:" + o, "watchState", "movesHidden"]);
+  const o = site.origin, d = await chrome.storage.local.get(["area:" + o, "binfo:" + o, "ai:" + o, "gsc:" + o, "rivals:" + o, "watchState", "movesHidden", "googleUpdates"]);
   const [scan, before] = (await history(o + "/", "site")).list;
   return visibleMoves(movesFor({ site, scan: scan ? { ...scan, was: scan.was || scanMark(before) } : null, trend: await scoreHistory(o), area: d["area:" + o] || null,
-    kwpos: await positionHistory(o), ai: d["ai:" + o] || null, biz: d["binfo:" + o] || {}, watch: d.watchState?.[o] || null, gsc: d["gsc:" + o] || null, rivals: d["rivals:" + o] || null }), hidden || d.movesHidden || {});
+    kwpos: await positionHistory(o), ai: d["ai:" + o] || null, biz: d["binfo:" + o] || {}, watch: d.watchState?.[o] || null, gsc: d["gsc:" + o] || null, rivals: d["rivals:" + o] || null, updates: d.googleUpdates || null }), hidden || d.movesHidden || {});
 }
 
 /** Search Console (lib/gsc.js). The key stays in this browser: it isn't synced or exported. */
@@ -83,10 +84,10 @@ export async function refreshRivals() {
   const list = await trackedSites();
   for (const s of list.filter(isOwned)) {
     const k = "rivals:" + s.origin, d = await chrome.storage.local.get([k, "area:" + s.origin, "baudit:" + s.origin]);
-    if (!rivalsDue(d[k])) continue;
-    const may = [];
-    for (const r of rivalsOf(s.origin, competitorsOf(s.origin, list), d["area:" + s.origin], d["baudit:" + s.origin])) if (await chrome.permissions.contains({ origins: [r.origin + "/*"] })) may.push(r);
-    if (may.length) await chrome.storage.local.set({ [k]: await lookAtRivals(may, d[k]) });
+    const watched = rivalsOf(s.origin, competitorsOf(s.origin, list), d["area:" + s.origin], d["baudit:" + s.origin]), may = [];
+    for (const r of rivalsDue(watched, d[k])) if (await chrome.permissions.contains({ origins: [r.origin + "/*"] })) may.push(r);
+    const got = may.length ? await lookAtRivals(may, d[k], { watched }) : null;
+    if (got) await chrome.storage.local.set({ [k]: got });
   }
 }
 /** Write down what happened to each business, for the monthly report. */
@@ -96,8 +97,10 @@ export async function keepLog() {
     if (log) await chrome.storage.local.set({ [k]: log });
   }
 }
+/** Google's ranking updates (lib/gupdates.js), for the moves list. */
+async function refreshUpdates() { const { googleUpdates = null } = await chrome.storage.local.get("googleUpdates"), u = await readUpdates(googleUpdates); if (u && u !== googleUpdates) await chrome.storage.local.set({ googleUpdates: u }); }
 /** The daily round, before the reminders: Search Console, competitors, the log. One failing doesn't stop the others. */
-export async function refreshAll() { for (const f of [refreshGsc, refreshRivals, keepLog]) await f().catch(() => {}); }
+export async function refreshAll() { for (const f of [refreshUpdates, refreshGsc, refreshRivals, keepLog]) await f().catch(() => {}); }
 const canNotify = async (s) => s.notify && chrome.notifications && (await chrome.permissions.contains({ permissions: ["notifications"] }));
 
 /**
@@ -109,7 +112,9 @@ export async function runWatch() {
   if (!s.watch) { await chrome.storage.local.remove("watchState"); return []; }
   const { watchState = {} } = await chrome.storage.local.get("watchState"), found = {}, sites = [];
   for (const x of (await trackedSites()).filter(isOwned)) if (await chrome.permissions.contains({ origins: [x.origin + "/*"] })) sites.push(x);
-  await Promise.all(sites.map(async (x) => { found[x.origin] = await watchSite(x.origin); }));
+  // Asking Chrome something now and then keeps this worker running until the last slow site has answered.
+  const awake = setInterval(() => chrome.runtime.getPlatformInfo().catch(() => {}), 10000);
+  await Promise.all(sites.map(async (x) => { found[x.origin] = await watchSite(x.origin); })).finally(() => clearInterval(awake));
   const { state, news } = watchNews(sites, found, watchState);
   await chrome.storage.local.set({ watchState: state });
   if (await canNotify(s)) for (const n of news) chrome.notifications.create("sgm-watch:" + n.origin, { type: "basic", iconUrl: "icons/icon128.png", title: n.title, message: n.text, priority: 2 });
@@ -139,12 +144,12 @@ export async function runDaily(force = false) {
   }
   // What got worse since the last scans (a town lost, a keyword down, a check that broke): each thing is said once.
   const alerts = (await Promise.all((await trackedSites()).filter(isOwned).map((x) => siteMoves(x)))).flat().filter((m) => (["alert", "rival"].includes(m.kind) && !m.id.includes("|watch:")) || m.id.includes("|month:"));
-  const fresh = alerts.filter((m) => !(notified.moves || []).includes(m.id)), line = newsLine(fresh), report = fresh.filter((m) => m.id.includes("|month:"));
+  const news = freshMoves(alerts, notified.told || notified.moves), fresh = news.fresh, line = newsLine(fresh), report = fresh.filter((m) => m.id.includes("|month:"));
   if (can && line) {
     chrome.notifications.create("sgm-moves", { type: "basic", iconUrl: "icons/icon128.png", title: line.title, message: line.body });
   }
   if (can && report.length) chrome.notifications.create("sgm-month", { type: "basic", iconUrl: "icons/icon128.png", title: report.length === 1 ? `${report[0].site}: ${report[0].title}` : `${report.length} client reports are ready to send`, message: report.length === 1 ? report[0].why : `${report.map((m) => m.site).join(", ")}. Open Track to make them.` });
-  if (can && (line || report.length)) notified.moves = alerts.map((m) => m.id);
+  if (can) { notified.told = news.told; delete notified.moves; }
   await chrome.storage.local.set({ notified, lastDaily: { at: Date.now(), due, latest: u?.latest || null, error: u?.error || null } });
   return { update: u, due };
 }

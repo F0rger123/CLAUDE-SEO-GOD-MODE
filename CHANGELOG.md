@@ -1,5 +1,19 @@
 # Changelog
 
+## 2.15.0 (2026-12-30): rankings against real businesses, area scans that set themselves up, and a Google update watcher
+
+- **Rankings count businesses only**: forums, articles, videos, directories and national stores no longer take a place in the list. Each result that was skipped is shown with the reason, and Google's own position stays visible next to it. Old area maps are recounted; old and new counts are never compared as a rise or a drop.
+- **Area scans find the area by themselves**: the home town comes from the website, the business details or the places people already find you from. The app makes the first area map on its own, includes the towns around you and the towns Search Console shows you for, and keeps a town's last reading (with its date) when Google can't be read.
+- **Robot checks**: with the app open you get 90 seconds to solve one and the scan carries on. In the background it stops at once and keeps what it had.
+- **Google update watcher**: `scripts/google_watch.py` reads Google's Search status page, documentation changelogs and blog, and `workflows/google-updates.md` says what to do with each kind of news. The extension and app say when a core update is rolling out and put that next to any drop it may explain.
+- **SEO loop**: a change measured during a core update is marked "confounded" and teaches nothing.
+- **Rating rubric v2.2**, after checking every rule against Google's documentation: title and description length, exactly one H1, heading order, word count and FAQ markup no longer cost points, and answer-format habits count for less. A robots.txt that answers 429 counts as blocked. Rescan once: v2.1 and v2.2 scores can't be compared.
+- **Advice corrected**: redirect a removed page only to a close replacement, keep review replies personal, change dates only when content changed, sponsored links, back-button scripts, what Google-Extended really controls.
+- **Alerts you can trust**: a website that hangs is reported as down and no longer blocks the others; a broken internet connection isn't "every site is down"; the same drop is announced once; month-old keyword readings aren't news; a competitor that swaps a few listings isn't "a new website".
+- **Sync**: turning it on keeps the newer of two versions and the keywords of both devices, no longer sends received changes back, and never drops the "before" scan used as proof.
+- **Client report**: an unfinished month says it is compared with the same days of the month before. **Search Console**: pages of a staging site or other subdomain are no longer taken for the website's own.
+- **`gsc.py`**: image-and-camera searches (`webMultimodal`), branded classification, and a clear message when AI-feature numbers are asked for by query.
+
 ## 2.14.0 (2026-12-27): Search Console, competitor news and a monthly client report
 
 - **Search Console in the extension and phone app**: connect once with the read-only key file from docs/CONNECT.md (Settings on the computer, Account on the phone). Each business and client then shows clicks, times shown, click rate and average spot over 7 days to 12 months, next to the period before, plus its searches, pages, devices, countries, Google's AI answers, sitemaps and whether the main pages are in Google. The key stays on the device that connected; the numbers sync.

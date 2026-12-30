@@ -6,9 +6,9 @@ Use for crawlability, indexability, and site health. Run `scripts/audit.py` firs
 
 | Area | Evidence (script) | Fix guidance |
 |---|---|---|
-| robots.txt | `robots_check.py` | Never block CSS/JS or money pages. A 5xx robots.txt can halt crawling: fix hosting. Add `Sitemap:` line. Decide on AI crawlers deliberately (see `aeo-geo.md`). |
+| robots.txt | `robots_check.py` | Never block CSS/JS or money pages. 4xx except 429 means no restrictions. 429 or 5xx makes Google stop crawling, then use its last good copy for up to 30 days: fix the server or its rate limit. Add `Sitemap:` line. Decide on AI crawlers deliberately (see `aeo-geo.md`). |
 | Sitemap | `sitemap_check.py` | Only 200, indexable, canonical URLs. No redirects, no noindex, no parameters. Accurate `lastmod` only when content changes. Platform generator preferred; else `generate_sitemap.py`. |
-| Status codes | crawl `status_counts`, `metadata-issues.json` | 404s with inlinks or backlinks: 301 to closest equivalent. 5xx: escalate to host/dev. Soft 404 (thin "not found" with 200): return real 404/410. |
+| Status codes | crawl `status_counts`, `metadata-issues.json` | 404s: 301 only when there is a close replacement. Otherwise a 404/410 is correct: remove the internal links and sitemap entries. Never redirect them all to the homepage (Google can treat that as a soft 404). 5xx: escalate to host/dev. Soft 404 (thin "not found" with 200): return real 404/410. |
 | Redirects | `redirect_chain`, `links.json` `links_to_redirects` | One hop, 301 (or 308). Update internal links to final URLs. Keep http->https and non-www/www consistent. |
 | Canonicals | metadata issues | Self-referencing canonical on every indexable page. Canonical must point to a 200, indexable URL. Never canonical paginated pages to page 1. |
 | Duplicates | duplicate titles/descriptions, parameter URLs | Consolidate (301) or canonicalize. Fix trailing slash and case variants at the server. |
@@ -19,7 +19,8 @@ Use for crawlability, indexability, and site health. Run `scripts/audit.py` firs
 | Mobile | viewport missing | Add viewport meta. Check tap targets and font size on the rendered page. |
 | HTTPS/security | crawl final URLs | All pages HTTPS, valid cert, no mixed content. HSTS optional. Make http→https at the CDN/host (Cloudflare: "Always Use HTTPS"), not with app-level header checks (see START_HERE §3). |
 | hreflang | crawl `hreflang` | Only for multi-language/region sites; must be reciprocal with self reference. |
-| Open Graph | og missing | `og:title`, `og:description`, `og:image` (1200×630) on key pages: helps shares, not rankings. |
+| Open Graph | og missing | `og:title`, `og:description`, `og:image` (1200×630) on key pages: controls share previews and helps Google choose the thumbnail in Search and Discover. |
+| Back button | Open a page from Google and press Back | It must return at once. Remove any script, ad or widget that adds history entries: Google's spam policy covers it since June 2026, third-party code included. |
 
 ## Core Web Vitals
 
@@ -37,7 +38,7 @@ Common fixes by platform:
 Signal: `js_shell_suspect` pages, or crawl word counts far below what the browser shows.
 
 1. Compare raw HTML (crawl) with rendered DOM (Playwright MCP `browser_snapshot`, or Chrome DevTools MCP).
-2. Check that title, meta description, canonical, H1, body copy, and internal links are in the **raw** HTML. Google renders JS, but slower and less reliably; other engines and most AI crawlers do not run JS.
+2. Check that title, meta description, canonical, H1, body copy, and internal links are in the **raw** HTML. Google renders JavaScript; many other AI crawlers don't, so server-rendered text is safer. Keep canonical and noindex correct in the original HTML.
 3. Fix with SSR/SSG/prerendering. Links must be `<a href>`, not click handlers.
 4. Confirm with `gsc.py inspect` (rendered page is in the Search Console UI "View crawled page").
 

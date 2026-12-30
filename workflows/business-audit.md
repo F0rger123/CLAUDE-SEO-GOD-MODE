@@ -18,7 +18,7 @@ Start from the website when there is one: read its LocalBusiness schema and page
 2. **Competitors.** Search the web for "<what it does> <town>" for each location (up to 3), and "<service> <main town>" for the top 2 services. Note where the business itself ranks in each. Note the map pack, if shown, and the ranking business websites, skipping directories. Run `seo_competitor_scan` with up to 4 of them. Record how they score against the business and the services their sites list that it doesn't.
 3. **Google Business Profile.** Search "<name> <town>".
    - No business panel: the profile is missing (`"found": false`).
-   - Panel found: check it as `workflows/local-seo.md` describes, covering claimed, primary category, rating, review count against the map pack, website link, phone, hours, photos, description, posts and Q&A.
+   - Panel found: check it as `workflows/local-seo.md` describes, covering claimed, primary category, rating, review count against the map pack, website link, phone, hours, photos, description and posts.
 4. **Listings.** First open every profile the website links to (schema `sameAs`/`hasMap`, footer links) and confirm each names the business: those are listed. Use the `hasMap` Google Maps link to read the Google profile directly. Then run `business_directories` with the trade for the rest. For each directory that has a domain, search `"<name>" <town> site:<domain>`. A result naming the business means `listed`; none means `missing`.
    - For Apple Maps, run `apple_maps_check` if it's configured. Otherwise mark it `unknown` and give the check steps.
    - Bing Places: search bing.com/maps for the business, or mark it `unknown`.

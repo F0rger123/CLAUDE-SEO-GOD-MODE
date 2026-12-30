@@ -53,15 +53,16 @@ export async function lookAt(rival, was = null, now = Date.now()) {
 export function change(rival, was, paths, title, now = Date.now()) {
   const t = new Date(now).toISOString(), events = [...(was?.events || [])], marks = paths && paths.length <= MAX_PAGES ? paths.map(mark) : null;
   if (was?.seen?.length && marks) {
-    const seen = new Set(was.seen), fresh = paths.filter((p, i) => !seen.has(marks[i])), stayed = marks.filter((x) => seen.has(x)).length;
+    // seen: every page ever listed (what's new). last: the pages of the last look (whether the site was rebuilt).
+    const seen = new Set(was.seen), last = new Set(was.last || was.seen), fresh = paths.filter((p, i) => !seen.has(marks[i])), stayed = marks.filter((x) => last.has(x)).length;
     // Most old addresses gone: a new website or new addresses, not that many new pages.
-    if (stayed < was.seen.length / 2) events.push({ t, kind: "rebuilt", n: paths.length });
+    if (stayed < last.size / 2) events.push({ t, kind: "rebuilt", n: paths.length });
     else if (fresh.length) events.push({ t, kind: "pages", n: fresh.length, paths: fresh.slice(0, 8) });
   }
   if (was?.title && title && was.title !== title) events.push({ t, kind: "title", from: was.title, to: title });
   // Pages seen once stay known, so one that comes and goes isn't new twice.
   const kept = marks ? [...new Set([...marks, ...(events.at(-1)?.t === t && events.at(-1).kind === "rebuilt" ? [] : was?.seen || [])])].slice(0, MAX_PAGES + 300) : was?.seen || null;
-  return { name: rival.name, title: title || was?.title || null, seen: kept, pages: paths?.length ?? was?.pages ?? null, events: events.slice(-KEEP) };
+  return { name: rival.name, t: paths || title ? t : was?.t || null, title: title || was?.title || null, seen: kept, last: marks || was?.last || null, pages: paths?.length ?? was?.pages ?? null, events: events.slice(-KEEP) };
 }
 
 /** Who to watch for a business: the competitors you track, then the ones its area scan and business audit found. */
@@ -71,14 +72,21 @@ export function rivalsOf(origin, tracked, area, audit) {
   return [...out.values()].slice(0, MAX_RIVALS);
 }
 
-/** Whether it's time to look again. */
-export const rivalsDue = (saved, now = Date.now()) => !saved?.t || now - Date.parse(saved.t) > RIVALS_EVERY;
+/** The competitors it's time to look at again: read more than three days ago, or never. Tried once a day at most. */
+export function rivalsDue(rivals, saved, now = Date.now()) {
+  if (saved?.t && now - Date.parse(saved.t) < 20 * 3600e3) return [];
+  return rivals.filter((r) => { const x = saved?.list?.[r.origin], t = x && (x.t || saved.t); return !t || now - Date.parse(t) > RIVALS_EVERY; });
+}
 
-/** Look at every competitor of a business (rivals: [{ origin, name }]). Returns what to save. */
-export async function lookAtRivals(rivals, saved = null, { alive = () => true } = {}) {
-  const list = {}, todo = rivals.slice(0, MAX_RIVALS);
-  await Promise.all([0, 1, 2].map(async () => { while (todo.length && alive()) { const r = todo.shift(), was = saved?.list?.[r.origin] || null; list[r.origin] = await lookAt(r, was).catch(() => was || { name: r.name, events: [] }); } }));
-  return { t: new Date().toISOString(), list };
+/**
+ * Look at these competitors (rivals: [{ origin, name }]). watched: all of them, also the ones this device may not read:
+ * what is known about those stays. Returns what to save, or null when nothing could be read (offline).
+ */
+export async function lookAtRivals(rivals, saved = null, { alive = () => true, watched = rivals } = {}) {
+  const keep = new Set(watched.map((r) => r.origin)), at = Date.now();
+  const list = Object.fromEntries(Object.entries(saved?.list || {}).filter(([o]) => keep.has(o)).map(([o, x]) => [o, x.t || !saved.t ? x : { ...x, t: saved.t }])), todo = rivals.slice(0, MAX_RIVALS);
+  await Promise.all([0, 1, 2].map(async () => { while (todo.length && alive()) { const r = todo.shift(), was = list[r.origin] || null; list[r.origin] = await lookAt(r, was).catch(() => was || { name: r.name, events: [] }); } }));
+  return Object.values(list).some((x) => Date.parse(x.t) >= at) ? { t: new Date().toISOString(), list } : null;
 }
 
 const listOf = (xs, n = 3) => (xs.length > n ? `${xs.slice(0, n).join(", ")} and ${xs.length - n} more` : xs.length < 2 ? xs.join("") : xs.slice(0, -1).join(", ") + " and " + xs.at(-1));
@@ -98,6 +106,7 @@ export function reviewsIn(area) {
 export function passedYou(area, was = area?.was) {
   const out = new Map(), fell = new Set(townMoves(area, was).down.map((r) => r.label));
   if (!was?.towns || JSON.stringify([...(area.searches || [area.keyword])].sort()) !== JSON.stringify([...(was.searches || [])].sort())) return [];
+  if (!!area.biz !== !!was.biz && area.towns.some((t) => t.src)) return []; // counted differently: see townMoves
   for (const t of area.towns) {
     const w = was.towns[t.label];
     // A town that clearly fell is its own alert, with who is above.

@@ -70,7 +70,7 @@ function bindSite(rerender) {
 /** Every search recorded for a site, newest reading per search: [{q, pos, prev, t, of}] best first. */
 async function rankings(origin) {
   const rows = await T.positionHistory(origin), by = new Map();
-  for (const r of rows) { const cur = by.get(r.q); by.set(r.q, { q: r.q, pos: r.pos, of: r.of, t: r.t, prev: cur ? cur.pos : undefined }); }
+  for (const r of rows) { const cur = by.get(r.q); by.set(r.q, { q: r.q, pos: r.pos, biz: r.biz, of: r.of, t: r.t, prev: cur ? cur.pos : undefined }); }
   return [...by.values()].sort((a, b) => (a.pos ?? 999) - (b.pos ?? 999) || new Date(b.t) - new Date(a.t));
 }
 
@@ -707,7 +707,7 @@ async function renderSiteDetail(origin) {
     ${topK.length ? T.lineChart(topK.map((q, i) => ({ name: q, cls: cls[i], points: pos.filter((p) => p.q === q).map((p) => ({ t: p.t, v: p.pos })) })), { min: 1, max: maxPos, invert: true, label: "Keyword positions" }) : ""}
     ${kws.length ? `<div class="btns"><button id="checkall" class="primary">Check ${kws.length > 1 ? `all ${Math.min(kws.length, CHECK_MAX)} keywords` : "this keyword"} on Google</button></div><p id="kwstatus" class="lede" hidden></p>` : ""}
     ${kws.length ? `<table class="mini ranks"><tr><th>Search</th><th>Now</th><th></th><th></th><th></th></tr>${kws.map((q) => { const r = byQ[q]; const d = r?.pos && r?.prev ? r.prev - r.pos : null;
-      return `<tr><td>${esc(q)}</td><td class="num ${posCls(r?.pos)}">${r ? (r.pos ? "#" + r.pos : "–") : "?"}</td><td class="num ${d > 0 ? "up" : d < 0 ? "down" : ""}">${d ? (d > 0 ? "▲" : "▼") + Math.abs(d) : ""}</td><td><button class="linkish" data-checkkw="${esc(q)}" title="Search “${esc(q)}” on Google now and update the position">Check</button></td><td><button class="kwdel" data-delkw="${esc(q)}" title="Stop tracking “${esc(q)}”" aria-label="Stop tracking ${esc(q)}">×</button></td></tr>`; }).join("")}</table>`
+      return `<tr><td>${esc(q)}</td><td class="num ${posCls(r?.pos)}">${r ? (r.pos ? "#" + r.pos : "–") : "?"}${r?.biz && r.biz < r.pos ? `<small class="muted" title="Forums, directories and big stores above you aren't counted">#${r.biz} of businesses</small>` : ""}</td><td class="num ${d > 0 ? "up" : d < 0 ? "down" : ""}">${d ? (d > 0 ? "▲" : "▼") + Math.abs(d) : ""}</td><td><button class="linkish" data-checkkw="${esc(q)}" title="Search “${esc(q)}” on Google now and update the position">Check</button></td><td><button class="kwdel" data-delkw="${esc(q)}" title="Stop tracking “${esc(q)}”" aria-label="Stop tracking ${esc(q)}">×</button></td></tr>`; }).join("")}</table>`
       : `<p class="lede">No searches yet. Search one on Google, or add keywords below.</p>`}
     <form id="kwadd" class="field"><label for="kwnew">Add keywords (comma separated)</label><div class="row2"><input id="kwnew" class="search" placeholder="roof repair york pa, metal roofing"><button>Add</button></div></form>
     <p class="unknowns">“?” not checked yet, “–” not in the results shown. Check searches Google in a background tab, one keyword every few seconds, only when you press it. Searching on Google yourself updates positions too. Results vary by location.</p>

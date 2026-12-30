@@ -16,7 +16,8 @@ Google states that AI Overviews/AI Mode need no special optimization beyond norm
 | Agent | Operator | Purpose |
 |---|---|---|
 | Googlebot | Google | Search, including AI Overviews/AI Mode |
-| Google-Extended | Google | Control use for Gemini model training/grounding outside Search; does not affect Search or AI Overviews |
+| Google-Extended | Google | A robots.txt name, not a crawler. Controls use for Gemini training and for grounding answers in the Gemini app; does not affect Search or AI Overviews |
+| Google-Agent | Google | Acts on a site for a user. Verify by published IP ranges; don't challenge it at the CDN |
 | Bingbot | Microsoft | Bing search and Copilot |
 | OAI-SearchBot | OpenAI | ChatGPT search results |
 | ChatGPT-User | OpenAI | User-triggered fetches |
@@ -31,6 +32,8 @@ Operators change agents over time; check their docs when it matters.
 
 ## Content patterns that get cited
 
+Observed habits, not Google rules: its AI guide asks for no special format.
+
 - Definition sentence: "X is ...".
 - Direct answer under a question heading, then supporting detail.
 - Specific numbers with context and source ("Most kitchen remodels we completed in York County in 2025 took 6–10 weeks").
@@ -44,6 +47,7 @@ Operators change agents over time; check their docs when it matters.
 - Pages written only for bots, keyword lists, fake Q&A.
 - Mass AI-generated pages without original value (scaled content abuse in Google's spam policies).
 - Fake reviews or fabricated statistics.
+- Anything meant to manipulate AI Overviews or AI Mode: since May 2026 Google says its spam policies cover them too.
 
 ## llms.txt
 
@@ -51,6 +55,7 @@ Proposed standard (https://llmstxt.org, repo AnswerDotAI/llms-txt): a markdown f
 
 ## Measuring
 
+- Google: Search Console's Generative AI performance report (AI Overviews and AI Mode; clicks, impressions, CTR), not the Gemini app.
 - Manual prompt checks (logged out, location set), same prompt set each quarter.
 - Referral traffic in GA4 from `chatgpt.com`, `perplexity.ai`, `copilot.microsoft.com`, `gemini.google.com` (AI Overviews clicks appear as Google organic).
 - Paid AI visibility trackers exist; answers vary run to run, so track trends over many prompts.

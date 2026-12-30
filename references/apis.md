@@ -7,7 +7,7 @@ Verified against vendor documentation as of 2026-10. Re-check limits when a call
 | Resource | Methods | Notes |
 |---|---|---|
 | `sites` | list, get, add, delete | `add` adds a property to the account; verification is a separate (Site Verification API / manual) step |
-| `searchanalytics` | query | Dimensions: date, query, page, country, device, searchAppearance. Up to 25,000 rows per request; page with `startRow`. ~16 months of data. Data lag ~2–3 days. Types: web, image, video, news, discover, googleNews. Anonymized queries omitted from query-level rows. `scope: generativeAi` (types web, webMultimodal, discover; data from 2026-05-18) returns only Google's AI features, without position. |
+| `searchanalytics` | query | Dimensions: date, query, page, country, device, searchAppearance. Up to 25,000 rows per request; page with `startRow`. ~16 months of data. Data lag ~2–3 days. Types: web, image, video, news, discover, googleNews, webMultimodal (searches with an image or the camera). Anonymized queries omitted from query-level rows. `scope: generativeAi` (types web, webMultimodal, discover; data from 2026-05-18) returns only Google's AI features, without position and without a query breakdown. `brandedClassification` (dimension and filter; data from 2026-02-21, eligible top-level properties) splits branded from other searches. |
 | `sitemaps` | list, get, submit, delete | Submit = tell Google about a sitemap. Delete removes it from the report only. |
 | `urlInspection.index` | inspect | Index status, coverage state, Google vs user canonical, last crawl, robots state, fetch state, rich results verdict. **Read-only.** Quota: 2,000/day and 600/min per property. |
 
@@ -29,7 +29,7 @@ No API. The site rating measures page speed from the homepage HTML (`scripts/rat
 
 ## Google Business Profile APIs
 
-Family of APIs (Account Management, Business Information, Performance, Reviews via My Business v4, Notifications). Access requires an application and approval from Google. Without approval, GBP work is manual. Q&A and some features have been retired over time; check current docs before planning API work.
+Family of APIs (Account Management, Business Information, Performance, Reviews via My Business v4, Notifications). Access requires an application and approval from Google. Without approval, GBP work is manual. The Q&A API was discontinued on 2025-11-03 with no replacement; check current docs before planning API work.
 
 ## Bing Webmaster API
 

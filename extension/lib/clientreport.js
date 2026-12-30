@@ -32,7 +32,7 @@ export function monthData(d, m, today = new Date().toISOString().slice(0, 10)) {
       // A month that isn't finished is compared with the same number of days of the month before.
       const pEnd = upTo === end ? monthEnd(prev) : [`${prev}-${String(n).padStart(2, "0")}`, monthEnd(prev)].sort()[0], before = totals(g.days, prev + "-01", pEnd), y = shiftMonth(m, -12);
       const lists = g.month?.m === m ? { queries: g.month.queries, pages: g.month.pages, when: "month" } : g.end >= from && g.start <= upTo && m === g.end.slice(0, 7) ? { queries: g.queries, pages: g.pages, when: `${day(g.start)} to ${day(g.end)}` } : null;
-      out.google = { now, before, year: totals(g.days, y + "-01", upTo === end ? monthEnd(y) : `${y}-${String(Math.min(n, 28)).padStart(2, "0")}`), upTo, since: g.days[0][0] > from ? g.days[0][0] : null,
+      out.google = { now, before, part: upTo < end, year: totals(g.days, y + "-01", upTo === end ? monthEnd(y) : `${y}-${String(Math.min(n, 28)).padStart(2, "0")}`), upTo, since: g.days[0][0] > from ? g.days[0][0] : null,
         chart: points(g.days, from, upTo, "c"), shown: points(g.days, from, upTo, "i"), lists, compared: before.full, ai: g.month?.m === m ? g.month.ai : m === g.end.slice(0, 7) && g.ai ? { ...g.ai, days: 28 } : null };
     }
   }
@@ -62,7 +62,7 @@ export function monthData(d, m, today = new Date().toISOString().slice(0, 10)) {
 /** The month in two to four sentences: the first thing a client reads. */
 export function summaryOf(x) {
   const out = [], g = x.google, moved = (a, b) => (a === b ? "the same as" : a > b ? "up from" : "down from");
-  if (g) out.push(`Google showed the website ${num(g.now.i)} times and ${plural(g.now.c, "person")} clicked through`.replace("persons", "people") + (g.compared ? `, ${moved(g.now.c, g.before.c)} ${num(g.before.c)} ${x.part ? "in the same days of" : "in"} ${monthName(shiftMonth(x.m, -1), false)}.` : "."));
+  if (g) out.push(`Google showed the website ${num(g.now.i)} times and ${plural(g.now.c, "person")} clicked through`.replace("persons", "people") + (g.compared ? `, ${moved(g.now.c, g.before.c)} ${num(g.before.c)} ${g.part ? "in the same days of" : "in"} ${monthName(shiftMonth(x.m, -1), false)}.` : "."));
   if (x.score) out.push(`The website scores ${x.score.now.overall} out of 100${x.score.before ? `, ${moved(x.score.now.overall, x.score.before.overall)} ${x.score.before.overall}` : ""}.`);
   if (x.area) out.push(`It's in the top 3 on ${x.area.google ? "Google" : "Google Maps"} in ${x.area.top3} of ${plural(x.area.n, "town")} checked${x.area.first ? `, and first in ${x.area.first}` : ""}.`);
   if (x.rivals.length) out.push(`We saw ${plural(x.rivals.length, "move")} by competitors.`);
@@ -92,7 +92,7 @@ export function reportBody(x, { by = "", note = "" } = {}) {
     const d = (k) => (g.compared ? delta(k, g.now, g.before) : null);
     sec("Google Search", `<div class="tiles">${tile("Clicks", num(g.now.c), d("c"))}${tile("Times shown", num(g.now.i), d("i"))}${tile("Click rate", g.now.ctr == null ? "–" : (g.now.ctr * 100).toFixed(1) + "%", d("ctr"))}${tile("Average spot", g.now.p == null ? "–" : g.now.p.toFixed(1), d("p"))}</div>
       ${g.chart.length > 1 ? `<p class="cap">Clicks each day</p>${gscChart(g.chart, [], "c", { w: 680, h: 150, live: false })}<p class="cap">Times shown each day</p>${gscChart(g.shown, [], "i", { w: 680, h: 150, live: false })}` : ""}
-      <p class="fine">${g.compared ? `Changes are next to ${x.part ? `the same days of ${before}` : before}. ` : ""}${g.since ? `Google has numbers for this site since ${day(g.since)}. ` : ""}${g.year.full ? `${monthName(shiftMonth(x.m, -12))}: ${plural(g.year.c, "click")}. ` : ""}${g.upTo < x.to ? `Google's numbers go up to ${day(g.upTo)}. ` : ""}An average spot of 1 is the top result; lower is better.</p>`);
+      <p class="fine">${g.compared ? `Changes are next to ${g.part ? `the same days of ${before}` : before}. ` : ""}${g.since ? `Google has numbers for this site since ${day(g.since)}. ` : ""}${g.year.full ? `${monthName(shiftMonth(x.m, -12))}: ${plural(g.year.c, "click")}. ` : ""}${g.upTo < x.to ? `Google's numbers go up to ${day(g.upTo)}. ` : ""}An average spot of 1 is the top result; lower is better.</p>`);
     const table = (rows, head, name) => `<table><tr><th>${head}</th><th>Clicks</th><th>Shown</th><th>Spot</th></tr>${rows.map((r) => `<tr><td>${esc(name(r.k))}</td><td>${num(r.c)}</td><td>${num(r.i)}</td><td>${r.p ?? "–"}</td></tr>`).join("")}</table>`;
     if (g.lists) {
       const fine = g.lists.when === "month" ? "" : `<p class="fine">${g.lists.when}.</p>`, q = g.lists.queries.filter((r) => r.i).slice(0, 10), p = g.lists.pages.filter((r) => r.i).slice(0, 8);

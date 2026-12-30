@@ -6,6 +6,7 @@ Ongoing optimization after the roadmap's first phase. `client_state.py resume <s
 
 | Cadence | Item | Command / workflow |
 |---|---|---|
+| Daily | What Google changed (status page, docs, blog) | `workflows/google-updates.md` |
 | Weekly (active projects) | Status update | `templates/weekly-status.md` |
 | Monthly | Search Console pull + compare | `search-console.md`, `compare_periods.py` |
 | Monthly | Bing pull + crawl issues | `bing-webmaster.md` |

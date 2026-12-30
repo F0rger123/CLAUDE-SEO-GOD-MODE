@@ -16,6 +16,7 @@
 import { auditBusiness, detectTargets, fetchPage, notABusiness, sameDomain, terms } from "./compete.js";
 import { parseJsonld, parsePage, schemaTypes } from "./pyparse.js";
 import { geocode } from "./map.js";
+import { distanceKm, locateTown, parsePlace, townsInText } from "./places.js";
 import { bestCategory, soundsLikeService, TRADE_WORDS } from "./categories.js";
 import { checkLinks, mentionSearches, mentionsSummary, readMentions } from "./mentions.js";
 
@@ -50,7 +51,7 @@ export const phoneSpots = (text) => [...String(text || "").matchAll(PHONE)].map(
 const fmtPhone = (p) => (p ? `(${p.slice(0, 3)}) ${p.slice(3, 6)}-${p.slice(6)}` : "");
 /** Does this text name the business? Most of the name's distinctive words have to be there. */
 // Words that many businesses in a trade share: they don't tell two businesses apart.
-const COMMON = new Set(("roof roofing roofer roofers construction contracting contractor contractors builders building light lights lighting led installer installers " +
+export const COMMON = new Set(("roof roofing roofer roofers construction contracting contractor contractors builders building light lights lighting led installer installers " +
   "installation installs electric electrical electricians electrician plumbing plumber plumbers heating cooling hvac air services service company co llc inc ltd corp group " +
   "solutions home homes pro pros remodeling remodel cleaning cleaners landscaping lawn painting painters outdoor permanent holiday christmas design studio shop store " +
   "repair repairs pest control windows doors siding gutters gutter fence fencing decks concrete paving garage glass auto care dental law insurance realty properties").split(" "));
@@ -136,12 +137,7 @@ export async function resolveLink(url) {
   if (!url || !/google\.[a-z.]+\/(goto|url)/.test(url)) return url || null;
   try { const r = await fetch(url, { signal: AbortSignal.timeout(12000) }); return /google\./.test(hostOf(r.url)) ? null : r.url; } catch { return null; }
 }
-/** Straight-line distance between two places, in km. */
-export function distanceKm(a, b) {
-  const R = 6371, rad = (x) => (x * Math.PI) / 180, dLat = rad(b.lat - a.lat), dLng = rad(b.lng - a.lng);
-  const h = Math.sin(dLat / 2) ** 2 + Math.cos(rad(a.lat)) * Math.cos(rad(b.lat)) * Math.sin(dLng / 2) ** 2;
-  return 2 * R * Math.asin(Math.sqrt(h));
-}
+export { distanceKm } from "./places.js";
 /**
  * Run start(signal) for at most ms, then give up with null. The signal tells the work to stop too, so a slow crawl
  * doesn't keep running in the background after the audit has moved on.
@@ -361,7 +357,7 @@ export async function runBusinessAudit({ biz, scan, websiteScore = null, search,
   const firstLoc = locationsOf(biz)[0];
   const myPack = mapPack.find((x) => namesMe(x.name, biz));
   const place = (await locate(ent)) || (panel?.address ? await geocode(panel.address).catch(() => null) : null) || (myPack?.address ? await geocode(myPack.address).catch(() => null) : null)
-    || (firstLoc ? { ...(await geocode(firstLoc).catch(() => null)), approx: true } : null);
+    || (firstLoc ? { ...(await locateTown(firstLoc).catch(() => null)), approx: true } : null);
   for (const c of competitors) c.place = c.place || (await locate(c.entity)) || (c.packAddress ? await geocode(c.packAddress).catch(() => null) : null);
   if (place && !place.approx) for (const c of [...competitors]) {
     const km = c.place ? distanceKm(place, c.place) : null;
@@ -480,7 +476,7 @@ export function levers(r) {
   if (myReviews != null && peerReviews && myReviews < peerReviews) {
     const big = myReviews < peerReviews / 2;
     add("reviews", big ? 3 : 2, "Get more Google reviews", `You have ${myReviews} reviews; ${peers.length === 1 ? `the other business in the map pack has ${most}` : `the other businesses in the map pack have ${peerReviews} (typical) and up to ${most}`}. Review count is one of the strongest signals for who shows in the map pack, and it's what customers compare first.`,
-      ["Text every finished customer a direct review link (Google profile › Ask for reviews gives you one).", `Aim to close the gap to ${peerReviews} steadily: a few every week beats a burst.`, "Reply to every review, good and bad, within a day or two.", "Never buy, filter or reward reviews: Google removes them and can suspend the profile."]);
+      ["Text every finished customer a direct review link (Google profile › Ask for reviews gives you one).", `Aim to close the gap to ${peerReviews} steadily: a few every week beats a burst.`, "Answer every bad review, and good ones where you have something useful to add. Keep it personal; don't work in services or towns for SEO.", "Never buy, filter or reward reviews: Google removes them and can suspend the profile."]);
   }
   if (r.me?.rating != null && r.me.rating < 4.5) add("rating", 2, "Lift your star rating", `You're at ${r.me.rating} stars${peers.length ? `; the map pack averages ${(peers.reduce((a, m) => a + (m.rating || 0), 0) / peers.length).toFixed(1)}` : ""}. Many customers filter to 4.5+.`,
     ["Answer every low review calmly and offer to fix the problem.", "Ask happy repeat customers for reviews to balance older bad ones."]);
@@ -514,7 +510,7 @@ export function levers(r) {
 // ---------------------------------------------------------------- what the business is, filled in for you
 /** The towns a business serves (areas that are towns, not counties or states), in order. */
 export function marketsOf(biz) {
-  const state = (locationsOf(biz)[0] || "").match(/,\s*([A-Z]{2})\b/)?.[1] || "";
+  const state = parsePlace(locationsOf(biz)[0]).state;
   return (biz.areas || []).filter((a) => !/county|township|state|region|area|pennsylvania|maryland|virginia|^[A-Z]{2}$/i.test(a) && a.split(/\s+/).length <= 3)
     .map((a) => (/,\s*[A-Z]{2}\b/.test(a) || !state ? a : `${a}, ${state}`)).slice(0, 3);
 }
@@ -652,13 +648,24 @@ export async function detectBusiness(origin) {
   const best = bestCategory(fields);
   const category = best ? best.name : specific ? typeWords(specific) : null;
   const locations = [...new Set(ents.map((e) => cityOf(Array.isArray(e.address) ? e.address[0] : e.address)).filter(Boolean))];
+  // No address in the schema (common for businesses that go to the customer): the town its own pages name most, with an
+  // address or "Town, ST", on the homepage and the contact and about pages.
+  let foundIn = locations.length ? "your schema address" : null;
+  if (!locations.length) {
+    const doc = new DOMParser().parseFromString(home.html || "", "text/html"), more = new Set();
+    for (const a of doc.querySelectorAll("a[href]")) if (/contact|about/i.test(a.getAttribute("href") || "")) { try { const u = new URL(a.getAttribute("href"), origin); u.hash = ""; if (hostOf(u.href) === hostOf(origin)) more.add(u.href); } catch {} }
+    const pages = await Promise.all([...more].slice(0, 2).map((u) => fetchPage(u).catch(() => null)));
+    const text = [p.title, p.meta?.description, p.text, ...pages.filter((x) => x?.status === 200).map((x) => parsePage(x.html).text)].filter(Boolean).join(" \n ");
+    const [top] = await townsInText(text).catch(() => []);
+    if (top) { locations.push(top.label); foundIn = "the town your website names most"; }
+  }
   const areas = [...new Set([...ents.flatMap((e) => names(e.areaServed)), ...(t?.places || []).map((x) => (typeof x === "string" ? x : x.place || x.name)).filter(Boolean)])]
     .filter((a) => !/^(us|usa|united states)$/i.test(a) && !locations.some((l) => flatPlace(l).startsWith(flatPlace(a)))).slice(0, 10);
   const tel = [].concat(ent?.telephone || [])[0] || null;
   const hours = ents.map(hoursOf).find(Boolean) || null;
   return {
     name, category, locations, areas, services, phone: typeof tel === "string" ? tel : null, hours,
-    from: { name: ent?.name ? "your schema" : "your page title", category: best ? `your website (${best.hits.slice(0, 3).map((x) => `“${x}”`).join(", ")})` : specific ? "your schema type" : null, locations: locations.length ? "your schema address" : null },
+    from: { name: ent?.name ? "your schema" : "your page title", category: best ? `your website (${best.hits.slice(0, 3).map((x) => `“${x}”`).join(", ")})` : specific ? "your schema type" : null, locations: foundIn },
   };
 }
 
@@ -741,7 +748,7 @@ export async function findCompetitors({ biz, search, searchProfile = null, ownBu
   const got = await search(runs.map((r) => r.q));
   const words = [...new Set([biz.category, ...(biz.services || [])].flatMap((x) => terms(x || "")).filter((w) => w.length > 3))];
   const brandWords = words.filter((w) => !COMMON.has(w));
-  const state = (locationsOf(biz)[0] || "").match(/,\s*([A-Z]{2})\b/)?.[1] || "";
+  const state = parsePlace(locationsOf(biz)[0]).state;
   const countyOf = (title) => { const m = String(title || "").match(/\bin\s+([A-Z][A-Za-z .'-]+ County)\b/); return m ? `${m[1]}${state ? `, ${state}` : ""}` : null; };
 
   // Everyone who shows up, merged across searches (by website, or by name for map pack entries).
@@ -785,7 +792,7 @@ export async function findCompetitors({ biz, search, searchProfile = null, ownBu
 
   // Check every website, and how far away each business is.
   const dropped = [];
-  const me = mePlace || (home ? await geocode(home).catch(() => null) : null);
+  const me = mePlace || (home ? await locateTown(home).catch(() => null) : null);
   for (const c of [...cands]) {
     const inPack = c.hits.some((h) => h.where === "pack");
     if (c.origin && (isOwn(c.name, c.origin) || sameDomain(c.origin, biz.origin))) { cands.splice(cands.indexOf(c), 1); continue; }
