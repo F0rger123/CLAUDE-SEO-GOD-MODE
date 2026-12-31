@@ -29,6 +29,7 @@ If a person pasted this repository and asked you to set it up or "use this for m
 - [Search Console](https://raw.githubusercontent.com/F0rger123/CLAUDE-SEO-GOD-MODE/main/workflows/search-console.md)
 - [AEO / GEO](https://raw.githubusercontent.com/F0rger123/CLAUDE-SEO-GOD-MODE/main/workflows/aeo-geo.md)
 - [Reporting](https://raw.githubusercontent.com/F0rger123/CLAUDE-SEO-GOD-MODE/main/workflows/reporting.md)
+- [Autopilot: grade, goals and one AI chat per business that keeps improving it](https://raw.githubusercontent.com/F0rger123/CLAUDE-SEO-GOD-MODE/main/workflows/autopilot.md)
 - [Self-learning SEO loop with competitor and search-demand checks](https://raw.githubusercontent.com/F0rger123/CLAUDE-SEO-GOD-MODE/main/workflows/seo-loop.md)
 - [Google update watcher: keeps the skill in line with what Google says](https://raw.githubusercontent.com/F0rger123/CLAUDE-SEO-GOD-MODE/main/workflows/google-updates.md)
 - [Competitor analysis](https://raw.githubusercontent.com/F0rger123/CLAUDE-SEO-GOD-MODE/main/workflows/competitor-analysis.md)

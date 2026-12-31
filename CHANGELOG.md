@@ -1,5 +1,14 @@
 # Changelog
 
+## 2.19.0 (2026-12-31): Autopilot for any business
+
+- **Business grade** (app: a site's Overview): one grade from six measured parts: found close to home, reach, Google reviews, website, AI answers, easy to trust and contact. A part that wasn't measured is left out, never guessed. No area scan yet means no grade yet.
+- **Where it stands**: starting out, growing, established or leading, and what comes first at that stage.
+- **Goals**: get found in the home town, reach further (10 to 100 miles), win better-paying clients, more reviews, more visitors, pass a competitor, get known for a service. It suggests the ones that fit, shows progress from real scans, and says when one is reached.
+- **For how long**: a week, a month, until the goals are reached, or until you stop it.
+- **An AI chat for each business**: copy the setup message into the chat you want. That chat links itself, sets up a weekly run and reports back. The app shows what it did, what's next and what it needs from you, on the business and on the home screen.
+- **Skill**: `workflows/autopilot.md` and `scripts/autopilot/autopilot.mjs` (link a chat, set goals, brief, report, list). Includes a monthly "ghost buyers" check: made-up shoppers for that trade read your site and two competitors' and say what put them off. It's a simulation and is labelled as one.
+
 ## 2.18.0 (2026-12-31): area and website scans in minutes, and they finish with the app closed
 
 - **Area scans are faster**. A first scan of 14 towns shows its map in about 2 minutes and finishes in 3 to 4 (it took 10 or more). Google and Google Maps are read side by side, and searches start after about 5 seconds instead of 20.

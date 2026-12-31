@@ -61,7 +61,8 @@ Client data never lives in this repository: `$SEO_CLIENTS_DIR` (default `~/seo-c
 | backlinks | `skills/vendor/open-seo-mcp-skills/backlink-check` |
 | content brief | `skills/vendor/open-seo-mcp-skills/content-brief`; plan `workflows/content-strategy.md` |
 | customer journey / question mapping | `workflows/customer-journey.md` |
-| 30-day sprint on one page, daily autopilot | `workflows/sprint-and-autopilot.md` |
+| **Autopilot**: "put this client on autopilot", link a chat to a business, business grade, goals (further reach, better clients, more reviews), run for a week, a month or until stopped, ghost buyers | `workflows/autopilot.md` (`scripts/autopilot/autopilot.mjs`) |
+| 30-day sprint on one page, small daily check | `workflows/sprint-and-autopilot.md` |
 | complete business audit, Business Score, listings (Yelp, Bing, Apple, BBB, Nextdoor, trade directories), NAP across sites, cross-site mentions (who else names the business, links back, wrong phones) | `workflows/business-audit.md` (`business_directories`, `business_score`) |
 | Google Business Profile, map pack, city pages, NAP | `workflows/local-seo.md` |
 | "where should I rank", better-paying areas, expensive homes, higher incomes, one town that doesn't show up, a prompt for the website or the areas | `workflows/best-areas.md` (`scripts/areas/best_areas.py`, `growth_prompts.py`; MCP `seo_best_areas`, `seo_growth_prompts`) |

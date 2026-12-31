@@ -610,6 +610,21 @@ assert.ok(await phone.$eval("#view", (e) => e.classList.contains("enter")), "a n
 const siteText = await phone.$eval("#view", (e) => e.textContent);
 assert.match(siteText, /Summary/); assert.match(siteText, /Where it ranks/); assert.match(siteText, /Top fixes/); assert.match(siteText, /Keywords/);
 await phone.waitForTimeout(1300); await phone.screenshot({ path: path.join(repo, "assets", "mobile-site.png") });
+// Autopilot: pick goals and a time, turn it on, copy the setup message; a report written by the AI side shows on the card and the home screen; off again.
+assert.match(await phone.$eval(".apilot", (e) => e.textContent), /Business grade.*Autopilot.*Off/s);
+await phone.click("#apset"); await phone.waitForSelector("#apform");
+await phone.evaluate(() => document.querySelectorAll("[data-goal]:checked").forEach((x) => x.click()));
+await phone.click("#apform .primary"); assert.ok(await phone.$("#apform"), "no goal ticked: stays open");
+await phone.check('[data-goal="reach"]'); await phone.selectOption("#apmiles", "40"); await phone.check('[data-goal="reviews"]'); await phone.fill("#apn", "50"); await phone.check('[name="apuntil"][value="month"]');
+await phone.waitForTimeout(3200); await phone.screenshot({ path: path.join(repo, "assets", "mobile-autopilot-goals.png") });
+await phone.click("#apform .primary"); await phone.waitForSelector("#apcopy");
+assert.match(await phone.$eval(".apilot", (e) => e.textContent), /On until .*out to 40 miles.*50 Google reviews.*no AI chat is linked/s);
+await phone.waitForFunction(() => /Synced/.test(document.getElementById("status").textContent), null, { timeout: 15000 });
+{ const saved = sb.tables.data.find((r) => r.key === "auto:" + badBase); assert.deepEqual(saved?.value.goals, [{ k: "reach", miles: 40 }, { k: "reviews", n: 50 }], "goals synced");
+  sb.tables.data.push({ ...saved, key: "autolog:" + badBase, value: { t: new Date().toISOString(), chat: { title: "Roofing chat" }, runs: [{ t: new Date().toISOString(), did: "Added the finished roof on Oak Street to the York page.", next: "Red Lion, once there is a job to show.", ask: "Is there a photo of the Oak Street roof?" }] }, updated_at: new Date(Date.now() + 5000).toISOString().replace("Z", "000+00:00") }); }
+await phone.click("#sync").catch(() => phone.click("#status"));
+await phone.waitForFunction(() => /Needs you:/.test(document.querySelector(".apilot")?.textContent || ""), null, { timeout: 15000 });
+assert.equal(await phone.$("#apcopy"), null, "linked: nothing to copy");
 await phone.click("#quickadd");
 await phone.click('[data-qa="competitor"]');
 await phone.fill("#qurl", "rival-roofing.example");
@@ -889,10 +904,14 @@ await phone.click('[data-bestgoal="income"]'); await phone.waitForFunction(() =>
 await phone.click('[data-bestgoal="value"]'); await phone.waitForFunction(() => /homes over \$500k/.test(document.getElementById("bestbox").textContent));
 await phone.waitForTimeout(3500); await phone.evaluate(() => { document.activeElement?.blur(); scrollTo(0, document.getElementById("bestbox").getBoundingClientRect().top + scrollY - document.querySelector("header").offsetHeight - 6); }); await phone.waitForTimeout(400); await phone.screenshot({ path: path.join(repo, "assets", "mobile-areas.png") });
 await phone.click('[data-stab="overview"]');
+// The area is scanned now, so there is a grade and the goals have numbers.
+assert.match(await phone.$eval(".apgrade", (e) => e.textContent), /^[A-F]\d+\/100$/); assert.match(await phone.$eval(".apgoals", (e) => e.textContent), /Top three in \d+ of \d+ towns? scanned/);
+await phone.evaluate(() => scrollTo(0, document.querySelector(".apilot").getBoundingClientRect().top + scrollY - document.querySelector("header").offsetHeight - 10)); await phone.waitForTimeout(1500); await phone.screenshot({ path: path.join(repo, "assets", "mobile-autopilot.png") });
 assert.match(await copied("#webprompt"), /^Make this website bring in more customers/);
 assert.match(await copied("#bizprompt"), /PART 1: THE WEBSITE[\s\S]*PART 2: THE AREAS/);
 // Home: the search finds a tracked site by name and stays at the top while scrolling; the tools ask which business.
 await phone.click('#mode [data-tab="sites"]'); await phone.waitForSelector("#pasteurl");
+assert.match(await phone.$eval(".aphome", (e) => e.textContent), /Needs you: Is there a photo/);
 await phone.fill("#pasteurl", (await phone.$eval(`[data-open="${badBase}"] b`, (e) => e.textContent)).slice(0, 5)); await phone.waitForSelector(`[data-find="${badBase}"]`); await phone.fill("#pasteurl", "");
 await phone.evaluate(() => scrollTo(0, 900)); await phone.waitForTimeout(250);
 assert.ok(await phone.evaluate(() => { const h = document.querySelector("header").getBoundingClientRect(), f = document.querySelector(".findwrap").getBoundingClientRect(); return Math.abs(f.top - h.bottom) <= 1; }), "search is pinned under the header");

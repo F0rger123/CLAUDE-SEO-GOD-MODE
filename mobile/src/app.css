@@ -414,3 +414,33 @@ header .quickadd { min-height: 44px; border-radius: 99px; padding-inline: 15px; 
 .livetowns { display: flex; flex-wrap: wrap; gap: 6px; margin: 10px 0; }
 .livetowns span { padding: 5px 10px; border: 1px solid var(--rule); border-radius: 999px; font-size: 12.5px; font-variant-numeric: tabular-nums; }
 .livetowns .s-pass b { color: var(--pass); } .livetowns .s-part b { color: var(--part); } .livetowns .s-fail b { color: var(--fail); } .livetowns .s-none b { color: var(--muted); }
+
+/* ---- Autopilot: the business's grade, its goals, and what the linked chat did */
+.apilot { margin: 2px 0 14px; padding: 16px 16px 8px; border: 1px solid var(--rule); border-radius: 20px; background: var(--panel); }
+.aphead { display: grid; grid-template-columns: 1fr auto; gap: 14px; align-items: center; margin-bottom: 8px; }
+.aphead h2 { margin: 0; font: 800 17px/1.2 var(--display); } .aphead p { margin: 4px 0 0; font-size: 13px; line-height: 1.45; color: var(--muted); }
+.apgrade { display: grid; justify-items: center; align-content: center; width: 76px; height: 76px; border-radius: 20px; background: var(--wash); }
+.apgrade b { font: 800 34px/1 var(--display); } .apgrade.s-pass b { color: var(--pass); } .apgrade.s-part b { color: var(--part); } .apgrade.s-fail b { color: var(--fail); }
+.apgrade small { font-size: 12px; color: var(--muted); font-variant-numeric: tabular-nums; }
+.apparts, .apgoals, .appick { list-style: none; margin: 0; padding: 0; display: grid; gap: 12px; }
+.apparts { padding: 4px 0 8px; } .apparts li { display: grid; grid-template-columns: 1fr auto; gap: 3px 10px; font-size: 13.5px; }
+.apparts span:not(.apbar) { font-weight: 750; font-variant-numeric: tabular-nums; } .apparts small, .apparts .apbar { grid-column: 1 / -1; }
+.apilot li small, .appick small { color: var(--muted); font-size: 12.5px; line-height: 1.4; }
+.apbar { display: block; height: 6px; border-radius: 99px; background: var(--wash); overflow: hidden; } .apbar i { display: block; height: 100%; border-radius: 99px; background: var(--muted); }
+.apgoals .apbar i { background: var(--ink); } .apgoals .apbar i.s-pass, .apbar i.s-pass { background: var(--pass); } .apbar i.s-part { background: var(--part); } .apbar i.s-fail { background: var(--fail); }
+.apstate { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin: 10px 0; padding-top: 12px; border-top: 1px solid var(--rule); }
+.apstate b { font: 800 17px/1.2 var(--display); } .apstate span { padding: 4px 10px; border-radius: 99px; background: var(--wash); font-size: 12.5px; font-weight: 650; }
+.apstate.on span { background: var(--ink); color: var(--paper); }
+.apgoals li { display: grid; gap: 4px; font-size: 13.5px; } .apgoals i.s-pass { color: var(--pass); font-style: normal; }
+.aplede { margin: 0 0 4px; font-size: 13.5px; line-height: 1.5; }
+.apask { margin: 12px 0 0; padding: 10px 12px; border-radius: 12px; background: var(--wash2); border: 1px solid var(--rule); font-size: 13px; line-height: 1.45; }
+.aprun { margin-top: 12px; font-size: 13.5px; } .aprun p { margin: 3px 0; overflow-wrap: anywhere; } .aprun small { color: var(--muted); }
+.aphome { display: grid; gap: 8px; margin: 0 0 20px; } .aphome .sec { margin-bottom: 0; }
+.aprow { display: grid; grid-template-columns: 44px 1fr; gap: 12px; align-items: center; width: 100%; min-height: 64px; padding: 10px 14px; text-align: left; border: 1px solid var(--rule); border-radius: 16px; background: var(--panel); }
+.aprow.wants { border-color: var(--ink); } .aprow b, .aprow small { display: block; } .aprow small { margin-top: 2px; font-weight: 500; color: var(--muted); line-height: 1.35; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.aplet { display: grid; place-items: center; width: 44px; height: 44px; border-radius: 12px; background: var(--wash); font: 800 20px/1 var(--display); }
+.appick li { padding: 4px 0 10px; border-bottom: 1px solid var(--rule); }
+.apcheck { display: grid; grid-template-columns: 24px 1fr; gap: 10px; align-items: center; min-height: 44px; font-size: 14.5px; } .apcheck small { display: block; font-weight: 500; }
+.apcheck input, .apuntil input { width: 20px; height: 20px; accent-color: var(--ink); }
+.apmore { margin-left: 34px; } .apmore label { display: grid; gap: 4px; font-size: 12.5px; color: var(--muted); } .appick li:not(:has(:checked)) .apmore { display: none; }
+.apuntil { margin: 14px 0; padding: 0; border: 0; } .apuntil legend { font-weight: 750; font-size: 14.5px; } .apuntil label { display: flex; align-items: center; gap: 12px; min-height: 44px; font-size: 14px; }

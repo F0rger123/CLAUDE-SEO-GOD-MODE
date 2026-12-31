@@ -98,6 +98,7 @@ Install in four clicks: download the zip and unzip it, open `chrome://extensions
 <p align="center">
   <img src="assets/mobile-rate.png" alt="Android app: rating a website on the phone" width="200">
   <img src="assets/mobile-sites.png" alt="Android app: home screen with the search on top, tools and next moves" width="200">
+  <img src="assets/mobile-autopilot.png" alt="Android app: business grade, goals and what Autopilot did last" width="200">
   <img src="assets/mobile-areas.png" alt="Android app: best areas to win, by home value" width="200">
   <img src="assets/mobile-map.png" alt="Android app: competitor map coloured by score" width="200">
   <img src="assets/mobile-ai.png" alt="Android app: who ChatGPT recommends" width="200">
@@ -311,6 +312,7 @@ flowchart LR
 | `workflows/on-page-seo.md` · `schema.md` | Titles, headings, service pages, internal links, JSON-LD |
 | `workflows/search-console.md` · `bing-webmaster.md` | Official API data and submissions |
 | `workflows/keyword-research.md` · `customer-journey.md` · `content-strategy.md` | Keyword maps, five-stage question mapping, content plans |
+| `workflows/autopilot.md` | Autopilot: a grade, goals and one AI chat per business that works toward them every week, for a week, a month or until you stop it |
 | `workflows/competitor-analysis.md` · `sprint-and-autopilot.md` | Competitor review (with `scripts/loop/compete.py`), 30-day single-page sprint, daily check |
 | `workflows/aeo-geo.md` · `reporting.md` · `recurring-maintenance.md` | AI visibility, honest reports, cadence and automation |
 

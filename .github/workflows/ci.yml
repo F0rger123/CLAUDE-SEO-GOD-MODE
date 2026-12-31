@@ -66,6 +66,7 @@ jobs:
           node extension/tests/bigrivals.test.mjs
           node extension/tests/gsc.test.mjs
           node extension/tests/growth.test.mjs
+          node extension/tests/autopilot.test.mjs
       - name: Install Playwright Chromium
         run: |
           npm i --no-save playwright@1

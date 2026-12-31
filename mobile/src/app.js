@@ -27,6 +27,7 @@ import { summaryText } from "./lib/summary.js";
 import { fixAllPrompt, plainPrompt } from "./lib/prompts.js";
 import { areasPrompt, bothPrompt, jobPrompt, movePrompt, townPrompt, websitePrompt } from "./lib/growth.js";
 import { bestHtml, bindBest, findBest, townsToCheck } from "./lib/bestareas.js";
+import { autopilotHtml, autopilotRows, goalsForm, readGoals, setupPrompt, turnOff, turnOn } from "./lib/autopilot.js";
 import { bindTarget, targetHtml } from "./lib/targetarea.js";
 import { group, keywordPrompt, mergeReport } from "./lib/kwcheck.js";
 import { readGoogle } from "./lib/google.js";
@@ -87,7 +88,7 @@ class DataMap extends Map {
   delete(k) { dirty.add(k); return super.delete(k); }
 }
 // Every key a site's data is kept under (removed with the site when it stops being tracked).
-const SITE_KEYS = ["scan:", "trend:", "kwpos:", "kwreport:", "baudit:", "binfo:", "area:", "geo:", "ai:", "target:", "gsc:", "rivals:", "log:", "best:"];
+const SITE_KEYS = ["scan:", "trend:", "kwpos:", "kwreport:", "baudit:", "binfo:", "area:", "geo:", "ai:", "target:", "gsc:", "rivals:", "log:", "best:", "auto:", "autolog:"];
 /** Every data record ([key, value]) saved on the phone. */
 const allData = async () => { const d = await dbp; return new Promise((res, rej) => {
   const out = [], c = d.transaction("kv").objectStore("kv").openCursor(IDBKeyRange.bound("d:", "d:\uffff"));
@@ -540,7 +541,7 @@ function renderSites() {
   const group = (role, title) => { const xs = of(role); return xs.length ? `<h2 class="sec">${title} <small>${xs.length}</small></h2><div class="tlist">${xs.map(card).join("")}</div>` : ""; };
   const folded = (role, title) => { const xs = of(role); return xs.length > 2 ? `<details class="fold homefold"><summary><b>${title}</b> <small>${xs.length}</small></summary><div class="tlist">${xs.map(card).join("")}</div></details>` : group(role, title); };
   $("view").innerHTML = `<div class="findwrap"><form id="paste" class="findbar" role="search"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="6.500"/><path d="M16 16l4.500 4.500"/></svg><input id="pasteurl" inputmode="url" enterkeyhint="go" autocomplete="off" autocapitalize="off" spellcheck="false" aria-label="Search your sites, or type any website to rate it" placeholder="Search or rate a website"><button class="primary">Rate it</button></form><div id="findout" class="findout" hidden></div></div>
-    ${toolsHtml()}${updateCard()}${homeMoves()}
+    ${toolsHtml()}${updateCard()}${autopilotRows(owned().map((s) => ({ site: s, cfg: autoOf(s.origin), log: S.data.get("autolog:" + s.origin), d: autoOf(s.origin) ? promptData(s.origin) : {} })))}${homeMoves()}
     ${list.length ? group("mine", "Your businesses") + group("client", "Clients you manage") + folded("competitor", "Competitors") + folded("general", "General")
       : `<div class="emptybox"><div class="empty-art" aria-hidden="true"><span></span><span></span><span></span></div><b>Nothing tracked yet</b><p>Type a website above to rate it, or press + Quick add to keep one here. You can also share a link from Chrome or a place from Google Maps into this app. Everything works on this phone, with no computer needed.</p></div>`}
     ${weeklyCard()}
@@ -1047,6 +1048,7 @@ function siteOverview(s, o) {
   const anyData = scan || S.data.get("baudit:" + o) || area;
   // In order: what to do, where it ranks, what to fix, the summary, then the history.
   return `${running ? scanStage(S.scanning) : ""}
+    ${owns ? autopilotHtml(promptData(o), autoOf(o), S.data.get("autolog:" + o)) : ""}
     ${anyData ? promptCard(owns) : ""}
     <div class="actions">
       ${running ? "" : `<button id="scannow"${scan ? "" : ` class="primary wide"`}>${scan ? "Scan the site again" : "Scan the site"}</button>`}
@@ -1092,6 +1094,22 @@ function promptSheet(s) {
   bindPrompts(o);
   if ($("prkw")) $("prkw").onclick = () => copy(keywordPrompt(o, S.data.get("kwreport:" + o)), "Keyword prompt copied");
   $("prjob").onclick = () => jobSheet(s);
+  openSheet({});
+}
+// ------------------------------------------------------------------ Autopilot (lib/autopilot.js): goals here, the work in an AI chat
+const autoOf = (o) => S.data.get("auto:" + o) || null;
+const saveAuto = async (o, cfg) => { S.data.set("auto:" + o, cfg); await putData(["auto:" + o]); };
+function autopilotSheet(s) {
+  const o = s.origin, box = $("sheet").querySelector(".sheetbox");
+  box.innerHTML = `<div class="sheethead"><h2 id="sheettitle" class="q">Goals for ${esc(s.name)}</h2><button id="apclose" class="linkish">Close</button></div>${goalsForm(promptData(o), autoOf(o), biggest(o).map((x) => x.name))}`;
+  $("sheet").onclick = (e) => { if (e.target === $("sheet")) closeSheet(); };
+  $("apclose").onclick = closeSheet;
+  $("apform").onsubmit = async (e) => {
+    e.preventDefault();
+    const got = readGoals(box); if (got.error) return toast(got.error);
+    await saveAuto(o, turnOn(autoOf(o), got, promptData(o))); closeSheet(); render(); toast("Autopilot is on");
+  };
+  if ($("apoff")) $("apoff").onclick = async () => { await saveAuto(o, turnOff(autoOf(o))); closeSheet(); render(); toast("Autopilot is off"); };
   openSheet({});
 }
 /** A finished job: where and what, then a prompt that makes the page, the Google post and the review request. */
@@ -1231,6 +1249,8 @@ function bindSite(s, o) {
   on("scannow", () => scanSite(o));
   bindPrompts(o);
   if (S.stab === "areas") bindAreas(s, o);
+  on("apset", () => autopilotSheet(s));
+  on("apcopy", () => copy(setupPrompt(promptData(o), autoOf(o)), "Setup message copied"));
   on("planarea", () => planArea(s, o));
   on("sitearea", () => findCompetitors(o));
   on("findcomp", () => findCompetitors(o));
