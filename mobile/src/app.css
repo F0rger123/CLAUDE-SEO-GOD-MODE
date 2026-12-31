@@ -25,7 +25,6 @@ td small.when { display: block; color: var(--muted); font-size: 11px; }
 .sheethead { display: flex; justify-content: space-between; align-items: center; }
 .sheethead .q { margin: 0; font: 800 19px/1.2 var(--display); }
 .synccode { font: 800 22px/1.25 ui-monospace, "Roboto Mono", monospace; letter-spacing: .04em; margin: 4px 0 12px !important; user-select: all; overflow-wrap: anywhere; }
-#status .linkish { color: var(--head-ink); margin-left: 6px; min-height: 44px; padding: 0 6px; }
 #status { cursor: default; }
 
 /* ---- Look and motion. Motion always answers something: a new screen, a score arriving, a press, a sync. */
@@ -375,3 +374,39 @@ button.copied { background: var(--pass); border-color: var(--pass); color: #fff;
 #jobpill[hidden] { display: none; }
 #jobpill .jp-t { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 #jobpill .stopjob { min-height: 44px; padding: 0 12px; }
+
+/* ---- Header: sync is a round button next to Quick add; it turns while it works. */
+.topright { display: flex; align-items: center; gap: 8px; }
+header .syncbtn { width: 44px; min-height: 44px; padding: 0; display: grid; place-items: center; border-radius: 50%; border: 0; background: var(--head-wash); color: var(--head-ink); }
+header .syncbtn[hidden] { display: none; }
+header .syncbtn svg { width: 19px; height: 19px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+header .syncbtn.busy, header .syncbtn:disabled { opacity: 1; }
+header .syncbtn.busy svg { animation: spin 1s linear infinite; }
+header .quickadd { min-height: 44px; border-radius: 99px; padding-inline: 15px; font-size: 13px; background: var(--head-ink); color: var(--head); border-color: var(--head-ink); }
+
+/* ---- Home: the search stays at the top, then the tools. */
+.findwrap { position: sticky; top: var(--headh, 96px); z-index: 2; margin: -16px -16px 14px; padding: 4px 16px 14px; background: var(--head); border-radius: 0 0 20px 20px; }
+.findbar { display: flex; align-items: center; gap: 8px; padding: 4px 4px 4px 14px; border-radius: 99px; background: var(--head-ink); color: var(--head); }
+.findbar:focus-within { outline: 2px solid var(--head-muted); outline-offset: 2px; }
+.findbar svg { width: 20px; height: 20px; flex: none; fill: none; stroke: currentColor; stroke-width: 2.200; stroke-linecap: round; }
+.findbar input { flex: 1; min-width: 0; height: 44px; border: 0; outline: 0; background: transparent; color: inherit; font: 550 16px/1.2 var(--body, inherit); }
+.findbar input::placeholder { color: #666; opacity: 1; }
+.findbar button.primary { flex: none; min-height: 44px; padding-inline: 17px; border-radius: 99px; background: var(--head); color: var(--head-ink); border-color: var(--head); }
+.findout { display: grid; margin-top: 8px; border-radius: 16px; overflow: hidden; background: var(--head-wash); }
+.findout[hidden] { display: none; }
+.findout button { display: grid; justify-items: start; gap: 1px; min-height: 52px; padding: 8px 16px; border: 0; border-radius: 0; background: transparent; color: var(--head-ink); text-align: left; }
+.findout button + button { border-top: 1px solid #333; }
+.findout small { color: var(--head-muted); font-weight: 500; }
+#view.enter > .findwrap { animation: none; }
+.hometools { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; margin: 0 0 20px; }
+.hometools button { display: grid; justify-items: center; align-content: center; gap: 6px; min-height: 80px; padding: 10px 4px; border-radius: 18px; border: 1px solid var(--rule); background: var(--panel); font-size: 12.5px; font-weight: 650; line-height: 1.2; text-align: center; }
+.hometools svg { width: 24px; height: 24px; fill: none; stroke: currentColor; stroke-width: 1.800; stroke-linecap: round; stroke-linejoin: round; }
+.homefold > summary { min-height: 44px; align-items: center; }
+
+/* ---- A site's prompts */
+.promptcard { display: grid; gap: 8px; margin: 2px 0 14px; padding: 16px 16px 8px; border-radius: 20px; background: var(--wash2); border: 1px solid var(--rule); }
+.promptcard > b { font: 800 17px/1.2 var(--display); }
+.promptcard p { margin: 0 0 4px; font-size: 13px; line-height: 1.45; color: var(--muted); }
+.promptcard button { justify-content: center; }
+.promptcard .pcrow { display: flex; gap: 8px; } .pcrow button { flex: 1; }
+.promptcard .linkish { font-size: 13px; }

@@ -1,7 +1,10 @@
 import { collectPageFacts } from "./lib/collect.js";
 import { collectSiteFacts } from "./lib/site.js";
 import { CATS, CHECKS, grade, score } from "./lib/rubric.js";
-import { businessPrompt, fixAllPrompt, fixPrompt, metaFor, plainPrompt } from "./lib/prompts.js";
+import { areasPrompt, bothPrompt, townPrompt, websitePrompt } from "./lib/growth.js";
+import { bestHtml, bindBest, findBest } from "./lib/bestareas.js";
+import { promptData } from "./lib/daily.js";
+import { fixAllPrompt, fixPrompt, metaFor, plainPrompt } from "./lib/prompts.js";
 import { bindTarget, targetHtml } from "./lib/targetarea.js";
 import { rateSite, siteOrigins } from "./lib/siterate.js";
 import { potentials, summaryText } from "./lib/summary.js";
@@ -310,7 +313,7 @@ async function renderScoreMap() {
   const t = await trackedFor(origin), o = t?.origin || origin;
   const rivals = t ? (await trackedSites()).filter((x) => x.competitorOf === o) : [];
   const keys = [o, ...rivals.map((x) => x.origin)].flatMap((x) => ["geo:" + x, "trend:" + x, "sitescans:" + x]);
-  const got = await chrome.storage.local.get([...keys, "area:" + o, "baudit:" + o, "binfo:" + o, "target:" + o]);
+  const got = await chrome.storage.local.get([...keys, "area:" + o, "baudit:" + o, "binfo:" + o, "target:" + o, "best:" + o]);
   const latest = (x) => { const h = got["trend:" + x] || []; return h[h.length - 1] || got["sitescans:" + x]?.[0]?.scores || null; };
   // Where this site is: a location set for it, else what its own schema says (looked up once, then kept).
   let me = got["geo:" + o];
@@ -333,10 +336,24 @@ async function renderScoreMap() {
   box.innerHTML = scoreMapHtml("smap", t?.name || new URL(o).hostname, { metric: state.metric, area });
   // The complete prompt (website, business audit, and towns when the phone scanned the area), and the area planner.
   const biz = { ...(got["binfo:" + o] || {}), name: t?.name || new URL(o).hostname, origin: o }, siteScan = s.mode === "site" ? s : got["sitescans:" + o]?.[0] || null;
-  box.insertAdjacentHTML("beforeend", `<div class="btns"><button id="bizprompt" class="primary">Copy complete business prompt</button><button id="planarea">Plan where to rank</button><button id="plainprompt">Copy plain-English prompt</button></div>
-    <p class="unknowns">One plan for your AI coding assistant: the website's fixes${got["baudit:" + o] ? ", the business audit" : ""}${area ? " and your Google Maps rank town by town (get to first where you're close, show up where you don't, keep where you lead)" : ""}. Plan where to rank: draw the area you want on a map.</p>`);
-  $("bizprompt").onclick = () => copy(businessPrompt({ biz, scan: siteScan, audit: got["baudit:" + o] || null, area }), "Complete business prompt copied");
+  const data = () => promptData(o, { scan: siteScan, name: biz.name }), said = async (make, msg) => copy(make(await data()), msg);
+  box.insertAdjacentHTML("beforeend", `<h2 class="sec">Prompts for your AI assistant</h2><p class="lede">Built from everything scanned so far. Paste one with the website's code open.</p>
+    <div class="btns"><button id="bizprompt" class="primary">Website and areas in one</button><button id="webprompt">Website only</button><button id="townsprompt">Areas only</button><button id="plainprompt">Copy plain-English prompt</button><button id="planarea">Plan where to rank</button></div>
+    <p class="unknowns">${area ? "The area part covers every town your phone scanned: where you rank, who is above you and what to do in each." : "Scan the area in the phone app to add where you rank town by town."}</p><div id="bestwrap"></div>`);
+  $("bizprompt").onclick = () => said(bothPrompt, "Website and area prompt copied");
+  $("webprompt").onclick = () => said(websitePrompt, "Website prompt copied");
+  $("townsprompt").onclick = () => said(areasPrompt, "Area prompt copied");
   $("plainprompt").onclick = () => copy(plainPrompt({ biz, scan: siteScan, audit: got["baudit:" + o] || null, area }), "Plain-English prompt copied");
+  let best = got["best:" + o] || null;
+  const drawBest = () => {
+    const w = $("bestwrap"); if (!w) return;
+    w.innerHTML = bestHtml(best, area, { town: biz.locations?.[0] || area?.home?.label || s.entity?.city || "" });
+    bindBest(w, {
+      onFind: async ({ goal, miles, home }) => { try { best = await findBest({ home, goal, miles }); if (t) await chrome.storage.local.set({ ["best:" + o]: best }); notice(""); drawBest(); } catch (e) { notice(esc(e.message || e)); } },
+      onCheck: () => {}, onCopy: async (i) => { const d = { ...(await data()), best }, x = i == null ? null : best.areas[i]; copy(x ? townPrompt(d, x.label, x) : areasPrompt(d), x ? `Prompt for ${x.label} copied` : "Area prompt copied"); },
+    });
+  };
+  drawBest();
   $("planarea").onclick = () => {
     box.innerHTML = `<h3>Where do you want to rank?</h3>${targetHtml("t", { town: got["target:" + o]?.label || biz.locations?.[0] || "", km: got["target:" + o]?.km || 25 })}`;
     bindTarget(box, "t", { start: got["target:" + o] || null, biz, scan: siteScan, audit: got["baudit:" + o] || null, area, copy: (x) => copy(x, "Prompt copied"),

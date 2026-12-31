@@ -32,7 +32,7 @@ Claude Desktop / Cursor / other clients (`mcpServers` JSON):
 
 Credentials: environment variables only (`docs/INTEGRATIONS.md`). Call `seo_status` to see what's configured.
 
-### Tools (32)
+### Tools (34)
 
 | Group | Tools |
 |---|---|
@@ -44,6 +44,7 @@ Credentials: environment variables only (`docs/INTEGRATIONS.md`). Call `seo_stat
 | IndexNow | `indexnow_submit`* |
 | Apple Maps / GEO | `apple_maps_check` (official Maps Server API, read-only), `geo_citability` (vendored scorer) |
 | Business audit | `business_directories` (free listings for the business's trade, with sign-up links and steps), `business_score` (Business Score and fix list from the audit's findings; `workflows/business-audit.md`) |
+| Areas and prompts (no credentials) | `seo_best_areas` (ZIP codes worth ranking in, by home value, income or homeowners), `seo_growth_prompts` (one prompt for the website, one for the areas) |
 | Setup | `seo_status` |
 
 \* **Write tools** are off by default. They run only when the server has `SEO_GODMODE_ALLOW_WRITES=1` **and** the call passes `confirm=true` after the user approved that specific action.

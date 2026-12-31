@@ -7,6 +7,7 @@
  * next), "win" (got better). id stays the same while the same thing is true, so "Done" and "Later" can hide it; it changes when the
  * thing happens again.
  */
+import { factsOf, spotOf } from "./bestareas.js";
 import { SITE_CHECKS } from "./siterate.js";
 import { checkById } from "./rubric.js";
 import { gscMoves, lastMonth } from "./gsc.js";
@@ -96,7 +97,7 @@ function keywordMoves(rows, keywords, at) {
  * watch: what the site watch (lib/watch.js) found wrong right now, if anything.
  */
 export function movesFor(d) {
-  const { site, scan = null, trend = [], area = null, kwpos = [], ai = null, biz = {}, watch = null, gsc = null, rivals = null, updates = null, suggest = null, now = Date.now() } = d;
+  const { site, scan = null, trend = [], area = null, kwpos = [], ai = null, biz = {}, watch = null, gsc = null, rivals = null, updates = null, suggest = null, best = null, now = Date.now() } = d;
   upgradeArea(area);
   const out = [], add = (kind, key, weight, title, why, how = "") => out.push({ id: `${site.origin}|${key}`, origin: site.origin, site: site.name, kind, weight, title, why, how });
   const age = (t) => (t ? (now - Date.parse(t)) / DAY : Infinity), at = (t) => String(t || "").slice(0, 10);
@@ -149,6 +150,13 @@ export function movesFor(d) {
     const gone = area.towns.filter((t) => t.read && (!t.rank || t.viaMaps) && t.src && !fell.has(t.label) && served.has(t.label.split(",")[0].trim().toLowerCase()));
     if (gone.length) add("do", `gone:${gone.map((t) => t.label.split(",")[0]).sort().join("+")}`, 60, `Not on Google's first page in ${gone.length === 1 ? gone[0].label : `${gone.length} towns you serve`}`,
       `${some(gone.map((t) => t.label))}. The website says you work there.`, "Give each one its own useful page: real jobs there, photos, prices and answers for that town. Don't copy one page and swap the town name; Google treats that as spam.");
+  }
+
+  // ---- the best area you haven't won
+  if (best?.areas?.length && area?.towns) {
+    const a = best.areas.slice(0, 8).map((x) => ({ x, s: spotOf(x, area) })).find(({ s }) => s && !(s.rank && s.rank <= 3));
+    if (a && !out.some((m) => m.title.startsWith(a.x.label))) add("do", `best:${a.s.town}`, 63, `${a.s.town}: worth winning, ${a.s.rank ? `you're #${a.s.rank}` : "you're not on page one"}`,
+      `One of your best areas: ${factsOf(a.x, best.goal)}.`, `Put a finished job from ${a.s.town.split(",")[0]} on the website first, then ask that customer for a review.`);
   }
 
   // ---- keywords checked one by one
@@ -213,12 +221,12 @@ export function newsLine(moves) {
 
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
 const LABEL = { alert: "Got worse", rival: "Competitor", do: "Do next", win: "Got better" };
-/** The list as HTML. Buttons carry data-mvdone / data-mvlater (the move's id) and data-open (the business). */
-export function movesHtml(moves, { max = 4, sites = false, title = "Next moves" } = {}) {
+/** The list as HTML. Buttons carry data-mvcopy, data-mvdone / data-mvlater (the move's id) and data-open (the business). */
+export function movesHtml(moves, { max = 4, sites = false, prompts = true, title = "Next moves" } = {}) {
   if (!moves.length) return "";
   const row = (m) => `<li class="mv mv-${m.kind}"><div class="mvh"><span class="mvk">${LABEL[m.kind]}</span>${sites ? `<button class="linkish" data-open="${esc(m.origin)}">${esc(m.site)}</button>` : ""}</div>
     <b>${esc(m.title)}</b><p>${esc(m.why)}</p>${m.how ? `<p class="mvhow">${esc(m.how)}</p>` : ""}
-    <div class="mvb"><button class="linkish" data-mvdone="${esc(m.id)}">${m.kind === "do" ? "Done" : "Got it"}</button>${m.kind === "win" ? "" : `<button class="linkish" data-mvlater="${esc(m.id)}">Remind me in a week</button>`}</div></li>`;
+    <div class="mvb">${m.kind === "win" || !prompts ? "" : `<button class="linkish mvcopy" data-mvcopy="${esc(m.id)}">Copy prompt</button>`}<button class="linkish" data-mvdone="${esc(m.id)}">${m.kind === "do" ? "Done" : "Got it"}</button>${m.kind === "win" ? "" : `<button class="linkish" data-mvlater="${esc(m.id)}">Remind me in a week</button>`}</div></li>`;
   const top = moves.slice(0, max), rest = moves.slice(max);
   return `<section class="moves" aria-label="${esc(title)}"><h2 class="sec">${esc(title)} <small>${moves.length}</small></h2><ul>${top.map(row).join("")}</ul>${rest.length ? `<details class="fold"><summary>${rest.length} more</summary><ul>${rest.map(row).join("")}</ul></details>` : ""}</section>`;
 }

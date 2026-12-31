@@ -412,6 +412,42 @@ def apple_maps_check(business_name: str, near: str = "", street_address: str = "
 
 
 @mcp.tool()
+def seo_best_areas(home_town: str, goal: str = "value", miles: float = 25, top: int = 15) -> str:
+    """Which ZIP codes around a business are worth ranking in for the customers it wants, best fit first, from US Census
+    figures (offline). home_town: "York, PA" or a ZIP code. goal: value (expensive homes), income, owners, older, newer.
+    Doesn't know where the business ranks: workflows/best-areas.md says how to check and what to do next."""
+    return _run("areas/best_areas.py", home_town, "--goal", goal, "--miles", str(miles), "--top", str(top))
+
+
+@mcp.tool()
+def seo_growth_prompts(name: str, site: str, home_town: str, services: list[str] | None = None, goal: str = "value",
+                       miles: float = 25, ranks: dict[str, int | None] | None = None, max_pages: int = 30) -> str:
+    """Two complete prompts for a local business: one for the website in general (from a fresh rating), one for the areas
+    (from census figures and the ranks you pass). ranks: {"Hanover, PA": 4, "Dover, PA": null}; null means searched and not
+    found. Leave out towns that weren't checked. Takes as long as seo_rate_site."""
+    with tempfile.TemporaryDirectory() as d:
+        log = _run("rate_site.py", site, "--max-pages", str(max_pages), "--out", d, timeout=1800)
+        rating = Path(d) / "rating.json"
+        args = ["--name", name, "--site", site, "--home", home_town, "--goal", goal, "--miles", str(miles), "--out", d]
+        for s in services or []:
+            args += ["--service", s]
+        if rating.exists():
+            args += ["--rating", str(rating)]
+        if ranks:
+            with open(Path(d) / "ranks.csv", "w", encoding="utf-8", newline="") as f:
+                w = csv.writer(f)
+                w.writerow(["town", "rank", "above"])
+                w.writerows([t, "" if r is None else r, ""] for t, r in ranks.items())
+            args += ["--ranks", str(Path(d) / "ranks.csv")]
+        out = _run("areas/growth_prompts.py", *args)
+        files = [Path(d) / "website-prompt.md", Path(d) / "area-prompt.md"]
+        if not all(f.exists() for f in files):
+            return out
+        note = "" if rating.exists() else f"The website couldn't be rated, so the first prompt has no checks in it.\n{log[-600:]}\n\n"
+        return _cap(note + "\n\n".join(f"===== {f.stem} =====\n\n{f.read_text(encoding='utf-8')}" for f in files))
+
+
+@mcp.tool()
 def business_directories(trade: str = "") -> str:
     """Free places a local business can list or claim (Google, Bing Places, Apple Business Connect, Yelp, BBB,
     Nextdoor, Facebook and directories for its trade), with sign-up links, step-by-step instructions and the Google

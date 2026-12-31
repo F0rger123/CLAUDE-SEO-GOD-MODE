@@ -11,9 +11,10 @@ import { readGoogle } from "./lib/google.js";
 import { auditBusiness, detectTargets, keywordIdeas, notABusiness, sameDomain, whyTheyRank } from "./lib/compete.js";
 import { rateSite, siteOrigins } from "./lib/siterate.js";
 import { history, saveScan } from "./lib/proof.js";
-import { getSettings, overlayRegistered, gsc, keepLog, refreshGsc, runDaily, runWatch, saveSettings, siteMoves, syncOverlay } from "./lib/daily.js";
+import { getSettings, overlayRegistered, gsc, keepLog, promptData, refreshGsc, runDaily, runWatch, saveSettings, siteMoves, syncOverlay } from "./lib/daily.js";
 import { bindGsc, connectHtml, gscHtml } from "./lib/gsc.js";
 import { monthData, monthsWith, reportFile, reportForm, reportHtml, reportPdf } from "./lib/clientreport.js";
+import { movePrompt } from "./lib/growth.js";
 import { DONE, hideMove, LATER, movesHtml } from "./lib/moves.js";
 import { techBlock, techProfile } from "./lib/tech.js";
 import { breakdown, OFF_PAGE } from "./lib/breakdown.js";
@@ -478,6 +479,7 @@ async function card(s, list) {
 /** Done and Remind me on a list of next moves. */
 function bindMoves(el, redraw) {
   const hide = async (id, ms) => { await chrome.storage.local.set({ movesHidden: hideMove((await chrome.storage.local.get("movesHidden")).movesHidden, id, ms) }); redraw(); };
+  el.querySelectorAll("[data-mvcopy]").forEach((b) => (b.onclick = async () => { const id = b.dataset.mvcopy, o = id.split("|")[0], site = (await T.trackedSites()).find((x) => x.origin === o), m = site && (await siteMoves(site, { hidden: {} })).find((x) => x.id === id); if (m) ui.copy(movePrompt(m, await promptData(o)), "Prompt copied"); }));
   el.querySelectorAll("[data-mvdone]").forEach((b) => (b.onclick = () => hide(b.dataset.mvdone, DONE)));
   el.querySelectorAll("[data-mvlater]").forEach((b) => (b.onclick = () => { ui.toast("Back in a week"); hide(b.dataset.mvlater, LATER); }));
 }

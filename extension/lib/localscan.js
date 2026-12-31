@@ -195,9 +195,11 @@ export function sameTrade(category, words) {
  * onProgress(text, { done, total }): steps done and an estimate of all steps (a Maps search is 1, a website rating 3),
  * for a progress bar and the time left. The total grows when the scan goes further out.
  * evidence: { gsc, places } (saved Search Console numbers, towns the website names) adds the towns it already shows up for.
+ * wanted: towns you want to win (bestareas.js), always searched too. only: search just these towns (and home), no further
+ * out; mergeTowns() then adds them to the map there is.
  * checkSite(host): why that website isn't a business, or null (realbiz.js), for the results above it.
  */
-export async function scanArea({ biz, keyword, searchMaps, rate = null, maxTowns = 14, radiusKm = 50, maxRated = 6, tries = 4, also = [], searches = null, nSearches = 3, searchGoogle = null, searchMapsAll = null, maxRings = 2, ringTowns = 6, evidence = null, checkSite = null, onProgress = () => {} }) {
+export async function scanArea({ biz, keyword, searchMaps, rate = null, maxTowns = 14, radiusKm = 50, maxRated = 6, tries = 4, also = [], searches = null, nSearches = 3, searchGoogle = null, searchMapsAll = null, maxRings = 2, ringTowns = 6, evidence = null, wanted = [], only = null, checkSite = null, onProgress = () => {} }) {
   keyword = (keyword || biz.category || "").trim();
   if (!keyword) throw new Error("Add what the business does (for example: roofing contractor) first.");
   const names = await townNames();
@@ -245,8 +247,12 @@ export async function scanArea({ biz, keyword, searchMaps, rate = null, maxTowns
   const proven = await provenTowns({ home, gsc: evidence?.gsc, keywords: also, places: evidence?.places || [], skip: COMMON }).catch(() => []);
   let extra = 0;
   for (const t of proven) { if (extra >= 5) break; if (room(t, 4)) { served.push({ ...t, pop: 1e6, proven: true }); extra++; } }
-  const around = await townsAround(home, radiusKm).catch(() => []);
-  const picked = spread(around, Math.max(maxTowns, served.length + 5), [{ name: home.name, state: home.state, lat: home.lat, lng: home.lng, km: 0, pop: 1e7, home: true }, ...served], home);
+  // And the ones you want to win (up to 8).
+  for (const t of wanted.slice(0, 8)) if (distanceKm(home, t) <= 130 && room(t, 3)) served.push({ name: t.name, state: t.state, lat: t.lat, lng: t.lng, km: distanceKm(home, t), pop: 1e6, wanted: true });
+  const base0 = { name: home.name, state: home.state, lat: home.lat, lng: home.lng, km: 0, pop: 1e7, home: true };
+  const around = only ? [] : await townsAround(home, radiusKm).catch(() => []);
+  const picked = only ? [base0, ...only.map((t) => ({ ...t, km: distanceKm(home, t), wanted: true })).filter((t) => t.km >= 2)] : spread(around, Math.max(maxTowns, served.length + 5), [base0, ...served], home);
+  if (only) maxRings = 0;
   // Each town's county and state, so a result across a line stands out.
   const addTowns = async (list, ring) => {
     for (const t of list) {
@@ -500,6 +506,16 @@ export function keepTowns(area, old, { days = 21, now = Date.now() } = {}) {
   area.towns = area.towns.map((t) => (!t.src && was.get(t.label) && fresh(was.get(t.label)) ? keep(was.get(t.label)) : t));
   if (area.googleStopped) { const have = new Set(area.towns.map((t) => t.label)); area.towns.push(...old.towns.filter((t) => !have.has(t.label) && t.rank && !t.viaMaps && fresh(t)).map(keep)); }
   return area;
+}
+
+/**
+ * The map with the towns of a smaller scan (only) added: a town that was read replaces what was there, new towns join.
+ * The rest of the map, its date and its competitors stay.
+ */
+export function mergeTowns(area, more) {
+  if (!area?.towns) return more;
+  const got = new Map((more?.towns || []).filter((t) => t.read).map((t) => [t.label, t])), have = new Set(area.towns.map((t) => t.label));
+  return { ...area, towns: [...area.towns.map((t) => (got.has(t.label) ? { ...got.get(t.label), ...(t.home ? { home: true } : {}) } : t)), ...[...got.values()].filter((t) => !have.has(t.label)).map(({ home, ...t }) => t)] };
 }
 
 /**

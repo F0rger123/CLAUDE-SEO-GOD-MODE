@@ -1,5 +1,16 @@
 # Changelog
 
+## 2.17.0 (2026-12-31): the best areas to win, and complete prompts for the website and every town
+
+- **Best areas to win** (app: a site's new Areas tab; extension: a scanned site). Pick expensive homes, higher incomes, most homeowners, older or newer homes and how far you travel. It ranks every ZIP code in reach, shows the figures and where you stand on Google, and the app can check the towns you haven't scanned and add them to your map. US Census Bureau figures that ship with the app, so nothing about your business is sent anywhere.
+- **Complete prompts**: the website in general, the areas, or both in one. The website prompt still has a full plan when every check passes. The area prompt goes town by town: where you rank, who is above, whether the website or the Google listing is what's missing, and what to do about it.
+- **A prompt for one thing**: any town, any best area, and each next move has its own Copy prompt.
+- **Finished job**: type the town and what you did, and get a prompt that makes the page, the Google post and the review request.
+- **Home screen**: the search is always at the top and stays there while you scroll. It finds your own sites by name or rates any website. Six tools sit right under it, then what to do next, then your businesses. Long competitor lists fold away.
+- **Sync** is a round button next to Quick add that turns while it works.
+- **Next moves** points out a best area you haven't won yet.
+- **Skill**: `scripts/areas/best_areas.py` and `growth_prompts.py`, `workflows/best-areas.md`, and two MCP tools, `seo_best_areas` and `seo_growth_prompts` (34 tools). A rating of a local business now ends with both prompts.
+
 ## 2.16.0 (2026-12-30): your biggest competitors, what they do, and how to pass them
 
 - **Biggest competitors, found for you** (app: a site's Competitors tab; extension: Track). Picked from the area map, the business audit and the ones you track, with the reason for each: above you in 7 of 12 towns, 212 Google reviews. Track the right ones; "Not a competitor" keeps the rest out. While none is tracked, Next moves asks.

@@ -23,6 +23,7 @@ Part of CLAUDE SEO GOD MODE. Follows `RULES.md` at the repo root: no invented da
    - **What's working:** 3–5 bullets, so the owner knows what not to break.
    - **Can't see from outside:** one short line (rankings, traffic, index status, backlinks, AI citations).
    - **Ready to paste:** without being asked, write the new title and meta description for the 3 pages that would gain the most (current next to proposed), using only facts on the site and `[CONFIRM]` for anything else. Drafts only; nothing is changed on the site.
+   - **Two prompts (local businesses):** without being asked, run `scripts/areas/growth_prompts.py` (`workflows/best-areas.md`) and give both files: one for the website in general, one for the areas. Use the business name, town and services read from the site; if one isn't there, leave it out so the prompt says [CONFIRM].
    - **Next step offer:** open the visual report, draft the other fixes, run the deeper audit (`workflows/initial-audit.md`), or connect Search Console (`skills/ai-search-answer-workflow`).
 5. Mention `report.html` by its file name, or as a link if the file is inside the user's folder. **Don't paste temp-folder paths into the chat.** If the user wants the report and it's in a temp folder, copy it into their folder first.
 6. Keep it scannable. Don't paste the full "All checks" table unless asked.

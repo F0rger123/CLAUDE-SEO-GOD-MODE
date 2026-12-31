@@ -656,3 +656,19 @@ details.fold[open] > summary::before { transform: rotate(180deg); }
 .gsteps { margin: 0; padding-left: 20px; font-size: 13px; } .gsteps li { margin: 0 0 8px; }
 .gsites { list-style: none; margin: 10px 0 0; padding: 0; } .gsites li { display: grid; grid-template-columns: 10px 1fr; gap: 10px; align-items: baseline; padding: 6px 0; } .gsites small { display: block; color: var(--muted); }
 @media (max-width: 360px) { .gtiles { grid-template-columns: 1fr 1fr; } }
+
+/* Best areas to win (lib/bestareas.js), in the panel and the phone app */
+.best { margin: 0 0 22px; }
+.bestgoals { display: flex; flex-wrap: wrap; gap: 6px; margin: 8px 0 10px; }
+.bestgoals button { padding: 6px 13px; border-radius: 99px; font-size: 12.5px; }
+.bestgoals button[aria-pressed="true"] { background: var(--ink); color: var(--paper); border-color: var(--ink); }
+.bestpick { display: grid; grid-template-columns: 1fr auto; gap: 8px; margin-bottom: 8px; }
+.bestpick label { display: grid; gap: 4px; min-width: 0; font-size: 12px; font-weight: 650; color: var(--muted); }
+.bestpick .search { width: 100%; min-width: 0; min-height: 40px; }
+.bestlist { list-style: none; margin: 10px 0 0; padding: 0; }
+.bestrow { display: grid; grid-template-columns: 34px 1fr auto; gap: 10px; align-items: center; padding: 10px 0; border-top: 1px solid var(--rule); }
+.bestrow b { display: block; font: 700 14px/1.3 var(--display); } .bestrow b small { font: 500 12px/1 inherit; color: var(--muted); }
+.bestrow div > small { display: block; font-size: 12px; line-height: 1.4; color: var(--muted); overflow-wrap: anywhere; }
+.bestrow .bestspot { color: var(--ink); font-weight: 600; } .bestrow .bestspot.s-pass, .bestrow .bestspot.s-part, .bestrow .bestspot.s-fail { color: var(--st); }
+.bestfit { font: 800 20px/1 var(--display); text-align: center; }
+.mvcopy { font-weight: 750; }

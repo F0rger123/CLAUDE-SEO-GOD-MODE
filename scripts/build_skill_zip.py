@@ -14,7 +14,7 @@ import zipfile
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-INCLUDE = ["SKILL.md", "START_HERE.md", "extension/lib/directories.json", "RULES.md", "LICENSE", "README.md", "skills", "workflows", "references", "templates", "scripts", "docs"]
+INCLUDE = ["SKILL.md", "START_HERE.md", "extension/lib/directories.json", "extension/lib/areas.txt", "extension/lib/towns.txt", "RULES.md", "LICENSE", "README.md", "skills", "workflows", "references", "templates", "scripts", "docs"]
 SKIP_PARTS = {"__pycache__", ".git", "dist"}
 
 

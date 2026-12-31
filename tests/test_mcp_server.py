@@ -20,7 +20,8 @@ if hasattr(sys.stdout, "reconfigure"):
     sys.stdout.reconfigure(encoding="utf-8", errors="replace")
 EXPECTED = {"seo_status", "seo_rate_site", "apple_maps_check", "geo_citability", "seo_client_resume", "seo_audit", "seo_ai_answer_check", "gsc_search_analytics",
             "gsc_inspect_urls", "gsc_submit_sitemap", "bing_report", "bing_submit", "indexnow_submit",
-            "seo_competitor_scan", "seo_search_demand", "business_directories", "business_score"}
+            "seo_competitor_scan", "seo_search_demand", "business_directories", "business_score",
+            "seo_best_areas", "seo_growth_prompts"}
 
 
 async def main() -> int:
@@ -43,6 +44,9 @@ async def main() -> int:
         robots = (await s.call_tool("seo_robots_check", {"site": "https://example.com", "paths": ["/"]})).content[0].text
         assert "robots.txt" in robots, robots
         print("robots OK")
+        areas = (await s.call_tool("seo_best_areas", {"home_town": "York, PA"})).content[0].text
+        assert "Best areas within 25 miles of York, PA" in areas and "homes over $500k" in areas, areas[:500]
+        print("best areas OK")
         env_err = (await s.call_tool("bing_report", {"report": "sites"})).content[0].text
         assert "BING_WEBMASTER_API_KEY" in env_err or env_err.startswith("["), env_err
         print("missing-credential handling OK")

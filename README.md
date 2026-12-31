@@ -6,7 +6,7 @@
   <a href="https://github.com/F0rger123/CLAUDE-SEO-GOD-MODE/stargazers"><img src="https://img.shields.io/github/stars/F0rger123/CLAUDE-SEO-GOD-MODE?style=flat-square&labelColor=000000&color=15803d&logo=github&logoColor=white" alt="GitHub stars"></a>
   <a href="https://github.com/F0rger123/CLAUDE-SEO-GOD-MODE/actions/workflows/ci.yml"><img src="https://github.com/F0rger123/CLAUDE-SEO-GOD-MODE/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
   <img src="https://img.shields.io/badge/Claude%20Code-plugin%20%2B%20skill-000000?style=flat-square&labelColor=000000" alt="Claude Code plugin and skill">
-  <img src="https://img.shields.io/badge/MCP-32%20tools-000000?style=flat-square&labelColor=000000" alt="MCP server with 32 tools">
+  <img src="https://img.shields.io/badge/MCP-34%20tools-000000?style=flat-square&labelColor=000000" alt="MCP server with 34 tools">
   <img src="https://img.shields.io/badge/data-never%20made%20up-15803d?style=flat-square&labelColor=000000" alt="Data is never made up">
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-000000?style=flat-square&labelColor=000000" alt="MIT license"></a>
 </p>
@@ -97,7 +97,8 @@ Install in four clicks: download the zip and unzip it, open `chrome://extensions
 
 <p align="center">
   <img src="assets/mobile-rate.png" alt="Android app: rating a website on the phone" width="200">
-  <img src="assets/mobile-sites.png" alt="Android app: tracked sites" width="200">
+  <img src="assets/mobile-sites.png" alt="Android app: home screen with the search on top, tools and next moves" width="200">
+  <img src="assets/mobile-areas.png" alt="Android app: best areas to win, by home value" width="200">
   <img src="assets/mobile-map.png" alt="Android app: competitor map coloured by score" width="200">
   <img src="assets/mobile-ai.png" alt="Android app: who ChatGPT recommends" width="200">
   <img src="assets/mobile-site.png" alt="Android app: one site's scores and summary" width="200">
@@ -113,6 +114,15 @@ flowchart LR
 ```
 
 **Install it:** on your phone, tap the button above (or open the [android-app release](https://github.com/F0rger123/CLAUDE-SEO-GOD-MODE/releases/tag/android-app)), open **SEO-God-Mode.apk**, and allow your browser to install apps if Android asks. That's all you need. To add a computer later, press **Account › Connect your computer** in the app and follow its 3 steps (the extension's **Settings › Pair your phone** shows the same steps from the other side): the extension shows a QR code and the app scans it. The sites already on both come along. No account needed. An account is optional: **Sign in or create account** (a username and password, no email, in the app or the extension) remembers your code, so you sign in on a new device instead of typing it, and you can use the app on its own without a computer. Installed once, the app offers each new version itself.
+
+### 🏡 The best areas to win, and a prompt for each
+
+Say who you want to work for (expensive homes, higher incomes, most homeowners, older or newer homes) and how far you travel. It lists the best places around you, shows where you stand on Google in each, and gives you one prompt for your website in general, one for all your areas, and one for any single town.
+
+```mermaid
+flowchart LR
+  A["Pick the customers<br/>you want"] --> B["See the best places<br/>around you"] --> C["Check where you<br/>rank there"] --> D["Copy the prompt<br/>for that town"] --> E["Show a real job<br/>from there"]
+```
 
 ### 📈 Clicks, competitor news and a monthly client report
 
@@ -185,9 +195,9 @@ Run it any time: `python scripts/loop/compete.py find|scan|trends --config seo-l
 | 🔎 **Deterministic audits** | Crawl, robots.txt (Google's longest-match rules), sitemaps, status codes, redirects, canonicals, titles, headings, links, orphans, images, Open Graph, JSON-LD, JS-rendering flags. |
 | 📈 **Real search data** | Official Google Search Console API (performance, sitemaps, URL Inspection) and Bing Webmaster API (traffic, crawl issues, submissions). Plus IndexNow. |
 | 🤖 **AI search** | A Google-grounded workflow for AI Overviews and AI Mode, GEO/AEO audits, AI-readiness scoring, rewrite engine, and AI-referral measurement. |
-| 📍 **Local SEO** | Google Business Profile, NAP, service-area strategy, location pages that pass the doorway test, reviews, citations. |
+| 📍 **Local SEO** | Google Business Profile, NAP, service-area strategy, location pages that pass the doorway test, reviews, citations. Finds the best ZIP codes to win by home value or income, and writes a prompt for the website and one for the areas. |
 | 🧠 **Client memory** | Tasks, issues, recommendations (rejected ones stay rejected), checkpoints, recurring work. Any session can resume. |
-| 🔌 **MCP server** | 32 tools for Claude Code, Claude Desktop, Cursor, VS Code, and Codex. Write actions are locked by default. |
+| 🔌 **MCP server** | 34 tools for Claude Code, Claude Desktop, Cursor, VS Code, and Codex. Write actions are locked by default. |
 | 🧾 **Honest by design** | Every finding is tagged OBSERVED, INFERRED, RECOMMENDED, or UNKNOWN. No invented numbers, reviews, or rankings. |
 
 ## Quick start (people)
@@ -275,7 +285,7 @@ flowchart LR
     R --> S[skills/<br/>original + vendored]
     W --> X[scripts/<br/>deterministic tools]
     S --> X
-    M[MCP server<br/>32 tools] --> X
+    M[MCP server<br/>34 tools] --> X
     X --> G[(Google Search Console<br/>official API)]
     X --> B[(Bing Webmaster<br/>official API)]
     X --> P[(IndexNow)]

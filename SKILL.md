@@ -64,6 +64,7 @@ Client data never lives in this repository: `$SEO_CLIENTS_DIR` (default `~/seo-c
 | 30-day sprint on one page, daily autopilot | `workflows/sprint-and-autopilot.md` |
 | complete business audit, Business Score, listings (Yelp, Bing, Apple, BBB, Nextdoor, trade directories), NAP across sites, cross-site mentions (who else names the business, links back, wrong phones) | `workflows/business-audit.md` (`business_directories`, `business_score`) |
 | Google Business Profile, map pack, city pages, NAP | `workflows/local-seo.md` |
+| "where should I rank", better-paying areas, expensive homes, higher incomes, one town that doesn't show up, a prompt for the website or the areas | `workflows/best-areas.md` (`scripts/areas/best_areas.py`, `growth_prompts.py`; MCP `seo_best_areas`, `seo_growth_prompts`) |
 | Apple Maps, Siri, Apple Business Connect | `workflows/apple-business-connect.md` (`apple_maps.py check`) |
 | paid ads (Google, Meta, LinkedIn, TikTok, Apple Search Ads…) | companion plugin **claude-ads** (`docs/ADS.md`) |
 | citability of a page, brand mentions, per-AI-platform tips | `skills/vendor/geo-seo-claude/` (`geo-citability`, `geo-brand-mentions`, `geo-platform-optimizer`) |

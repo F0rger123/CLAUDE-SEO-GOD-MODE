@@ -3,7 +3,7 @@ import { SITE_CHECKS } from "./siterate.js";
 import { guideUrl, REPO, skillCmd } from "./skills.js";
 import { potentials } from "./summary.js";
 
-const RULES = `Rules:
+export const RULES = `Rules:
 - Use only facts that are already on the site or that I confirm. Write [CONFIRM: ...] for anything you'd have to guess (phone, prices, years, reviews, profile URLs).
 - Change only what this fix needs. Keep the design and brand voice.
 - Verify before you finish: build/tests pass, then load the live page and confirm it returns HTTP 200 and shows the change.

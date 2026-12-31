@@ -10,7 +10,7 @@ const trendKey = (origin) => "trend:" + origin;
 const posKey = (origin) => "kwpos:" + origin;
 const MAX_POINTS = 1000;
 // Everything kept per site (by origin). Used by stop tracking, delete all, export and import, so none misses one.
-const SITE_KEYS = ["trend", "kwpos", "kwreport", "baudit", "binfo", "geo", "area", "ai", "target", "gsc", "rivals", "log", "sitescans", "baseline:sitescans"];
+const SITE_KEYS = ["trend", "kwpos", "kwreport", "baudit", "binfo", "geo", "area", "ai", "target", "gsc", "rivals", "log", "best", "sitescans", "baseline:sitescans"];
 const HISTORY = /^(trend|kwpos|kwreport|baudit|binfo|geo|area|ai|target|gsc|rivals|log|scans|sitescans|baseline):/;
 const originOf = (url) => new URL(/^https?:/i.test(url) ? url : "https://" + url).origin;
 const hostOf = (u) => { try { return new URL(u).hostname.replace(/^www\./, ""); } catch { return ""; } };

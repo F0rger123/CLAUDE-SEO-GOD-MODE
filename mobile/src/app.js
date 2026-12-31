@@ -24,7 +24,9 @@ import { cleanCode, EPOCH, makeCloud, mergeReadings, newCode, siteFromRow, siteR
 import { qrSvg } from "./lib/qr.js";
 import { lineChart } from "./lib/track.js";
 import { summaryText } from "./lib/summary.js";
-import { areaPrompt, businessPrompt, fixAllPrompt, plainPrompt } from "./lib/prompts.js";
+import { fixAllPrompt, plainPrompt } from "./lib/prompts.js";
+import { areasPrompt, bothPrompt, jobPrompt, movePrompt, townPrompt, websitePrompt } from "./lib/growth.js";
+import { bestHtml, bindBest, findBest, townsToCheck } from "./lib/bestareas.js";
 import { bindTarget, targetHtml } from "./lib/targetarea.js";
 import { group, keywordPrompt, mergeReport } from "./lib/kwcheck.js";
 import { readGoogle } from "./lib/google.js";
@@ -45,7 +47,7 @@ import { keepSaid, logMoves, lookAtRivals, rivalsDue, rivalsOf } from "./lib/riv
 import { askAbout, beatPrompt, bigRivals, bigRivalsHtml, studyRival } from "./lib/bigrivals.js";
 import { monthData, monthsWith, reportFile, reportForm, reportPdf } from "./lib/clientreport.js";
 import { areaMark, DONE, hideMove, keepWas, LATER, movesFor, movesHtml, freshMoves, newsLine, scanMark, visibleMoves } from "./lib/moves.js";
-import { areaSummary, keepTowns, mentionAt, scanArea, suggestSearches, townNames } from "./lib/localscan.js";
+import { areaSummary, keepTowns, mergeTowns, mentionAt, scanArea, suggestSearches, townNames } from "./lib/localscan.js";
 import { checkBusiness } from "./lib/realbiz.js";
 import { readUpdates } from "./lib/gupdates.js";
 import { placeFromEntity, scoreMapHtml, showScoreMap, withArea } from "./lib/scoremap.js";
@@ -85,7 +87,7 @@ class DataMap extends Map {
   delete(k) { dirty.add(k); return super.delete(k); }
 }
 // Every key a site's data is kept under (removed with the site when it stops being tracked).
-const SITE_KEYS = ["scan:", "trend:", "kwpos:", "kwreport:", "baudit:", "binfo:", "area:", "geo:", "ai:", "target:", "gsc:", "rivals:", "log:"];
+const SITE_KEYS = ["scan:", "trend:", "kwpos:", "kwreport:", "baudit:", "binfo:", "area:", "geo:", "ai:", "target:", "gsc:", "rivals:", "log:", "best:"];
 /** Every data record ([key, value]) saved on the phone. */
 const allData = async () => { const d = await dbp; return new Promise((res, rej) => {
   const out = [], c = d.transaction("kv").objectStore("kv").openCursor(IDBKeyRange.bound("d:", "d:\uffff"));
@@ -265,13 +267,14 @@ function copied(b) {
 function paintStatus() {
   const el = $("status");
   if (!el || $("mode").hidden) return;
-  const waiting = pendingCount();
+  const waiting = pendingCount(), btn = $("syncbtn");
+  btn.hidden = !!S.local; btn.classList.toggle("busy", !!S.busy); btn.disabled = !!S.busy;
+  btn.onclick = () => pull({ quiet: false });
   el.className = `url ${S.busy ? "busy" : S.local || !S.error && !S.oldServer ? "ok" : "wait"}`;
   if (S.local) { el.innerHTML = `<i class="syncdot"></i>Saved on this phone`; return; }
   el.innerHTML = `<i class="syncdot"></i>${S.busy ? "Syncing…" : S.oldServer ? "Synced, except General sites: the sync server needs an update" : S.error === "notready" ? "Saved on this phone. Sync isn't available yet"
     : S.error === "paused" ? `Saved on this phone${waiting ? ` (${waiting} to send later)` : ""}. Sync paused`
-    : S.error ? `Saved on this phone${waiting ? ` (${waiting} to send)` : ""}. Can't reach sync right now` : S.lastSync ? `Synced ${ago(S.lastSync)}` : "Not synced yet"} <button class="linkish" id="syncbtn">Sync</button>`;
-  $("syncbtn").onclick = () => pull({ quiet: false });
+    : S.error ? `Saved on this phone${waiting ? ` (${waiting} to send)` : ""}. Can't reach sync right now` : S.lastSync ? `Synced ${ago(S.lastSync)}` : "Not synced yet"}`;
   // The reason, in words, when the line is tapped (a phone has no hover).
   const why = S.error === "paused" ? "The online database used up its free monthly allowance, so phone and computer don't share changes for now. Everything stays saved on this phone and sends once sync is back."
     : S.oldServer ? "General sites stay on this phone for now: the online database is missing its newest setup step. Everything else syncs."
@@ -492,19 +495,65 @@ function card(s) {
     ${h.length > 1 ? lineChart([{ name: "Overall", cls: "main", points: h.map((p) => ({ t: p.t, v: p.overall })) }], { height: 54, label: s.name + " score history" }) : ""}</button></div>`;
 }
 
+const ICON = {
+  area: '<path d="M12 21s7-6.200 7-11.500A7 7 0 0 0 5 9.500C5 14.800 12 21 12 21z"/><circle cx="12" cy="9.500" r="2.500"/>',
+  best: '<path d="M3 11l9-7 9 7M5.500 9.500V20h13V9.500M12 11.500l1.200 2.400 2.600.400-1.900 1.800.500 2.600-2.400-1.200-2.400 1.200.500-2.600-1.900-1.800 2.600-.400z"/>',
+  prompt: '<rect x="8" y="8" width="12" height="12" rx="2.500"/><path d="M16 8V6.500A2.500 2.500 0 0 0 13.500 4h-7A2.500 2.500 0 0 0 4 6.500v7A2.500 2.500 0 0 0 6.500 16H8"/>',
+  job: '<path d="M4 8h3l1.500-2.500h7L17 8h3v11H4z"/><circle cx="12" cy="13" r="3.500"/>',
+  keys: '<path d="M4 6h16M4 12h10M4 18h6M17 15v5M14.500 17.500h5"/>',
+  rivals: '<path d="M4 20V13h4v7M10 20V5h4v15M16 20v-9h4v9"/>',
+};
+/** The tools on the home screen: each asks which business when there are several. */
+const TOOLS = [
+  ["area", "Scan an area", (o) => { openSite(o); S.stab = "areas"; render(); findCompetitors(o); }, () => canSearch()],
+  ["best", "Best areas", (o) => { S.open = o; S.tab = "sites"; S.stab = "areas"; render(); scrollTo(0, 0); }],
+  ["prompt", "Get a prompt", (o) => promptSheet(S.sites.get(o))],
+  ["job", "Finished job", (o) => jobSheet(S.sites.get(o))],
+  ["keys", "Keywords", (o) => { S.open = o; S.tab = "sites"; S.stab = "keywords"; render(); scrollTo(0, 0); }],
+  ["rivals", "Competitors", (o) => { S.open = o; S.tab = "sites"; S.stab = "competitors"; render(); scrollTo(0, 0); }],
+];
+const toolsHtml = () => (owned().length ? `<section class="hometools" aria-label="Tools">${TOOLS.filter((t) => !t[3] || t[3]()).map(([k, l]) => `<button data-tool="${k}"><svg viewBox="0 0 24 24" aria-hidden="true">${ICON[k]}</svg>${l}</button>`).join("")}</section>` : "");
+/** Which business? One: no question. */
+function pickSite(title, go) {
+  const biz = owned();
+  if (biz.length === 1) return go(biz[0].origin);
+  const sheet = $("sheet"), box = sheet.querySelector(".sheetbox");
+  box.innerHTML = `<div class="sheethead"><h2 id="sheettitle" class="q">${esc(title)}: which business?</h2><button id="pkclose" class="linkish">Close</button></div><div class="tlist">${biz.map((s) => `<div class="tcard"><button class="topen" data-pk="${esc(s.origin)}"><div class="thead"><div><b>${esc(s.name)}</b><small>${esc(hostOf(s.origin))}</small></div><div class="tscore">${ring(lastPoint(s.origin)?.overall)}</div></div></button></div>`).join("")}</div>`;
+  sheet.onclick = (e) => { if (e.target === sheet) closeSheet(); };
+  $("pkclose").onclick = closeSheet;
+  box.querySelectorAll("[data-pk]").forEach((b) => (b.onclick = () => { closeSheet(); go(b.dataset.pk); }));
+  openSheet({});
+}
+/** Your sites that match what's typed in the search at the top, by name or address. */
+const findSites = (q) => { const t = q.trim().toLowerCase().replace(/^https?:\/\/(www\.)?/, "").replace(/\/+$/, ""); return t ? [...S.sites.values()].filter((s) => s.name.toLowerCase().includes(t) || hostOf(s.origin).includes(t)).slice(0, 5) : []; };
+const isAddress = (q) => { try { originOf(q); return !/\s/.test(q.trim()); } catch { return false; } };
+function paintFind() {
+  const q = $("pasteurl").value, out = $("findout"), hits = findSites(q);
+  out.hidden = !q.trim() || !hits.length;
+  out.innerHTML = out.hidden ? "" : hits.map((s) => `<button type="button" data-find="${esc(s.origin)}"><b>${esc(s.name)}</b><small>${esc(hostOf(s.origin))}</small></button>`).join("");
+  out.querySelectorAll("[data-find]").forEach((b) => (b.onclick = () => { $("pasteurl").value = ""; $("pasteurl").blur(); openSite(b.dataset.find); }));
+}
+
+/** Home, top to bottom: the search (it stays at the top), the tools, what to do next, your businesses, everything else. */
 function renderSites() {
-  const list = [...S.sites.values()];
-  const groups = [["mine", "Your businesses"], ["client", "Clients you manage"], ["competitor", "Competitors"], ["general", "General"]];
-  $("view").innerHTML = `${updateCard()}${homeMoves()}<form id="paste" class="ratehero"><label for="pasteurl">Rate any website</label><small>SEO, AI answers and AI search, scored out of 100.</small><div class="row"><input id="pasteurl" class="search big" inputmode="url" autocomplete="off" placeholder="Paste a link"><button class="primary">Rate it</button></div></form>
-    ${list.length ? groups.map(([role, title]) => { const xs = list.filter((s) => s.role === role); return xs.length ? `<h2 class="sec">${title} <small>${xs.length}</small></h2><div class="tlist">${xs.map(card).join("")}</div>` : ""; }).join("")
-      : `<div class="emptybox"><div class="empty-art" aria-hidden="true"><span></span><span></span><span></span></div><b>Nothing tracked yet</b><p>Paste a link above to rate any website, or press + Quick add to keep one here. You can also share a link from Chrome or a place from Google Maps into this app. Everything works on this phone, with no computer needed.</p></div>`}
+  const list = [...S.sites.values()], of = (role) => list.filter((s) => s.role === role);
+  const group = (role, title) => { const xs = of(role); return xs.length ? `<h2 class="sec">${title} <small>${xs.length}</small></h2><div class="tlist">${xs.map(card).join("")}</div>` : ""; };
+  const folded = (role, title) => { const xs = of(role); return xs.length > 2 ? `<details class="fold homefold"><summary><b>${title}</b> <small>${xs.length}</small></summary><div class="tlist">${xs.map(card).join("")}</div></details>` : group(role, title); };
+  $("view").innerHTML = `<div class="findwrap"><form id="paste" class="findbar" role="search"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="6.500"/><path d="M16 16l4.500 4.500"/></svg><input id="pasteurl" inputmode="url" enterkeyhint="go" autocomplete="off" autocapitalize="off" spellcheck="false" aria-label="Search your sites, or type any website to rate it" placeholder="Search or rate a website"><button class="primary">Rate it</button></form><div id="findout" class="findout" hidden></div></div>
+    ${toolsHtml()}${updateCard()}${homeMoves()}
+    ${list.length ? group("mine", "Your businesses") + group("client", "Clients you manage") + folded("competitor", "Competitors") + folded("general", "General")
+      : `<div class="emptybox"><div class="empty-art" aria-hidden="true"><span></span><span></span><span></span></div><b>Nothing tracked yet</b><p>Type a website above to rate it, or press + Quick add to keep one here. You can also share a link from Chrome or a place from Google Maps into this app. Everything works on this phone, with no computer needed.</p></div>`}
     ${weeklyCard()}
     ${S.recent?.length ? `<h2 class="sec">Recent ratings <small>not tracked</small></h2><div class="tlist">${S.recent.filter((r) => !S.sites.has(r.origin)).map((r) => `<div class="tcard"><button class="topen" data-recent="${esc(r.origin)}"><div class="thead"><div><b>${esc(hostOf(r.origin))}</b><small>Rated ${when(r.t)}</small></div><div class="tscore">${ring(r.scan?.scores?.overall)}</div></div></button></div>`).join("")}</div>` : ""}`;
+  $("pasteurl").oninput = paintFind;
+  document.querySelectorAll("[data-tool]").forEach((b) => (b.onclick = () => { const t = TOOLS.find((x) => x[0] === b.dataset.tool); pickSite(t[1], t[2]); }));
   if ($("updgo")) $("updgo").onclick = () => rescanAll();
   if ($("updno")) $("updno").onclick = () => { localStorage.setItem("sgm.updateSeen", UPDATE.id); render(); };
   $("paste").onsubmit = (e) => {
     e.preventDefault();
-    let o; try { o = originOf($("pasteurl").value); } catch { return notice("That doesn't look like a website address. Try something like example.com."); }
+    const q = $("pasteurl").value, hits = findSites(q);
+    if (!isAddress(q) && hits.length) return openSite(hits[0].origin);
+    let o; try { o = originOf(q); } catch { return notice("That doesn't look like a website address. Try something like example.com."); }
     notice("");
     if (S.sites.has(o)) return openSite(o);
     const had = S.recent?.find((r) => r.origin === o);
@@ -519,7 +568,7 @@ const bindOpen = () => { document.querySelectorAll("[data-open]").forEach((b) =>
 
 // ------------------------------------------------------------------ next moves (lib/moves.js): what changed, what to do
 const hiddenMoves = () => { try { return JSON.parse(localStorage.getItem("sgm.moves") || "{}"); } catch { return {}; } };
-const allMoves = (o) => { const s = S.sites.get(o); return s ? movesFor({ site: s, scan: scanOf(o), trend: trend(o), area: S.data.get("area:" + o), kwpos: kwpos(o), ai: S.data.get("ai:" + o), biz: bizInfo(o), watch: S.watch?.[o], gsc: S.data.get("gsc:" + o), rivals: S.data.get("rivals:" + o), updates: googleUpdates(), suggest: askAbout(biggest(o), competitorsOf(o)) }) : []; };
+const allMoves = (o) => { const s = S.sites.get(o); return s ? movesFor({ site: s, scan: scanOf(o), trend: trend(o), area: S.data.get("area:" + o), kwpos: kwpos(o), ai: S.data.get("ai:" + o), biz: bizInfo(o), watch: S.watch?.[o], gsc: S.data.get("gsc:" + o), rivals: S.data.get("rivals:" + o), updates: googleUpdates(), suggest: askAbout(biggest(o), competitorsOf(o)), best: S.data.get("best:" + o) || null }) : []; };
 /** The biggest competitors of one of your businesses, from its area map, its audit and the ones you track. */
 const biggest = (o) => bigRivals({ origin: o, area: S.data.get("area:" + o), audit: S.data.get("baudit:" + o), tracked: competitorsOf(o), not: S.data.get("rivals:" + o)?.not || [], own: owned().filter((x) => x.origin !== o).flatMap((x) => [x.origin, x.name]) });
 /** Google's ranking updates, read from its status page twice a day. */
@@ -615,6 +664,7 @@ async function monthSheet(s) {
 }
 function bindMoves() {
   const hide = (id, ms) => { try { localStorage.setItem("sgm.moves", JSON.stringify(hideMove(hiddenMoves(), id, ms))); } catch {} const y = scrollY; render(); scrollTo(0, y); };
+  document.querySelectorAll("[data-mvcopy]").forEach((b) => (b.onclick = () => { const o = b.dataset.mvcopy.split("|")[0], m = allMoves(o).find((x) => x.id === b.dataset.mvcopy); if (m) copy(movePrompt(m, promptData(o)), "Prompt copied"); }));
   document.querySelectorAll("[data-mvdone]").forEach((b) => (b.onclick = () => hide(b.dataset.mvdone, DONE)));
   document.querySelectorAll("[data-mvlater]").forEach((b) => (b.onclick = () => { hide(b.dataset.mvlater, LATER); toast("Back in a week"); }));
 }
@@ -959,7 +1009,7 @@ async function prospect(trade, town) {
   finally { S.prospecting = null; stopKeepRunning(); lastScreen = null; render(); }
 }
 
-const SITE_TABS = { overview: "Overview", google: "Google", audit: "Business audit", keywords: "Keywords", competitors: "Competitors", settings: "Edit" };
+const SITE_TABS = { overview: "Overview", areas: "Areas", google: "Google", audit: "Business audit", keywords: "Keywords", competitors: "Competitors", settings: "Edit" };
 /** A row of section buttons; the chosen one is filled. */
 const segs = (attr, tabs, on) => `<div class="segs" role="tablist">${Object.entries(tabs).map(([k, l]) => `<button role="tab" ${attr}="${k}" aria-selected="${k === on}">${l}</button>`).join("")}</div>`;
 
@@ -971,7 +1021,7 @@ function renderSite(o) {
   const tab = tabs[S.stab] ? S.stab : "overview";
   const h = trend(o), p = h[h.length - 1] || null;
   const of = s.competitorOf && S.sites.get(s.competitorOf);
-  const body = { overview: siteOverview, google: siteGoogle, audit: siteAudit, keywords: siteKeywords, competitors: siteCompetitors, settings: siteSettings }[tab](s, o);
+  const body = { overview: siteOverview, areas: siteAreas, google: siteGoogle, audit: siteAudit, keywords: siteKeywords, competitors: siteCompetitors, settings: siteSettings }[tab](s, o);
   $("view").innerHTML = `<nav class="crumb"><button class="back" id="back">‹ Sites</button></nav>
     <div class="hero"><div><b>${esc(s.name)}</b><small>${ROLES[s.role]}${of ? ` ${s.role === "general" ? "linked to" : "of"} <button class="linkish" data-open="${esc(of.origin)}">${esc(of.name)}</button>` : ""} · <a href="${safeHref(o)}" target="_blank" rel="noopener">${esc(hostOf(o))}</a></small></div>${tab === "settings" ? "" : `<button id="editsite" class="linkish">Edit</button>`}</div>
     ${tab === "audit" ? "" : scoreBoxes(p, S.fresh === o ? h[h.length - 2] : null, S.fresh === o)}
@@ -990,16 +1040,14 @@ function siteOverview(s, o) {
   const anyData = scan || S.data.get("baudit:" + o) || area;
   // In order: what to do, where it ranks, what to fix, the summary, then the history.
   return `${running ? scanStage(S.scanning) : ""}
+    ${anyData ? promptCard(owns) : ""}
     <div class="actions">
-      ${anyData ? `<button id="bizprompt" class="primary wide">Copy complete business prompt</button>` : ""}
       ${running ? "" : `<button id="scannow"${scan ? "" : ` class="primary wide"`}>${scan ? "Scan the site again" : "Scan the site"}</button>`}
       ${canSearch() ? `<button id="sitearea" class="needsweb">${area ? "Scan the area again" : "Scan the area"}</button>` : ""}
       <button id="planarea">Plan where to rank</button>
       ${h.length ? `<button id="report">Send report picture</button>` : ""}
       ${owns && (h.length || S.data.get("gsc:" + o)) ? `<button id="monthly">Monthly report</button>` : ""}
-      ${anyData ? `<button id="plainprompt" class="wide">Copy plain-English prompt</button>` : ""}
     </div>
-    ${anyData ? `<p class="unknowns">The complete prompt is one plan for your AI coding assistant: website fixes, business audit and Google Maps ranks. The plain-English one walks a non-coder through the same fixes step by step in Wix, Squarespace, WordPress or a hand-made site; send it to the owner as is.</p>` : ""}
     ${running ? "" : movesHtml(siteMoves(o))}
     ${running ? "" : mapSection(s.name, o)}
     ${failed.length ? `<h2 class="sec">Top fixes <small>${failed.length} · points each adds</small></h2><div class="list">${failed.slice(0, 6).map(fixRow).join("")}</div>
@@ -1007,6 +1055,89 @@ function siteOverview(s, o) {
     ${scan ? `<details class="fold"><summary>Summary <small>scanned ${when(scan.page.scannedAt)}</small></summary><div class="pad summarytext">${summaryText(scan).split("\n").map((l) => `<p>${esc(l)}</p>`).join("")}</div></details>`
       : running ? "" : `<div class="emptybox"><b>Not scanned yet</b><p>Press Scan the site to rate it on this phone. Scans from the Chrome extension show up here too.</p></div>`}
     ${h.length > 1 ? `<h2 class="sec">Score history</h2>${lineChart([{ name: "Overall", cls: "main", points: h.map((x) => ({ t: x.t, v: x.overall })) }], { label: s.name + " score history" })}` : ""}`;
+}
+/** Everything measured about a business, for its prompts (lib/growth.js). */
+const promptData = (o) => ({ biz: { ...bizInfo(o), name: S.sites.get(o)?.name || bizInfo(o).name, origin: o }, scan: scanOf(o), audit: S.data.get("baudit:" + o) || null, area: S.data.get("area:" + o) || null,
+  best: S.data.get("best:" + o) || null, report: S.data.get("kwreport:" + o) || null, gsc: S.data.get("gsc:" + o) || null, ai: S.data.get("ai:" + o) || null, rivals: ["mine", "client"].includes(S.sites.get(o)?.role) ? biggest(o) : [] });
+/** The prompts for a site: website and areas in one, or each on its own. */
+const promptCard = (areas) => `<section class="promptcard" aria-label="Prompts"><b>Prompts for your AI assistant</b><p>Built from everything scanned so far. Paste one with the website's code open.</p>
+  <button id="bizprompt" class="primary">Website and areas in one</button>
+  <div class="pcrow"><button id="webprompt">Website only</button>${areas ? `<button id="townsprompt">Areas only</button>` : ""}</div>
+  <button id="plainprompt" class="linkish">Plain-English version, for someone who doesn't code</button></section>`;
+function bindPrompts(o, after = () => {}) {
+  const on = (id, make, said) => { if ($(id)) $(id).onclick = () => { copy(make(promptData(o)), said); after(); }; };
+  on("bizprompt", bothPrompt, "Website and area prompt copied");
+  on("webprompt", websitePrompt, "Website prompt copied");
+  on("townsprompt", areasPrompt, "Area prompt copied");
+  on("plainprompt", plainPrompt, "Plain-English prompt copied");
+}
+/** The prompts from the home screen, in a sheet. */
+function promptSheet(s) {
+  const o = s.origin, box = $("sheet").querySelector(".sheetbox"), weak = S.data.get("kwreport:" + o)?.rows?.some((r) => group(r.pos) !== "top"), d = promptData(o);
+  const not = [!d.scan && "website scan", !d.area && "area scan", !d.report && "keyword check", !d.gsc && "Search Console"].filter(Boolean);
+  // The site's own page may be drawn behind the sheet with the same buttons: these are the only ones while it's open.
+  if (S.open) { S.open = null; render(); }
+  box.innerHTML = `<div class="sheethead"><h2 id="sheettitle" class="q">${esc(s.name)}</h2><button id="prclose" class="linkish">Close</button></div>${promptCard(true)}
+    <div class="btns stack">${weak ? `<button id="prkw">Keywords not in the top 3</button>` : ""}<button id="prjob">A finished job, turned into a page</button></div>
+    ${not.length ? `<p class="unknowns">Not run yet: ${not.join(", ")}. The prompt says so and still works; each one makes it more exact.</p>` : ""}`;
+  $("sheet").onclick = (e) => { if (e.target === $("sheet")) closeSheet(); };
+  $("prclose").onclick = closeSheet;
+  bindPrompts(o);
+  if ($("prkw")) $("prkw").onclick = () => copy(keywordPrompt(o, S.data.get("kwreport:" + o)), "Keyword prompt copied");
+  $("prjob").onclick = () => jobSheet(s);
+  openSheet({});
+}
+/** A finished job: where and what, then a prompt that makes the page, the Google post and the review request. */
+function jobSheet(s) {
+  const o = s.origin, box = $("sheet").querySelector(".sheetbox"), area = S.data.get("area:" + o), best = S.data.get("best:" + o);
+  const towns = [...new Set([...(best?.areas || []).map((a) => a.label), ...(area?.towns || []).filter((t) => t.read && !(t.rank === 1)).map((t) => t.label)])].slice(0, 30);
+  box.innerHTML = `<div class="sheethead"><h2 id="sheettitle" class="q">Finished a job?</h2><button id="jbclose" class="linkish">Close</button></div>
+    <p class="lede">A real job is the best way to rank in its town. This makes one prompt for a page about it, a Google post and a text asking for a review.</p>
+    <form id="jbform"><div class="field"><label for="jbtown">Town</label><input id="jbtown" class="search" list="jbtowns" autocomplete="off" placeholder="${esc(towns[0] || "York, PA")}"><datalist id="jbtowns">${towns.map((t) => `<option value="${esc(t)}">`).join("")}</datalist></div>
+    <div class="field"><label for="jbwhat">What was done</label><input id="jbwhat" class="search" autocomplete="off" placeholder="${esc(bizInfo(o).services[0] || "What you did, in a few words")}"></div>
+    <div class="btns stack"><button class="primary">Copy the prompt</button></div></form>`;
+  $("sheet").onclick = (e) => { if (e.target === $("sheet")) closeSheet(); };
+  $("jbclose").onclick = closeSheet;
+  $("jbform").onsubmit = (e) => { e.preventDefault(); const town = $("jbtown").value.trim(), what = $("jbwhat").value.trim(); if (!town || !what) return toast("Add the town and what was done"); copy(jobPrompt(promptData(o), { town, what }), "Job prompt copied"); };
+  openSheet({});
+}
+/** The Areas tab: the best areas to win, then every town scanned, each with its own prompt. */
+function siteAreas(s, o) {
+  const area = S.data.get("area:" + o), best = S.data.get("best:" + o) || null, running = S.areaRunning === o && S.areaText;
+  const busy = running ? `${scanBox("Checking the towns on Google", "areaprog", S.areaText, "Keeps going with the screen off.")}${jobBar("areaprog")}` : null;
+  return `${bestHtml(best, area, { canCheck: canSearch(), busy, town: locationsOf(bizInfo(o))[0] || area?.home?.label || "" })}
+    <h2 class="sec">Every town <small>${area ? `scanned ${when(area.t)}` : "not scanned"}</small></h2>
+    ${area ? `<div class="btns stack"><button id="townsprompt" class="primary">Copy the area prompt</button>${canSearch() ? `<button id="sitearea" class="needsweb">Scan the area again</button>` : ""}</div><p class="unknowns">The area prompt covers every town below and says what to do in each. Tap a town for a prompt about only that one.</p>${areaTowns(area, o)}`
+      : `<p class="lede">Scan the area to see where this business shows up in each town around it, who is above it, and get a prompt for each town.</p>${canSearch() ? `<div class="btns stack"><button id="sitearea" class="needsweb">Scan the area</button></div>` : `<p class="unknowns">Scanning needs the Android app.</p>`}`}`;
+}
+function bindAreas(s, o) {
+  bindBest($("view"), {
+    onFind: async ({ goal, miles, home }) => { try { const r = await findBest({ home, goal, miles }); S.data.set("best:" + o, r); await putData(["best:" + o]); const y = scrollY; render(); scrollTo(0, y); } catch (e) { fail(e); } },
+    onCheck: () => checkBest(o),
+    onCopy: (i) => { const d = promptData(o), a = i == null ? null : d.best?.areas[i]; copy(a ? townPrompt(d, a.label, a) : areasPrompt(d), a ? `Prompt for ${a.label} copied` : "Area prompt copied"); },
+  });
+}
+/** Search Google in the best areas' towns that weren't scanned yet, and add them to the map. */
+async function checkBest(o) {
+  const s = S.sites.get(o), best = S.data.get("best:" + o), old = S.data.get("area:" + o), towns = townsToCheck(best, old);
+  if (!towns.length || S.areaRunning) return;
+  if (S.job) return notice(`${esc(S.job.label)} is still running. Wait for it to finish, or press Stop.`);
+  S.areaRunning = o; S.areaText = "Starting…"; render();
+  await keepRunning(`Checking ${s.name}'s best areas`, "Searches Google in each town. This goes away when it's done.");
+  let done = "";
+  try {
+    await withBrowser(`Checking ${s.name}'s best areas`, async (job) => {
+      const t0 = Date.now();
+      const progress = (t, p) => { S.areaText = t; const el = $("areaprog"); if (el) el.textContent = t; const pct = p?.total ? Math.min(99, (100 * p.done) / p.total) : -1, left = p ? timeLeft(t0, p.done, p.total) : ""; paintBar("areaprog", pct, left); jobNotice({ text: t, pct, left }); };
+      // No map yet: a full scan, which includes these towns. Otherwise only these, added to the map there is.
+      if (!old) { await refreshArea(s, job, progress); done = areaSummary(S.data.get("area:" + o)).headline; return; }
+      const more = await areaScanRun(o, bizInfo(o), old.searches?.[0] || old.keyword, job, progress, old.searches || null, false, towns);
+      const got = more.towns.filter((t) => towns.some((x) => x.name === t.name) && t.read);
+      done = `${got.length} town${got.length === 1 ? "" : "s"} checked, you show up in ${got.filter((t) => t.rank).length}`;
+    });
+    if (done) { toast(done); notify(`${s.name}: best areas checked`, `${done}.`); }
+  } catch (e) { fail(e); }
+  finally { S.areaRunning = null; S.areaText = ""; stopKeepRunning(); render(); }
 }
 /** Where a site ranks: the score map, then the Google Maps ranks town by town (folded) when its area was scanned. */
 const mapSection = (name, o) => {
@@ -1091,8 +1222,8 @@ function bindSite(s, o) {
   const on = (id, fn) => { const el = $(id); if (el) el.onclick = fn; };
   const scan = scanOf(o), report = S.data.get("kwreport:" + o);
   on("scannow", () => scanSite(o));
-  on("bizprompt", () => copy(businessPrompt({ biz: { ...bizInfo(o), name: s.name, origin: o }, scan, audit: S.data.get("baudit:" + o), area: S.data.get("area:" + o) }), "Complete business prompt copied"));
-  on("plainprompt", () => copy(plainPrompt({ biz: { ...bizInfo(o), name: s.name, origin: o }, scan, audit: S.data.get("baudit:" + o), area: S.data.get("area:" + o) }), "Plain-English prompt copied"));
+  bindPrompts(o);
+  if (S.stab === "areas") bindAreas(s, o);
   on("planarea", () => planArea(s, o));
   on("sitearea", () => findCompetitors(o));
   on("findcomp", () => findCompetitors(o));
@@ -1311,6 +1442,7 @@ function openTown(o, label, back = null) {
   box.innerHTML = `<div class="sheethead"><h2 id="sheettitle" class="q">${esc(t.label)}</h2><button id="tclose" class="linkish">Close</button></div>
     <p class="lede">${esc(townTag(t))}${t.county && !t.home ? ` · ${esc(t.county)}` : ""} · searched ${when(a.t)}</p>
     <p class="verdict">${esc(verdict)}</p>
+    <div class="btns stack"><button id="townprompt" class="primary">Copy the prompt for ${esc(t.label.split(",")[0])}</button></div>
     ${webSecs}${res.length ? res.map((r, i) => `<section class="proofq"><div class="row"><b>${i === 0 ? "Main search" : `Search ${i + 1}`}: “${esc(kw(r.q))}”</b>${!r.read ? `<span class="rankb s-none">not read</span>` : r.rank ? `<span class="rankb ${r.rank <= 3 ? "s-pass" : r.rank <= 10 ? "s-part" : "s-fail"}">#${r.rank}</span>` : `<span class="rankb s-fail">not in top ${r.count}</span>`}</div>
       <small class="unknowns">${!r.read ? esc(r.why || "Not read") : r.one ? "Maps went straight to one business for this search." : `Maps listed ${r.count} places (ads left out).`} <a href="${maps(r.q)}" target="_blank" rel="noopener">Check in Google Maps</a></small>
       ${list(r)}</section>`).join("")
@@ -1318,6 +1450,7 @@ function openTown(o, label, back = null) {
     <p class="unknowns">Results change with time and with where the search is made from. Ads are left out of every position, and so are forums, directories, news and big stores: your place is among businesses.</p>`;
   openSheet(me);
   sheet.classList.add("full");
+  $("townprompt").onclick = () => copy(townPrompt(promptData(o), t.label), `Prompt for ${t.label} copied`);
   sheet.onclick = (e) => { if (e.target === sheet) close(); };
   $("tclose").onclick = close;
 }
@@ -1342,13 +1475,14 @@ function areaTowns(a, o) {
 
 /**
  * An area scan of one business, saved with it. job: the withBrowser job; progress(text, { done, total }).
+ * only: search just these towns and add them to the map there is.
  * The competitors' full website ratings stay on the phone (S.areaScans) until one is tracked.
  */
-async function areaScanRun(o, biz, keyword, job, progress, searches = null, confirmed = false) {
+async function areaScanRun(o, biz, keyword, job, progress, searches = null, confirmed = false, only = null) {
   const s = S.sites.get(o), full = { ...bizInfo(o), ...biz };
   // The towns it already shows up for: its Search Console searches and the towns its pages name.
   const evidence = { gsc: S.data.get("gsc:" + o) || null, places: full.areas || [] };
-  const res = await stoppable(scanArea({ biz: full, keyword, also: s?.keywords || [], searches, evidence, onProgress: progress,
+  const res = await stoppable(scanArea({ biz: full, keyword, also: s?.keywords || [], searches, evidence, only, wanted: townsToCheck(S.data.get("best:" + o)), onProgress: progress,
     checkSite: job.guard((h, x) => checkBusiness(h, x)),
     searchMaps: job.guard((q, x = {}) => searchMaps(q, readGoogle, progress, null, { list: x.full !== false })),
     // The towns Google read: one quick Maps search each, all in one window.
@@ -1356,8 +1490,14 @@ async function areaScanRun(o, biz, keyword, job, progress, searches = null, conf
     // All towns' Google searches in one window; step(k, text) moves the progress bar with each one.
     searchGoogle: job.guard(async (qs, step) => { let k = 0; const got = await searchGoogle(qs, readGoogle, (x) => step(Math.min(k++, qs.length - 1), x), null, { quick: true });
       return qs.map((q) => got.find((g) => g.q === q)?.serp || null); }),
-    rate: job.guard((x) => rateSite(x + "/")), maxRated: 10 }), job);
+    rate: only ? null : job.guard((x) => rateSite(x + "/")), maxRated: 10 }), job);
   const old = S.data.get("area:" + o), readOf = (a) => (a?.towns || []).filter((t) => t.read !== false && (t.read || t.rank)).length;
+  if (only) {
+    if (!res.towns.some((t) => !t.home && t.read)) throw new Error("Google couldn't be read in any of the towns (it asked for a robot check, or the connection dropped). Your map is kept. Try again in an hour or so.");
+    S.data.set("area:" + o, mergeTowns(old, res));
+    await putData(["area:" + o]);
+    return res;
+  }
   // Google asked for a robot check: a scan that read nothing, or far less than the last one, never replaces it.
   if (!readOf(res) || (readOf(old) >= 4 && readOf(res) < readOf(old) / 2))
     throw new Error(`Google couldn't be read in ${readOf(res) ? "most" : "any"} of the towns (it asked for a robot check, or the connection dropped).${old ? " Your last map is kept." : ""} Try again in an hour or so.`);
@@ -1572,11 +1712,11 @@ function areaPicker(o, res, owner = {}) {
           <span class="nm"><b>${esc(c.name)}</b><small>${esc([c.category, `in ${c.towns} town${c.towns === 1 ? "" : "s"}, best #${c.best}`, c.km != null ? `${c.km} km` : "", c.reviews != null ? `${c.reviews} reviews${c.rating ? ` · ${c.rating}★` : ""}` : ""].filter(Boolean).join(" · "))}</small>
           ${c.scores ? `<span class="chips">${chip(c.scores.seo, "SEO")}${chip(c.scores.aeo, "AEO")}${chip(c.scores.geo, "GEO")}</span>` : `<small>${c.origin ? esc(hostOf(c.origin)) + " · not rated" : "No website on Google"}</small>`}</span>
           ${c.scores ? ring(c.scores.overall) : ""}</label>`).join("")}</div>
-        <div class="btns stack"><button id="fadd" class="primary">Track the ticked ones</button><button id="fmap">See the map</button><button id="fprompt">Copy ranking plan prompt</button></div>`
+        <div class="btns stack"><button id="fadd" class="primary">Track the ticked ones</button><button id="fmap">See the map</button><button id="fprompt">Copy the area prompt</button></div>`
         : `<p class="lede">No businesses in the same line of work showed up. Check “Search for” and try again.</p>`}
       ${res.dropped?.length ? `<details class="fold"><summary>Left out (${res.dropped.length})</summary><div class="pad">${res.dropped.map((d) => `<p class="unknowns"><b>${esc(d.name)}</b>: ${esc(d.why)}</p>`).join("")}</div></details>` : ""}`;
     $("fclose").onclick = close;
-    if ($("fprompt")) $("fprompt").onclick = () => copy(areaPrompt({ biz: { ...bizInfo(o), name: s.name, origin: o }, area: res, scan: scanOf(o) }), "Ranking plan prompt copied");
+    if ($("fprompt")) $("fprompt").onclick = () => copy(areasPrompt(promptData(o)), "Area prompt copied");
     if ($("fmap")) $("fmap").onclick = () => { close(); S.tab = "compare"; S.compare = o; S.ctab = "map"; S.open = null; render(); };
     if ($("fadd")) $("fadd").onclick = once($("fadd"), async () => {
       const picks = [...box.querySelectorAll("[data-pick]:checked")];
@@ -1703,7 +1843,7 @@ function cmpMap(s, all) {
       <div class="ba-list">${missing.map((x) => `<form class="ba-row locrow" data-loc="${esc(x.origin)}"><span class="nm"><b>${esc(x.name)}</b><small>${esc(hostOf(x.origin))}</small></span><span class="row"><input class="search" placeholder="Address or town" aria-label="Location of ${esc(x.name)}"><button>Set</button></span></form>`).join("")}</div>
       <div class="btns stack"><button id="locate" class="needsweb">${canSearch() ? "Find them on Google Maps" : "Look up the addresses their sites give"}</button></div>` : ""}
     ${area ? `<h2 class="sec">Where you show up <small>${when(area.t)}</small></h2>${areaTowns(area, s.origin)}
-      <div class="btns stack"><button id="areashare">Send or save the map picture</button><button id="areaprompt" class="primary">Copy ranking plan prompt</button>${canSearch() ? `<button id="areascan" class="needsweb">Scan the area again</button>` : ""}</div>
+      <div class="btns stack"><button id="areashare">Send or save the map picture</button><button id="areaprompt" class="primary">Copy the area prompt</button>${canSearch() ? `<button id="areascan" class="needsweb">Scan the area again</button>` : ""}</div>
       <p class="unknowns">One prompt for your AI coding assistant: grow the towns where you rank low without touching what makes you rank in the others.</p>`
       : `<div class="emptybox"><b>See where you show up</b><p>Searches Google Maps in the towns around ${esc(s.name)}, across county and state lines, and colours the map by where you rank in each. Competitors that show up are rated and pinned.</p>${canSearch() ? `<div class="btns"><button id="areascan" class="primary needsweb">Scan the area</button></div>` : `<p class="unknowns">Needs the Android app (it searches Google Maps on the phone).</p>`}</div>`}`;
 }
@@ -1733,7 +1873,7 @@ async function bindMap(s, all) {
   if ($("areascan")) $("areascan").onclick = () => findCompetitors(s.origin);
   if ($("areashare")) $("areashare").onclick = () => mapPicture(s);
   if ($("rateall")) $("rateall").onclick = () => rateAll(s, all);
-  if ($("areaprompt")) $("areaprompt").onclick = () => copy(areaPrompt({ biz: { ...bizInfo(s.origin), name: s.name, origin: s.origin }, area: S.data.get("area:" + s.origin), scan: scanOf(s.origin), audit: S.data.get("baudit:" + s.origin) }), "Ranking plan prompt copied");
+  if ($("areaprompt")) $("areaprompt").onclick = () => copy(areasPrompt(promptData(s.origin)), "Area prompt copied");
   const area = S.data.get("area:" + s.origin);
   const pins = all.map((x) => ({ x, g: S.data.get("geo:" + x.origin) || AUTO.get(x.origin)?.place })).filter((r) => r.g).map(({ x, g }) => ({ origin: x.origin, name: x.name, lat: g.lat, lng: g.lng, scores: lastPoint(x.origin), me: x.origin === s.origin }));
   // The area scan's other businesses (no website, or not rated) as small pins, so the map shows everyone who ranks,
@@ -2314,6 +2454,8 @@ async function checkUpdate(asked = false) {
   $("updlater").onclick = () => { localStorage.setItem("sgm.skipBuild", String(u.build)); closeSheet(); };
 }
 $("quickadd").onclick = () => quickAdd();
+// The search on the home screen sticks right under the header, however tall that is (a notch, two lines of sync text).
+new ResizeObserver(([e]) => document.documentElement.style.setProperty("--headh", `${Math.round(e.target.offsetHeight)}px`)).observe(document.querySelector("header"));
 document.addEventListener("visibilitychange", () => { if (document.visibilityState !== "visible") return; if (!keptRunning()) stopAll(); checkUpdate(); if (!$("mode").hidden) { pull().then?.(refreshAll); if (canWidget()) syncWatch(); } });
 setInterval(paintStatus, 60000);
 // The back swipe goes back inside the app: a sheet closes, a section or site goes back to its list, other tabs to Sites.

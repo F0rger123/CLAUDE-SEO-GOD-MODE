@@ -55,11 +55,20 @@ export async function dueSites(days) {
 
 /** Next moves (lib/moves.js) for one tracked business, from what's saved here (its phone data included, when synced). */
 export async function siteMoves(site, { hidden = null } = {}) {
-  const o = site.origin, d = await chrome.storage.local.get(["area:" + o, "binfo:" + o, "ai:" + o, "gsc:" + o, "rivals:" + o, "baudit:" + o, "watchState", "movesHidden", "googleUpdates"]);
+  const o = site.origin, d = await chrome.storage.local.get(["area:" + o, "binfo:" + o, "ai:" + o, "gsc:" + o, "rivals:" + o, "baudit:" + o, "best:" + o, "watchState", "movesHidden", "googleUpdates"]);
   const [scan, before] = (await history(o + "/", "site")).list, all = await trackedSites(), tracked = competitorsOf(o, all);
   const suggest = askAbout(bigRivals({ origin: o, area: d["area:" + o], audit: d["baudit:" + o], tracked, not: d["rivals:" + o]?.not || [], own: all.filter((x) => isOwned(x) && x.origin !== o).flatMap((x) => [x.origin, x.name]) }), tracked);
   return visibleMoves(movesFor({ site, scan: scan ? { ...scan, was: scan.was || scanMark(before) } : null, trend: await scoreHistory(o), area: d["area:" + o] || null,
-    kwpos: await positionHistory(o), ai: d["ai:" + o] || null, biz: d["binfo:" + o] || {}, watch: d.watchState?.[o] || null, gsc: d["gsc:" + o] || null, rivals: d["rivals:" + o] || null, updates: d.googleUpdates || null, suggest }), hidden || d.movesHidden || {});
+    kwpos: await positionHistory(o), ai: d["ai:" + o] || null, biz: d["binfo:" + o] || {}, watch: d.watchState?.[o] || null, gsc: d["gsc:" + o] || null, rivals: d["rivals:" + o] || null, updates: d.googleUpdates || null, suggest, best: d["best:" + o] || null }), hidden || d.movesHidden || {});
+}
+
+/** Everything measured about a site, for its prompts (lib/growth.js). */
+export async function promptData(o, { scan = null, name = "" } = {}) {
+  const d = await chrome.storage.local.get(["area:", "binfo:", "ai:", "gsc:", "rivals:", "baudit:", "best:", "kwreport:"].map((k) => k + o)), all = await trackedSites(), t = all.find((x) => x.origin === o);
+  const newest = scan?.mode === "site" ? scan : (await history(o + "/", "site")).list[0] || scan;
+  return { biz: { ...(d["binfo:" + o] || {}), name: t?.name || name || new URL(o).hostname, origin: o }, scan: newest || null, audit: d["baudit:" + o] || null, area: d["area:" + o] || null, best: d["best:" + o] || null,
+    report: d["kwreport:" + o] || null, gsc: d["gsc:" + o] || null, ai: d["ai:" + o] || null,
+    rivals: t && isOwned(t) ? bigRivals({ origin: o, area: d["area:" + o], audit: d["baudit:" + o], tracked: competitorsOf(o, all), not: d["rivals:" + o]?.not || [], own: all.filter((x) => isOwned(x) && x.origin !== o).flatMap((x) => [x.origin, x.name]) }) : [] };
 }
 
 /** Search Console (lib/gsc.js). The key stays in this browser: it isn't synced or exported. */

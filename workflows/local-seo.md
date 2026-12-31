@@ -60,6 +60,8 @@ Rank order for what to build:
 - the business has no projects, customers, or presence there;
 - the only purpose is to funnel visitors to the same page.
 
+**Which towns first:** `workflows/best-areas.md` ranks the ZIP codes around the business by home value, income or homeowners, and writes the area prompt.
+
 ### Keyword mapping
 
 Build a map in `<client>/data/keyword-map.csv`: `keyword, intent, service, location, target_url, status`. One primary intent per URL. See `keyword-research.md`.

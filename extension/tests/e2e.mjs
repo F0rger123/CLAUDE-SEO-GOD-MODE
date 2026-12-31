@@ -153,6 +153,9 @@ assert.match(bs.summary, /fix prompt/); assert.match(gs.summary, /This site (loo
 await bs.panel.waitForFunction(() => !/Placing it/.test(document.getElementById("smbox")?.textContent || "Placing it"), null, { timeout: 20000 });
 assert.match(await bs.panel.$eval("#smbox", (e) => e.textContent), /isn't on the map: it doesn't state its address/);
 assert.ok(await bs.panel.$("#bizprompt") && await bs.panel.$("#planarea"), "complete business prompt and area planner");
+assert.ok(await bs.panel.$("#webprompt") && await bs.panel.$("#townsprompt"), "website and area prompts");
+await bs.panel.fill("#besttown", "York, PA"); await bs.panel.click("#bestgo"); await bs.panel.waitForSelector(".bestrow");
+assert.match(await bs.panel.$eval("#bestbox", (e) => e.textContent), /Parkton, MD 21120.*typical home \$581k/s);
 // Speed is measured from the homepage itself: no outside service.
 assert.ok(!(await bs.panel.$$eval("#tab-issues .issue .name", (els) => els.map((e) => e.textContent))).some((n) => /PageSpeed/.test(n)), "no PageSpeed check");
 assert.equal(await bs.panel.$eval('#tabs [data-tab="prompt"]', (e) => e.textContent), "Fix prompt");
@@ -565,7 +568,7 @@ await phone.click("#updlater");
 assert.equal(await phone.evaluate(() => localStorage.getItem("sgm.skipBuild")), "999", "Later remembers the build");
 // A wrong code is refused with a plain message; the extension's code connects (any case, spaces instead of dashes).
 // The app opens ready to use with no computer, account or code: a General site stays on the phone and sends nothing.
-assert.match(await phone.$eval("#view", (e) => e.textContent), /Rate any website/);
+assert.equal(await phone.$eval("#view", (e) => e.firstElementChild.className), "findwrap", "the search is the first thing on the home screen");
 assert.match(await phone.$eval("#status", (e) => e.textContent), /Saved on this phone/);
 const rowsBefore = sb.tables.sites.length;
 await phone.click("#quickadd"); await phone.click('[data-qa="general"]');
@@ -862,11 +865,33 @@ await phone.click(`[data-br="Penn Roof Pros"] summary`); await phone.click(`[dat
 await phone.waitForFunction(() => !document.querySelector('[data-br="Penn Roof Pros"]'));
 await phone.click('#mode [data-tab="compare"]');
 await phone.waitForSelector(".heatlbl").catch(() => {});
-// The ranking plan prompt is built from the area scan.
-assert.match(await phone.evaluate(async () => { const { areaPrompt } = await import("./lib/prompts.js"); const db = await new Promise((r) => { const q = indexedDB.open("sgm", 1); q.onsuccess = () => r(q.result); });
-  // Saved one record per key ("d:" + key).
-  const [k, area] = await new Promise((r) => { const c = db.transaction("kv").objectStore("kv").openCursor(IDBKeyRange.bound("d:area:", "d:area:￿")); c.onsuccess = () => r([c.result.key.slice(2), c.result.value]); });
-  return areaPrompt({ biz: { name: "Test", origin: k.slice(5) }, area }); }), /PROTECT WHAT ALREADY WORKS[\s\S]*doorway page/);
+// Areas tab: every town, the finder, and a prompt for all of them or one.
+const copied = async (sel) => { await phone.evaluate(() => { window.__clip = null; navigator.clipboard.writeText = async (t) => { window.__clip = t; }; }); await phone.click(sel); await phone.waitForFunction(() => window.__clip); return phone.evaluate(() => window.__clip); };
+await phone.click('#mode [data-tab="sites"]'); await phone.click(`[data-open="${badBase}"]`); await phone.click('[data-stab="areas"]');
+assert.match(await copied("#townsprompt"), /WHERE IT RANKS NOW \(OBSERVED[\s\S]*PROTECT WHAT WORKS/);
+await phone.fill("#besttown", "York, PA"); await phone.click("#bestgo");
+await phone.waitForSelector(".bestrow");
+assert.match(await phone.$eval("#bestbox", (e) => e.textContent), /Parkton, MD 21120/);
+assert.match(await copied('[data-bestcopy="0"]'), /in Parkton, MD\. This is about one town only/);
+await phone.click('[data-bestgoal="income"]'); await phone.waitForFunction(() => /households over \$150k/.test(document.getElementById("bestbox").textContent) && document.querySelector('[data-bestgoal="income"]').getAttribute("aria-pressed") === "true");
+await phone.click('[data-bestgoal="value"]'); await phone.waitForFunction(() => /homes over \$500k/.test(document.getElementById("bestbox").textContent));
+await phone.waitForTimeout(3500); await phone.evaluate(() => { document.activeElement?.blur(); scrollTo(0, document.getElementById("bestbox").getBoundingClientRect().top + scrollY - document.querySelector("header").offsetHeight - 6); }); await phone.waitForTimeout(400); await phone.screenshot({ path: path.join(repo, "assets", "mobile-areas.png") });
+await phone.click('[data-stab="overview"]');
+assert.match(await copied("#webprompt"), /^Make this website bring in more customers/);
+assert.match(await copied("#bizprompt"), /PART 1: THE WEBSITE[\s\S]*PART 2: THE AREAS/);
+// Home: the search finds a tracked site by name and stays at the top while scrolling; the tools ask which business.
+await phone.click('#mode [data-tab="sites"]'); await phone.waitForSelector("#pasteurl");
+await phone.fill("#pasteurl", (await phone.$eval(`[data-open="${badBase}"] b`, (e) => e.textContent)).slice(0, 5)); await phone.waitForSelector(`[data-find="${badBase}"]`); await phone.fill("#pasteurl", "");
+await phone.evaluate(() => scrollTo(0, 900)); await phone.waitForTimeout(250);
+assert.ok(await phone.evaluate(() => { const h = document.querySelector("header").getBoundingClientRect(), f = document.querySelector(".findwrap").getBoundingClientRect(); return Math.abs(f.top - h.bottom) <= 1; }), "search is pinned under the header");
+await phone.evaluate(() => { document.activeElement?.blur(); scrollTo(0, 0); }); await phone.waitForTimeout(3500); await phone.screenshot({ path: path.join(repo, "assets", "mobile-sites.png") });
+await phone.click('[data-tool="prompt"]');
+if (await phone.$("[data-pk]")) await phone.click(`[data-pk="${badBase}"]`);
+await phone.waitForSelector("#sheet #webprompt"); await phone.click("#prjob");
+await phone.fill("#jbtown", "Hanover, PA"); await phone.fill("#jbwhat", "New roof");
+assert.match(await copied("#jbform button.primary"), /The job: New roof, in Hanover, PA/);
+await phone.click("#jbclose");
+await phone.click('#mode [data-tab="compare"]'); await phone.waitForSelector(".heatlbl").catch(() => {});
 assert.ok(await phone.$("#areaprompt"), "ranking plan prompt button");
 await phone.click('[data-sview="rank"]');
 await phone.waitForFunction(() => document.querySelectorAll("#map .pin").length === 1 && document.querySelector("#map .heatlbl"));

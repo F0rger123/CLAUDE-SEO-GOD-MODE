@@ -4,6 +4,8 @@ Run any script with `--help` for usage. Paths are relative to the skill root.
 
 | Script | Does | Needs |
 |---|---|---|
+| `areas/best_areas.py` | ZIP codes worth ranking in around a business, by home value, income, homeowners or age of the homes | offline |
+| `areas/growth_prompts.py` | Two complete prompts from what was measured: the website, and the areas | offline |
 | `rate_site.py` | Rate any URL: Overall/SEO/AEO/GEO scores, grades, ranked fixes (`references/rating-rubric.md`) | network |
 | `audit.py` | Full deterministic audit, writes `summary.md`, updates client state | network |
 | `state/client_state.py` | Client memory: init, resume, set, task, issue, rec, checkpoint, recurring, log | — |
