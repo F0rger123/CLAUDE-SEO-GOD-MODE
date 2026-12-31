@@ -410,3 +410,7 @@ header .quickadd { min-height: 44px; border-radius: 99px; padding-inline: 15px; 
 .promptcard button { justify-content: center; }
 .promptcard .pcrow { display: flex; gap: 8px; } .pcrow button { flex: 1; }
 .promptcard .linkish { font-size: 13px; }
+/* The towns an area scan has read so far */
+.livetowns { display: flex; flex-wrap: wrap; gap: 6px; margin: 10px 0; }
+.livetowns span { padding: 5px 10px; border: 1px solid var(--rule); border-radius: 999px; font-size: 12.5px; font-variant-numeric: tabular-nums; }
+.livetowns .s-pass b { color: var(--pass); } .livetowns .s-part b { color: var(--part); } .livetowns .s-fail b { color: var(--fail); } .livetowns .s-none b { color: var(--muted); }

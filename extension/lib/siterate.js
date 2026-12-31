@@ -124,6 +124,8 @@ const skippedLevels = (levels) => { const seq = [1, ...levels]; return seq.slice
 const pLimit = async (items, n, fn) => { const out = new Array(items.length); let i = 0;
   await Promise.all(Array.from({ length: Math.min(n, items.length) }, async () => { while (i < items.length) { const k = i++; out[k] = await fn(items[k]); } })); return out; };
 
+/** Pages of one site read at the same time (about what a browser opens for a single page). */
+const CRAWL_AT_ONCE = 8;
 /** Stop after `ms`, or when the caller's signal says stop (a business audit giving up on a slow site). */
 const stopper = (ms, signal) => (signal && AbortSignal.any ? AbortSignal.any([AbortSignal.timeout(ms), signal]) : signal || AbortSignal.timeout(ms));
 /** common.fetch: follows redirects and records whether there was a hop, and the time to the first byte. */
@@ -332,6 +334,12 @@ export async function rateSite(siteUrl, { maxPages = 30, onProgress = () => {}, 
   const host = new URL(site).host;
 
   onProgress("Reading robots.txt and the sitemap…");
+  // Asked for now, used further down: the other addresses of the homepage, and llms.txt. They load while the crawl runs.
+  const hostname = new URL(site).host;
+  const variants = new Set(["http://" + hostname + "/", (hostname.startsWith("www.") ? "https://" + hostname.slice(4) : "https://www." + hostname) + "/"]);
+  variants.delete(site);
+  const variantPages = [...variants].map((v) => [v, pyFetchS(v, { timeout: 15000 })]);
+  get(normalizeUrl("/llms.txt", site));
   const robotsResp = await get(normalizeUrl("/robots.txt", site));
   const rp = robotsFrom(robotsResp), robotsUnknown = robotsResp.status == null;
   const declared = robotsResp.status === 200 ? robotsResp.body.split(/\r?\n/).filter((l) => l.toLowerCase().startsWith("sitemap:")).map((l) => l.split(/:(.*)/s)[1].trim()) : [];
@@ -343,7 +351,7 @@ export async function rateSite(siteUrl, { maxPages = 30, onProgress = () => {}, 
   if (smOk) for (let u of await sitemapUrls(sitemap, get)) { u = normalizeUrl(u); if (!seen.has(u) && sameSite(u, root)) { seen.add(u); queue.push(u); } }
   while (queue.length && pages.length < maxPages) {
     stop();
-    const batch = queue.splice(0, Math.min(4, maxPages - pages.length));
+    const batch = queue.splice(0, Math.min(CRAWL_AT_ONCE, maxPages - pages.length));
     onProgress(`Crawling page ${pages.length + 1} of up to ${maxPages}…`);
     const done = await Promise.all(batch.map(async (url) => (canFetch(rp, CRAWL_UA, url) ? analyse(await get(url), root, rp) : null)));
     batch.forEach((url, k) => {
@@ -370,7 +378,7 @@ export async function rateSite(siteUrl, { maxPages = 30, onProgress = () => {}, 
   const problems = [], entries = await loadSitemap(sitemap, problems, get);
   if (entries.some((e) => !sameSite(e.loc, sitemap))) problems.push("URL(s) on a different host than the sitemap");
   if (entries.length !== new Set(entries.map((e) => e.loc)).size) problems.push("duplicate URL(s) in sitemap");
-  const urlIssues = (await pLimit(entries.slice(0, 60), 4, async (e) => {
+  const urlIssues = (await pLimit(entries.slice(0, 60), CRAWL_AT_ONCE, async (e) => {
     let r = await get(e.loc);
     if (r.status == null) { cache.delete(e.loc); r = await get(e.loc); } // no answer once can be a hiccup: only twice counts
     if (r.status == null) return { url: e.loc, issue: "error" };
@@ -427,15 +435,12 @@ export async function rateSite(siteUrl, { maxPages = 30, onProgress = () => {}, 
   add("site-crawlable", "crawl", "Homepage crawlable by Googlebot and Bingbot", robotsUnknown ? null : canFetch(rp, "Googlebot", site) && canFetch(rp, "Bingbot", site) ? 1 : 0, 6,
     `robots.txt HTTP ${robotsResp.status}${robotsUnknown ? " (couldn't be fetched, so unknown)" : ""}`, "Remove robots.txt rules that block Googlebot/Bingbot from the homepage.", "OBSERVED", "High");
   add("site-https", "crawl", "HTTPS", site.startsWith("https://") ? 1 : 0, 3, site, "Serve the whole site over HTTPS and 301 http to https.", "OBSERVED", "High");
-  const hostname = new URL(site).host;
-  const variants = new Set(["http://" + hostname + "/", (hostname.startsWith("www.") ? "https://" + hostname.slice(4) : "https://www." + hostname) + "/"]);
-  variants.delete(site);
   const consolidated = [];
   // A browser that has seen the site's HSTS header upgrades http:// to https:// by itself, which looks just like a
   // redirect. So when the site sends HSTS, an http:// "redirect" seen here can't be told from the browser's own: unsure.
   const hsts = !!home.headers["strict-transport-security"], unsure = [];
-  for (const v of variants) {
-    const r = await pyFetchS(v, { timeout: 15000 });
+  for (const [v, page] of variantPages) {
+    const r = await page;
     if (r.status == null) continue;
     const redirects = normalizeUrl(r.final_url) === site && r.chain.length > 1;
     if (redirects && hsts && v.startsWith("http://") && !globalThis.sgmCanSetUA) unsure.push(v);
@@ -526,7 +531,9 @@ export async function rateSite(siteUrl, { maxPages = 30, onProgress = () => {}, 
   // 3 tries, on the homepage and up to 4 more pages (rate_site.py does the same).
   onProgress("Timing the server…");
   const speed = [...ok.filter((p) => p.url === site).slice(0, 1), ...ok.filter((p) => p.url !== site).slice(0, 4)].map((p) => ({ url: p.url }));
-  for (const p of speed) { stop(); p.ttfb = await medianTtfb(p.url, signal); }
+  // A page that answered within a second while the crawl kept the server busy is fast. Only a slow one is timed again,
+  // three times, with nothing else running.
+  for (const p of speed) { stop(); const seen = (await get(p.url)).ttfb_ms; p.ttfb = seen != null && seen < 1000 ? seen : await medianTtfb(p.url, signal); }
   const timed = speed.filter((p) => p.ttfb != null), times = timed.map((p) => p.ttfb).sort((a, b) => a - b);
   bad = failing(timed, (p) => p.ttfb < 1000);
   add("site-ttfb", "content", "Server responds fast (HTML < 1 s)", share(timed, (p) => p.ttfb < 1000), 3, `median time to first byte ${times.length ? times[Math.floor(times.length / 2)] : "?"} ms over ${timed.length} page(s)${eg(bad)}`,
@@ -586,8 +593,10 @@ export async function rateSite(siteUrl, { maxPages = 30, onProgress = () => {}, 
   onProgress("Testing how the server treats AI crawlers…");
   const probe = {}, spoof = {};
   let i = 0;
-  for (const [b, ua] of Object.entries(AI_PROBE)) { stop(); probe[b] = await probeUA(site, ua, 7100 + i++, signal); }
-  for (const b of SPOOF_PROBE) { stop(); spoof[b] = await probeUA(site, SEARCH_BOTS[b], 7100 + i++, signal); }
+  const asBots = [...Object.entries(AI_PROBE).map(([b, ua]) => async () => { stop(); probe[b] = await probeUA(site, ua, 7100 + i++, signal); }),
+    ...SPOOF_PROBE.map((b) => async () => { stop(); spoof[b] = await probeUA(site, SEARCH_BOTS[b], 7100 + i++, signal); })];
+  // The app sets the name per request, so all at once. The extension sets it with a rule for the address: one at a time.
+  await pLimit(asBots, globalThis.sgmCanSetUA ? asBots.length : 1, (f) => f());
   // The homepage was fetched as a normal browser (checked above to be a real 200 page).
   const waf = wafVerdict(home.status, probe);
   // The app names Anthropic's training crawler by its maker (the app's wording never says "Claude" beyond Claude-SearchBot).

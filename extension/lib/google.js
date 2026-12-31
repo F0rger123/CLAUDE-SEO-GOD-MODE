@@ -36,7 +36,8 @@ export function readGoogle() {
     const attr = (k) => root.querySelector(`[data-attrid*="${k}"]`);
     const item = (k) => root.querySelector(`[data-item-id^="${k}"]`);
     const label = (re) => [...root.querySelectorAll("[aria-label]")].map((e) => e.getAttribute("aria-label")).find((l) => re.test(l)) || "";
-    const name = txt(root.querySelector("h1")) || txt(attr("title")) || txt(root.querySelector('[data-attrid="title"], h2[data-attrid]')) || null;
+    // The search panel's own title first: its h1s are hidden messages ("Thanks for sharing!"). Maps has a real h1.
+    const name = txt(root.querySelector('[data-attrid="title"]')) || txt(root.querySelector("h1")) || txt(attr("title")) || txt(root.querySelector('[data-attrid="title"], h2[data-attrid]')) || null;
     if (!name) return null;
     const ratingLabel = label(/(\d[.,]\d)\s*(stars?|out of 5)/i) || label(/rated\s*\d/i);
     const rating = num((ratingLabel.match(/\d[.,]\d/) || [null])[0]?.replace(",", ".")) ?? num(txt(root.querySelector(".F7nice span, [data-attrid*='rating'] span")));
@@ -180,7 +181,8 @@ export function readGoogle() {
     if (local.length >= 6) break;
   }
   // A map pack is on screen but no entry could be read: unknown (null), not "nobody in the pack".
-  const packShown = !!document.querySelector("#lu_map, .rllt__details, .VkpGBb, [data-local-attribute], a[href*='tbm=lcl']");
+  // The panel of one business beside the results (#rhs) has a map and local details too, but it isn't a map pack.
+  const packShown = [...document.querySelectorAll("#lu_map, .rllt__details, .VkpGBb, [data-local-attribute], a[href*='tbm=lcl']")].some((e) => !e.closest("#rhs"));
   out.local = local.length || !packShown ? local : null;
   out.paa = [...new Set([...document.querySelectorAll("[data-q]")].map((e) => e.getAttribute("data-q")).filter(Boolean))].slice(0, 12);
   if (!out.paa.length) out.paa = [...document.querySelectorAll('[jsname] [role="button"] span, .related-question-pair span')].map(txt).filter((s) => /\?$/.test(s) && s.length < 140).slice(0, 12);

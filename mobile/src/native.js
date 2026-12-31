@@ -130,110 +130,148 @@ const norm = (q) => String(q || "").toLowerCase().replace(/\s+/g, " ").trim();
 export const readFor = (v, q, batch = []) => { const p = pageSearch(v); return !p || p === norm(q) || !batch.some((b) => b !== q && norm(b) === p); };
 
 /**
- * Open each job's page in a browser window shown on screen, one at a time a few seconds apart, and read it with
- * `read` (run inside the page; may be async). accept(value) says "done", "wait" (keep the page, read again on the next
- * load) or "blocked" (a robot check or sign-in: you deal with it in the window). It never tries to get past one.
- * Returns [{ q, value }] for the jobs done; value is null if that page couldn't be read. Closing the window stops it.
+ * Open each job's page in a hidden browser window and read it with `read` (run inside the page; may be async).
+ * lanes: how many windows share the list (each reads one page at a time). accept(value, page) says "done", "again" (read
+ * it once more shortly), "wait" (not the page yet) or "blocked" (a robot check or sign-in: you deal with it in the
+ * window). It never tries to get past one: the other windows wait, and after it one window finishes the list.
+ * page: { ready (the page's readyState), sinceLoad (ms since it finished loading, or -1), ms (since it was asked for) }.
+ * With the app closed when a robot check comes up, needsYou() is told, and the job waits (up to `awayWait`) for the app
+ * to be opened. onResult(i, value): each page as it's read. Returns [{ q, value }] in the list's order for the jobs done;
+ * value is null if that page couldn't be read. Closing the window stops it.
  */
-async function browse(jobs, read, { title, accept, blockedText, headers, revealAfter = 0, onProgress = () => {}, onReveal = () => {}, timeout = 120000, stopOnBlock = false, blockWait = 0, gap = 2500 }) {
+async function browse(jobs, read, { title, accept, blockedText, headers, revealAfter = 0, onProgress = () => {}, onReveal = () => {}, onResult = null, needsYou = null, timeout = 120000, stopOnBlock = false,
+  blockWait = 0, awayWait = 20 * 60000, gap = 2500, lanes = 1, poll = 1300, answer = 0 }) {
   // The app has no bundler, so there's no registerPlugin(): call the plugin through the native bridge directly.
-  const call = (method) => (opts = {}) => cap.nativePromise("InAppBrowser", method, opts);
-  const browser = { openWebView: call("openWebView"), setUrl: call("setUrl"), executeScript: call("executeScript"), close: call("close"), show: call("show"), hide: call("hide"),
-    addListener: (event, fn) => cap.addListener("InAppBrowser", event, fn) };
-  let wake = null, closed = false;
-  // Stop (the app's Stop button): close the window and end the job with what it has so far.
-  cancelNow = () => { closed = true; wake?.(null); browser.close().catch(() => {}); };
-  // read gets the search it's reading for (the ChatGPT reader types it in when the page didn't take it from the address).
-  let curQ = null;
-  const code = () => `Promise.resolve((${typeof read === "string" ? read : String(read)})(${JSON.stringify(curQ)})).then((v) => window.mobileApp.postMessage({ detail: { value: v, q: ${JSON.stringify(curQ)} } }))`;
-  const run = () => browser.executeScript({ code: code() }).catch(() => {});
+  const call = (method, opts = {}) => cap.nativePromise("InAppBrowser", method, opts);
+  let closed = false, next = 0, stop = false, alone = null, one = false;
+  const windows = [], out = new Array(jobs.length), batch = jobs.map((j) => j.q);
+  const wakeAll = () => windows.forEach((w) => w.wake?.(null));
+  // Stop (the app's Stop button): close the windows and end the job with what it has so far.
+  const cancel = () => { closed = true; windows.forEach((w) => w.id && call("close", { id: w.id }).catch(() => {})); wakeAll(); };
+  cancels.add(cancel);
   const handles = await Promise.all([
-    browser.addListener("browserPageLoaded", () => after(700, run)),
-    browser.addListener("messageFromWebview", (e) => {
+    cap.addListener("InAppBrowser", "browserPageLoaded", (e) => { const w = windows.find((x) => x.id && x.id === e?.id); w?.loaded?.(); }),
+    cap.addListener("InAppBrowser", "messageFromWebview", (e) => {
       // An answer to the question before, arriving late, is never this one's.
-      if (e.detail?.q !== undefined && e.detail.q !== curQ) return;
-      wake?.(e.detail?.value);
+      const w = windows[e?.detail?.w];
+      // One that comes while nobody is waiting (between two reads) is kept for the next read.
+      if (w && e.detail.q === w.q) { if (w.wake) w.wake(e.detail); else w.late = e.detail; }
     }),
-    browser.addListener("closeEvent", () => { closed = true; wake?.(null); }),
+    // Closed by you (the window's own close button), not by the end of its list.
+    cap.addListener("InAppBrowser", "closeEvent", (e) => { const w = windows.find((x) => x.id && x.id === e?.id); if (w && !w.over) { closed = true; wakeAll(); } }),
   ]);
+  const src = typeof read === "string" ? read : String(read);
+  // Read the page once. Resolves with { value, ready, sinceLoad }, or null when no answer came (the page was changing).
+  const ask = (w) => new Promise((res) => {
+    if (w.late) { const v = w.late; w.late = null; return res(v); }
+    let over = false;
+    const end = (v) => { if (over) return; over = true; w.wake = w.loaded = null; res(v); };
+    w.wake = end;
+    // A new page finished loading: a read still waiting on the page before never answers. Read again.
+    if (answer) w.loaded = () => nap(700).then(() => end(null));
+    nap(answer || 4000).then(() => end(null));
+    const code = `Promise.resolve((${src})(${JSON.stringify(w.q)})).then((v) => { const n = performance.getEntriesByType("navigation")[0];
+      window.mobileApp.postMessage({ detail: { value: v, q: ${JSON.stringify(w.q)}, w: ${w.n}, ready: document.readyState, sinceLoad: n && n.loadEventEnd ? Math.round(performance.now() - n.loadEventEnd) : -1 } }); })`;
+    call("executeScript", { id: w.id, code }).catch(() => {});
+  });
   // The window works hidden behind the app's own progress screen. It only shows when it needs you: a robot check,
   // or (revealAfter) a page that's taking long, like ChatGPT asking you to sign in. It hides again once read.
-  let shown = false;
-  const reveal = (why) => { if (shown || closed) return; shown = true; browser.show().catch(() => {}); onReveal?.(why); };
-  const conceal = () => { if (!shown) return; shown = false; browser.hide().catch(() => {}); onReveal?.(null); };
-  const batch = jobs.map((j) => j.q);
-  const one = (url, first, q) => new Promise((resolve) => {
-    curQ = q;
-    let over = false, stale = 0;
-    const done = (v) => { if (over) return; over = true; timer(); slow(); wake = null; conceal(); resolve(v); };
-    let timer = after(timeout, () => done(null)), waiting = false;
-    const slow = revealAfter ? after(revealAfter, () => reveal(blockedText)) : () => {};
-    wake = (v) => {
-      if (closed || !v) return done(null);
-      // A late read of the page before (the window was still on it): not this search's page. Read again shortly;
-      // this page's own load reads it too.
-      if (!readFor(v, q, batch)) { if (++stale <= 6) after(900, run); return; }
-      const a = accept(v);
-      if (a === "blocked") {
-        onProgress(blockedText); reveal(blockedText);
-        // A robot check gets its own, longer time to be solved; not solved by then, the job goes on without it.
-        if (blockWait && !waiting) { waiting = true; timer(); timer = after(blockWait, () => done(v)); }
+  const reveal = (w, why) => { if (w.shown || closed) return; w.shown = true; call("show", { id: w.id }).catch(() => {}); onReveal?.(why); };
+  const conceal = (w) => { if (!w.shown) return; w.shown = false; call("hide", { id: w.id }).catch(() => {}); onReveal?.(null); };
+  const page = async (w, job) => {
+    w.q = job.q; w.late = null;
+    const t0 = Date.now();
+    let until = t0 + timeout, blocked = false, told = false, value = null;
+    const slow = revealAfter ? after(revealAfter, () => reveal(w, blockedText)) : () => {};
+    try {
+      await (w.id ? call("setUrl", { id: w.id, url: job.url }) : call("openWebView", { url: job.url, title, isPresentAfterPageLoad: false, hidden: true, invisibilityMode: "FAKE_VISIBLE", toolbarType: "compact",
+        toolbarColor: "#000000", toolbarTextColor: "#FFFFFF", ...(headers ? { headers } : {}) }).then((r) => { w.id = r?.id; }));
+      if (!w.id) return null;
+      await nap(500);
+      while (!closed && Date.now() < until) {
+        const r = await ask(w), v = r?.value;
+        if (closed) return null;
+        // No answer, or the window is still on the page before: not this search's page yet.
+        if (!v || !readFor(v, job.q, batch)) { await nap(300); continue; }
+        const a = accept(v, { ready: r.ready, sinceLoad: r.sinceLoad, ms: Date.now() - t0 });
+        if (a === "done") return v;
+        if (a === "blocked") {
+          // Another window already has the robot check: once that's solved, this page is asked for again.
+          if (alone && !w.free) {
+            await alone;
+            if (closed || stop) return null;
+            await call("setUrl", { id: w.id, url: job.url }); until = Date.now() + timeout; await nap(500); continue;
+          }
+          value = v;
+          if (!blocked) { blocked = true; one = true; alone = alone || new Promise((r) => (w.free = r)); onProgress(blockedText); until = blockWait ? Date.now() + blockWait : until; }
+          if (document.hidden && needsYou) { if (!told) { told = true; needsYou(); until = Date.now() + awayWait; } }
+          else { if (told) { told = false; until = Date.now() + (blockWait || timeout); } reveal(w, blockedText); }
+        } else if (blocked) { blocked = false; value = null; conceal(w); w.free?.(); w.free = alone = null; until = Date.now() + timeout; }
+        await nap(poll);
       }
-      else if (a === "done") done(v);
-      // again: read the same page once more shortly (Maps adding results as the list scrolls).
-      else if (a === "again") after(1300, run);
-    };
-    (first ? browser.openWebView({ url, title, isPresentAfterPageLoad: false, hidden: true, invisibilityMode: "FAKE_VISIBLE", toolbarType: "compact",
-      toolbarColor: "#000000", toolbarTextColor: "#FFFFFF", ...(headers ? { headers } : {}) }) : browser.setUrl({ url })).catch(() => done(null));
-  });
-  const out = [];
-  try {
-    for (const [i, job] of jobs.entries()) {
-      if (i) await nap(gap + Math.random() * gap * 0.6);
-      if (closed) break;
+      if (stopOnBlock && value?.blocked) stop = true; // a robot check nobody solved: the next searches would be blocked too
+      return value;
+    } catch { return null; } finally { slow(); conceal(w); w.free?.(); if (w.free) w.free = alone = null; }
+  };
+  const lane = async (n) => {
+    const w = (windows[n] = { n, id: null, q: null });
+    // The windows start a moment apart, so their searches alternate instead of coming in pairs.
+    if (n) await nap(n * 1700);
+    for (let first = true; next < jobs.length && !closed && !stop; first = false) {
+      if (!first) await nap(gap + Math.random() * gap * 0.6);
+      // A robot check is up in another window: wait for it. After one, a single window does the rest.
+      while (alone && !w.free && !closed) await alone;
+      if (closed || stop || (one && n) || next >= jobs.length) break;
+      const i = next++, job = jobs[i];
       onProgress(job.label);
-      const value = await one(job.url, i === 0, job.q);
+      const value = await page(w, job);
       if (closed) break;
-      out.push({ q: job.q, value });
-      if (stopOnBlock && value?.blocked) break; // a robot check: the next searches would be blocked too
+      out[i] = { q: job.q, value };
+      if (value && !value.blocked) onResult?.(i, value);
     }
-  } finally {
-    cancelNow = null;
-    if (!closed) await browser.close().catch(() => {});
-    handles.forEach((h) => h.remove());
-  }
-  return out;
+    w.over = true;
+    if (w.id && !closed) await call("close", { id: w.id }).catch(() => {});
+  };
+  try { await Promise.all(Array.from({ length: Math.max(1, Math.min(lanes, jobs.length)) }, (_, n) => lane(n))); }
+  finally { cancels.delete(cancel); handles.forEach((h) => h.remove()); }
+  return out.filter(Boolean);
 }
-let cancelNow = null;
-/** Stop the Google or ChatGPT window that's working now, if any. Returns true if one was stopped. */
-export function cancelBrowse() { if (!cancelNow) return false; cancelNow(); return true; }
+const cancels = new Set();
+/** Stop the Google or ChatGPT windows working now, if any. Returns true if one was stopped. */
+export function cancelBrowse() { const any = cancels.size > 0; [...cancels].forEach((f) => f()); return any; }
 
 const DESKTOP_UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/142.0.0.0 Safari/537.36";
 
 /** Google each keyword. Returns [{ q, serp }]. */
-export async function searchGoogle(qs, read, onProgress, onReveal, { quick = false } = {}) {
-  const aiReads = {};
-  if (globalThis.sgmTestBrowse) return (await globalThis.sgmTestBrowse("google", qs)).map(({ q, value }) => ({ q, serp: value }));
+export async function searchGoogle(qs, read, onProgress, onReveal, { quick = false, onResult = null, needsYou = null, wait = true } = {}) {
+  if (globalThis.sgmTestBrowse) return (await globalThis.sgmTestBrowse("google", qs)).map(({ q, value }, i) => { if (value && !value.blocked) onResult?.(i, value); return { q, serp: value }; });
   const jobs = qs.map((q, i) => ({ q, url: "https://www.google.com/search?" + new URLSearchParams({ q, hl: "en", gl: "us", pws: "0" }), label: `Searching Google for “${q}” (${i + 1} of ${qs.length})…` }));
   // Google's phone pages hide each result's address behind an encrypted redirect; its desktop page links them
   // directly, the same page the Chrome extension reads.
-  // quick (the area scan): a page that won't load gives up after 30 seconds. A robot check with the app on screen is
-  // shown for you to solve (up to 90 seconds) and the scan carries on; with the app closed it ends the searches at once.
-  const got = await browse(jobs, read, { title: "Google: solve the check, then this hides again", onProgress, onReveal, headers: { "User-Agent": DESKTOP_UA }, blockedText: "Google is asking for a robot check. Solve it in the window and the check carries on.",
-    ...(quick ? { timeout: 30000, stopOnBlock: true, blockWait: 90000, gap: 1200 } : {}),
-    // An AI Overview still being written is read again (up to 4 times, about 5 seconds), so the businesses it names count.
-    // A page read before its results were on screen (no results yet) is read again too, up to 3 times.
-    accept: (v) => (v.blocked ? (quick && document.hidden ? "done" : "blocked") : v.kind !== "serp" ? "wait"
-      : (v.aiPending || !v.organic?.length) && (aiReads[v.url] = (aiReads[v.url] || 0) + 1) <= (v.aiPending ? 4 : 3) ? "again" : "done") });
+  // quick (the area scan): two windows share the list, and a page that won't load gives up after 30 seconds.
+  // A robot check is shown for you to solve (with the app closed: a notification, and the scan waits for you). With
+  // wait: false it ends the searches instead.
+  const got = await browse(jobs, read, { title: "Google: solve the check, then this hides again", onProgress, onReveal, onResult, needsYou, headers: { "User-Agent": DESKTOP_UA }, blockedText: "Google is asking for a robot check. Solve it in the window and the check carries on.",
+    poll: 450, timeout: 60000, blockWait: 180000, ...(quick ? { timeout: 30000, stopOnBlock: true, gap: 500, lanes: 2 } : {}),
+    accept: (v, { ready, sinceLoad, ms }) => {
+      if (v.blocked) return wait ? "blocked" : "done";
+      if (v.kind !== "serp" || ready === "loading") return "wait";
+      const settled = sinceLoad >= 0 ? sinceLoad : ms - 5000;
+      // No results on it yet: up to 5 seconds more.
+      if (!v.organic?.length) return settled > 5000 ? "done" : "again";
+      // Google adds its AI Overview a second or two after the page: wait for it, so the businesses it names count.
+      if (v.ai) return !v.aiPending || settled > 7000 ? "done" : "again";
+      return settled > 2500 ? "done" : "again";
+    } });
   return got.map(({ q, value }) => ({ q, serp: value }));
 }
 
 /** A business on Google Maps (the full profile: hours, photos, claim status). read: readGoogle. Returns its page read. */
 /** q may be a list: then all are searched in one window, quickly, and the reads come back in the same order. */
-export async function searchMaps(q, read, onProgress, onReveal, { list = false, quick = false } = {}) {
+export async function searchMaps(q, read, onProgress, onReveal, { list = false, quick = false, onResult = null, needsYou = null } = {}) {
   // list: true scrolls the list to 40 places; a number stops at that many.
-  if (globalThis.sgmTestBrowse) { const got = await globalThis.sgmTestBrowse("maps", Array.isArray(q) ? q : [q]); return Array.isArray(q) ? got.map((g) => g?.value || null) : got[0]?.value || null; }
-  // Maps fills the place in after the page loads: the page is read again (every 1.3 seconds, timed by the app, so it
+  if (globalThis.sgmTestBrowse) { const got = await globalThis.sgmTestBrowse("maps", Array.isArray(q) ? q : [q]); got.forEach((g, i) => { if (g?.value && !g.value.blocked) onResult?.(i, g.value); }); return Array.isArray(q) ? got.map((g) => g?.value || null) : got[0]?.value || null; }
+  // Maps fills the place in after the page loads: the page is read again (every second, timed by the app, so it
   // keeps going with the screen off) until it's there. With list, each read also scrolls the list to load more, until it
   // holds 40, reaches its "end of the list" line, or two scrolls add nothing.
   // Built as text (it runs inside the Maps window), so the app itself never needs eval.
@@ -257,8 +295,8 @@ export async function searchMaps(q, read, onProgress, onReveal, { list = false, 
   const jobs = qs.map((x, i) => ({ q: x, url: /^https?:/.test(x) ? x : "https://www.google.com/maps/search/" + encodeURIComponent(x) + "?hl=en&gl=us",
     label: /^https?:/.test(x) ? "Opening your Google profile…" : `Finding “${x}” on Google Maps${qs.length > 1 ? ` (${i + 1} of ${qs.length})` : ""}…` }));
   const got = await browse(jobs, once,
-    { title: "Google Maps: solve the check, then this hides again", onProgress: announce, onReveal, headers: { "User-Agent": DESKTOP_UA }, blockedText: "Google is asking for a robot check. Solve it in the window and the check carries on.",
-      ...(quick ? { timeout: 30000, stopOnBlock: true, blockWait: 90000, gap: 1200 } : {}), accept: (v) => (quick && v.blocked && document.hidden ? "done" : settle(v)) });
+    { title: "Google Maps: solve the check, then this hides again", onProgress: announce, onReveal, onResult, needsYou, poll: 1000, blockWait: 180000, headers: { "User-Agent": DESKTOP_UA }, blockedText: "Google is asking for a robot check. Solve it in the window and the check carries on.",
+      ...(quick ? { timeout: 40000, stopOnBlock: true, gap: 500 } : {}), accept: settle });
   if (!Array.isArray(q)) return got[0]?.value || null;
   return qs.map((x) => got.find((g) => g.q === x)?.value || null);
 }
@@ -269,7 +307,7 @@ export async function askChatGPT(qs, read, onProgress, onReveal, { quiet = false
   const jobs = qs.map((q, i) => ({ q, url: "https://chatgpt.com/?q=" + encodeURIComponent(q), label: `Asking ChatGPT “${q}” (${i + 1} of ${qs.length})…` }));
   // quiet (asked on its own, after a scan): ChatGPT only answers in a window that's on screen, so it shows at once
   // and closes itself; nothing to tap. An answer that takes over 2½ minutes is skipped.
-  const got = await browse(jobs, read, { title: quiet ? "Asking ChatGPT for you: this closes on its own" : "ChatGPT: sign in or verify if asked, then this hides again", onProgress, onReveal, timeout: quiet ? 150000 : 180000, revealAfter: quiet ? 1500 : 25000,
+  const got = await browse(jobs, read, { title: quiet ? "Asking ChatGPT for you: this closes on its own" : "ChatGPT: sign in or verify if asked, then this hides again", onProgress, onReveal, timeout: quiet ? 150000 : 180000, answer: 170000, revealAfter: quiet ? 1500 : 25000,
     blockedText: "ChatGPT is taking a while: it may be asking you to sign in or verify. Do that in the window.",
     // Read again every few seconds until the answer is in: the page moves to its chat address after the question is
     // sent, which drops a read already waiting on the first one.
@@ -302,13 +340,21 @@ let jobs = 0;
 let jobTitle = "";
 export async function keepRunning(title, body) {
   if (!canKeepRunning || ++jobs > 1) return;
-  jobTitle = title;
+  jobTitle = title; jobBody = body;
+  await startService(true);
+}
+// Android only lets an app that's on screen start this. Leave the app the instant a scan starts and it's refused, so it's
+// tried again when the app is back (the visibilitychange below).
+let jobBody = "", serviceOn = false;
+async function startService(ask = false) {
   try {
     const p = await cap.nativePromise("ForegroundService", "checkPermissions");
-    if (p?.display !== "granted") await cap.nativePromise("ForegroundService", "requestPermissions").catch(() => {});
-    await cap.nativePromise("ForegroundService", "startForegroundService", { id: FG, title, body, smallIcon: "ic_stat_sgm", silent: true, serviceType: DATA_SYNC });
-  } catch {}
+    if (ask && p?.display !== "granted") await cap.nativePromise("ForegroundService", "requestPermissions").catch(() => {});
+    await cap.nativePromise("ForegroundService", "startForegroundService", { id: FG, title: jobTitle, body: jobBody, smallIcon: "ic_stat_sgm", silent: true, serviceType: DATA_SYNC });
+    serviceOn = true;
+  } catch { serviceOn = false; }
 }
+globalThis.document?.addEventListener("visibilitychange", () => { if (!document.hidden && jobs && !serviceOn) startService(); });
 // Not the plugin's update (it restarts the service without the call Android requires within seconds, and Android then
 // closes the app): the app's own plugin redraws the same notification with a progress bar and the time left.
 export const stopKeepRunning = () => { jobs = Math.max(0, jobs - 1); if (!jobs) stopAll(); };
@@ -325,7 +371,7 @@ export function jobNotice({ title = jobTitle, text, pct = -1, left = "" }, force
 /** Whether a job is keeping the app running. */
 export const keptRunning = () => jobs > 0;
 /** Stop the service whatever is counted (a service left over from before the app was reopened). */
-export const stopAll = () => canKeepRunning && cap.nativePromise("ForegroundService", "stopForegroundService").catch(() => {});
+export const stopAll = () => { serviceOn = false; if (canKeepRunning) { cap.nativePromise("ForegroundService", "stopForegroundService").catch(() => {}); unnotify(FG); } }; // unnotify: its progress, if the service never started
 
 // ---------------------------------------------------------------- the back gesture
 /** Android's back swipe or button: handler() returns true if it went back inside the app; otherwise the app goes to the background. */
@@ -363,15 +409,19 @@ export const getWatch = () => sgm("getWatch").then((r) => JSON.parse(r?.state ||
 export const canWidget = () => has("SgmNative");
 
 /** A notification that stays until tapped (the weekly check's result). Asks for permission once. */
+// isExactNotification: false, or the plugin opens Android's "Alarms & reminders" settings first, and with the app closed
+// nothing is shown at all. None of these needs an exact minute.
 export async function notify(title, body, id = 7001) {
   if (!has("LocalNotifications")) return false;
   try {
     const p = await cap.nativePromise("LocalNotifications", "checkPermissions");
     if (p?.display !== "granted" && (await cap.nativePromise("LocalNotifications", "requestPermissions"))?.display !== "granted") return false;
-    await cap.nativePromise("LocalNotifications", "schedule", { notifications: [{ id, title, body, smallIcon: "ic_stat_sgm" }] });
+    await cap.nativePromise("LocalNotifications", "schedule", { notifications: [{ id, title, body, smallIcon: "ic_stat_sgm", isExactNotification: false }] });
     return true;
   } catch { return false; }
 }
+/** Take a notification back once it no longer applies. */
+export const unnotify = (id) => { if (has("LocalNotifications")) cap.nativePromise("LocalNotifications", "removeDeliveredNotifications", { notifications: [{ id }] }).catch(() => {}); };
 /** A reminder every week (weekday 1-7, Sunday is 1, at hour:00): opening it runs the weekly check. Off: cancels it. */
 export async function weeklyReminder(on, { weekday = 2, hour = 9 } = {}) {
   if (!has("LocalNotifications")) return false;
@@ -381,7 +431,7 @@ export async function weeklyReminder(on, { weekday = 2, hour = 9 } = {}) {
     const p = await cap.nativePromise("LocalNotifications", "checkPermissions");
     if (p?.display !== "granted" && (await cap.nativePromise("LocalNotifications", "requestPermissions"))?.display !== "granted") return false;
     await cap.nativePromise("LocalNotifications", "schedule", { notifications: [{ id: 7002, title: "Weekly check", body: "Tap to rescan your businesses and clients and see what changed.",
-      smallIcon: "ic_stat_sgm", extra: { weekly: true }, schedule: { on: { weekday, hour, minute: 0 }, repeats: true, allowWhileIdle: true } }] });
+      smallIcon: "ic_stat_sgm", isExactNotification: false, extra: { weekly: true }, schedule: { on: { weekday, hour, minute: 0 }, repeats: true, allowWhileIdle: true } }] });
     return true;
   } catch { return false; }
 }

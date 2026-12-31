@@ -237,5 +237,70 @@ await test("opening hours from the schema, as one line", () => {
   assert.equal(hoursOf({}), null);
 });
 
+// ---- speed: what a scan doesn't ask Google twice
+const me = { url: "https://mason-dixon-led.example/", title: "Mason-Dixon LED" }, other = (n) => ({ url: `https://rival${n}.example/`, title: `Rival Lights ${n}` });
+const serp = (spot) => ({ kind: "serp", organic: (spot ? [...Array.from({ length: spot - 1 }, (_, i) => other(i + 1)), me, other(9)] : [other(1), other(2)]).map((r, i) => ({ ...r, position: i + 1 })), local: [], ai: null });
+const maker = (spotOf) => { const asked = [], maps = []; return { asked, maps,
+  searchGoogle: async (qs, step, onPage) => qs.map((q, i) => { asked.push(q); const s = spotOf(q); onPage?.(i, s); return s; }),
+  searchMapsAll: async (qs) => qs.map((q) => { maps.push(q); return { kind: "maps", places: list(1) }; }) }; };
+const base = { biz, keyword: "LED lighting", searches: ["LED lighting", "permanent lights", "light installer"], searchMaps: async () => ({ kind: "maps", places: list(1) }), maxTowns: 5, radiusKm: 40, maxRings: 0 };
+const second = (q) => serp(q.startsWith("permanent lights") ? 2 : 5);
+
+await test("a rescan starts with each town's best search and stops when nothing moved", async () => {
+  const a = maker(second), first = await scanArea({ ...base, ...a });
+  assert.equal(a.asked.length, first.towns.length * 3); assert.equal(a.maps.length, first.towns.length);
+  const b = maker(second), again = await scanArea({ ...base, ...b, prev: first });
+  assert.equal(b.asked.length, again.towns.length, "one search a town: " + b.asked.join(", "));
+  assert.ok(b.asked.every((q) => q.startsWith("permanent lights")), b.asked.join(", "));
+  assert.equal(b.maps.length, 0, "Maps lists under two weeks old are reused");
+  assert.deepEqual(again.towns.map((t) => [t.label, t.rank, t.results.length, t.maps?.rank]), first.towns.map((t) => [t.label, t.rank, t.results.length, t.maps?.rank]));
+  assert.ok(again.towns.every((t) => t.results.filter((r) => r.kept).length === 2), "the results carried over are dated");
+});
+await test("a rescan searches everything again where the spot dropped, the map is old or the searches changed", async () => {
+  const a = maker(second), first = await scanArea({ ...base, ...a }), n = first.towns.length;
+  const worse = maker(() => serp(5)), w = await scanArea({ ...base, ...worse, prev: first });
+  assert.equal(worse.asked.length, n * 3); assert.ok(w.towns.every((t) => t.rank === 5));
+  const old = structuredClone(first); old.t = new Date(Date.now() - 20 * 864e5).toISOString(); old.towns.forEach((t) => { t.full = old.t; });
+  const o = maker(second); await scanArea({ ...base, ...o, prev: old }); assert.equal(o.asked.length, n * 3); assert.equal(o.maps.length, n);
+  const c = maker(second); await scanArea({ ...base, ...c, searches: ["LED lighting", "permanent lights"], prev: first }); assert.equal(c.asked.length, n * 2);
+});
+await test("a carried result keeps its first date, so it can't be kept for ever", async () => {
+  const first = await scanArea({ ...base, ...maker(second) }), day = (d) => new Date(Date.now() - d * 864e5).toISOString();
+  first.t = day(5); first.towns.forEach((t) => { t.full = day(5); });
+  const mid = await scanArea({ ...base, ...maker(second), prev: first });
+  assert.ok(mid.towns.every((t) => t.full === day(5) || Math.abs(Date.parse(t.full) - Date.parse(day(5))) < 6e4), mid.towns[0].full);
+  mid.t = day(4); mid.towns.forEach((t) => { t.full = day(9); });
+  const late = maker(second); await scanArea({ ...base, ...late, prev: mid }); assert.equal(late.asked.length, mid.towns.length * 3);
+});
+await test("a scan has a limit of Google searches: every town gets one, the lowest get the rest", async () => {
+  const m = maker((q) => serp(/York|Red Lion/.test(q) ? 2 : 7)), r = await scanArea({ ...base, ...m, maxSearches: 8 });
+  assert.ok(m.asked.length <= Math.max(8, r.towns.length), m.asked.length + " searches");
+  assert.ok(r.towns.every((t) => t.read && t.rank), "every town was read");
+  assert.ok(m.asked.slice(r.towns.length).every((q) => !/ York, PA/.test(q)), m.asked.join(", "));
+});
+await test("one page whose map box can't be read never ends the Google searches", async () => {
+  const m = maker(() => ({ ...serp(0), local: null })), r = await scanArea({ ...base, ...m });
+  assert.equal(m.asked.length, r.towns.length * 3); assert.equal(r.googleStopped, false);
+});
+await test("a robot check ends them, and the map is still made", async () => {
+  const asked = []; const r = await scanArea({ ...base, searchGoogle: async (qs) => { asked.push(...qs); return qs.map((_, i) => (i ? null : { blocked: true })); }, searchMapsAll: maker(second).searchMapsAll });
+  assert.equal(asked.length, r.towns.length); assert.equal(r.googleStopped, true); assert.ok(r.towns.every((t) => t.read && t.rank === 2));
+});
+await test("with a last map, a robot check costs no extra Maps searches: the last Google reading is kept", async () => {
+  const first = await scanArea({ ...base, ...maker(second) }), maps = [];
+  const args = { ...base, searchMaps: async (q) => { maps.push(q); return { kind: "maps", places: list(1) }; }, searchMapsAll: async (qs) => qs.map((q) => { maps.push(q); return { kind: "maps", places: list(1) }; }) };
+  await scanArea({ ...args, searchGoogle: async () => [{ blocked: true }], prev: first }); assert.equal(maps.length, 0, maps.join(", "));
+  const r = await scanArea({ ...args, searchGoogle: async () => [{ blocked: true }] }); assert.ok(maps.length > r.towns.length); assert.ok(r.towns.every((t) => t.tried.length > 1));
+});
+await test("the map is handed over before the competitors' websites are rated", async () => {
+  let shown = null, rated = 0;
+  const maps = async () => ({ kind: "maps", places: [{ name: "Keystone Glow", category: "Lighting contractor", website: "https://keystone.example/", position: 1 }] });
+  const args = { ...base, searchMaps: maps, rate: async () => { rated++; assert.ok(shown, "map first"); return { scores: { overall: 70 } }; }, onMap: (a) => { shown = a; } };
+  const left = [];
+  const r = await scanArea({ ...args, onProgress: (t, p) => left.push([t, p.total - p.done]) }); assert.equal(rated, 1);
+  assert.equal(left.at(-1)[1], 3, "only the one rating is left at the end: " + left.at(-1)); assert.equal(r.competitors[0].scores.overall, 70);
+  await scanArea({ ...args, prev: r }); assert.equal(rated, 1, "a score under two weeks old is kept");
+});
+
 console.log(`${passed} passed, ${failed} failed`);
 process.exit(failed ? 1 : 0);

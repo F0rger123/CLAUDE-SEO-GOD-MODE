@@ -1,5 +1,15 @@
 # Changelog
 
+## 2.18.0 (2026-12-31): area and website scans in minutes, and they finish with the app closed
+
+- **Area scans are faster**. A first scan of 14 towns shows its map in about 2 minutes and finishes in 3 to 4 (it took 10 or more). Google and Google Maps are read side by side, and searches start after about 5 seconds instead of 20.
+- **Why it was slow**: on many pages Google shows one business's panel beside the results. The app took its map for a map box it couldn't read, gave up on Google after three of those, and searched Maps up to four times a town instead. It now reads those pages, so towns that said "Google couldn't be read" get their real spot.
+- **Scanning again only checks what may have changed**. Each town starts with the search it did best in; if you're still as high, its other results are kept with their date (8 days at most). Maps lists, website checks and competitor ratings are reused for two weeks to a month.
+- **Watch it fill in**: each town shows up with your spot as it's read, and the map opens before the competitors' websites are rated.
+- **Works in the background**: the app's alerts never showed while it was closed (they first opened an Android settings page). Now you're told when a scan is done, and when Google wants a robot check only you can solve; the scan waits for you and carries on. If Android closes the app mid-scan, the scan picks up where it was the next time you open it.
+- **Website scans** take about half the time, with the same checks and the same scores.
+- **Fixed**: the time left no longer counts time spent waiting, and the name of a business in Google's side panel is read correctly.
+
 ## 2.17.0 (2026-12-31): the best areas to win, and complete prompts for the website and every town
 
 - **Best areas to win** (app: a site's new Areas tab; extension: a scanned site). Pick expensive homes, higher incomes, most homeowners, older or newer homes and how far you travel. It ranks every ZIP code in reach, shows the figures and where you stand on Google, and the app can check the towns you haven't scanned and add them to your map. US Census Bureau figures that ship with the app, so nothing about your business is sent anywhere.

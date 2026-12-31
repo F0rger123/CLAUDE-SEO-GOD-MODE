@@ -198,8 +198,14 @@ export function sameTrade(category, words) {
  * wanted: towns you want to win (bestareas.js), always searched too. only: search just these towns (and home), no further
  * out; mergeTowns() then adds them to the map there is.
  * checkSite(host): why that website isn't a business, or null (realbiz.js), for the results above it.
+ * prev: the last map. With the same searches, each town starts with the search it did best in; still as high, its other
+ * searches keep last time's results (up to RECHECK days old). Maps lists, website checks and ratings are reused too.
+ * maxSearches: Google searches in the towns around it at most (Google asks for a robot check after about 45 in a few
+ * minutes). Every town gets its first search; what's left goes to the towns ranked lowest. Towns further out get one.
+ * onTowns(towns): the towns read so far, as they come in. onMap(area): the finished map, before the competitors'
+ * websites are rated, so it can be shown and saved without waiting for that.
  */
-export async function scanArea({ biz, keyword, searchMaps, rate = null, maxTowns = 14, radiusKm = 50, maxRated = 6, tries = 4, also = [], searches = null, nSearches = 3, searchGoogle = null, searchMapsAll = null, maxRings = 2, ringTowns = 6, evidence = null, wanted = [], only = null, checkSite = null, onProgress = () => {} }) {
+export async function scanArea({ biz, keyword, searchMaps, rate = null, maxTowns = 14, radiusKm = 50, maxRated = 6, tries = 4, also = [], searches = null, nSearches = 3, searchGoogle = null, searchMapsAll = null, maxRings = 1, ringTowns = 6, maxSearches = 30, evidence = null, wanted = [], only = null, checkSite = null, prev = null, onTowns = null, onMap = null, onProgress = () => {} }) {
   keyword = (keyword || biz.category || "").trim();
   if (!keyword) throw new Error("Add what the business does (for example: roofing contractor) first.");
   const names = await townNames();
@@ -211,12 +217,18 @@ export async function scanArea({ biz, keyword, searchMaps, rate = null, maxTowns
   // Steps: each search (Google or Maps) is 1, each website rated about 3. Still to come: the Google searches queued
   // now, the Google searches each town may still get, a Maps search for each town Maps hasn't (2 where Google
   // couldn't read the town, since Maps then tries more searches), and the websites to rate.
-  let done = 0, ratePlan = rate ? maxRated : 0, rateDone = 0, webQueued = 0, mapsQueued = 0, webOff = !searchGoogle, unread = 0;
+  // Google and Maps run side by side, so each counts its own steps.
+  const steps = { web: 0, maps: 0, rate: 0 };
+  // Competitors rated in the last two weeks usually keep their score.
+  let ratePlan = rate ? Math.max(1, maxRated - (prev?.competitors || []).filter((c) => c.scores && Date.now() - Date.parse(c.ratedAt || prev.t) < 14 * 864e5).length) : 0, searched = false, rateDone = 0, webQueued = 0, mapsQueued = 0, webOff = !searchGoogle, unread = 0;
+  let saying = "";
   const say = (text) => {
+    text = saying = text || saying;
     // Each town gets one Google search for each search in the plan.
-    const webTowns = webOff ? 0 : towns.reduce((n, t) => n + (t.webDone ? 0 : Math.max(0, plan.length - (t.webPasses || 0) - (t.webQueued ? 1 : 0))), 0);
-    const mapsLeft = mapsQueued + towns.filter((t) => !t.mapsDone && !t.mapsQueued && !t.mapsPre).reduce((n, t) => n + (t.web?.best?.read ? 1 : webOff || t.webDone ? 2 : 1), 0);
-    const left = webQueued + webTowns + mapsLeft + (ratePlan - rateDone) * 3;
+    // (A town on the last map usually needs one; the extra searches share one budget.)
+    const webTowns = webOff || searched ? 0 : towns.reduce((n, t) => n + (t.webDone ? 0 : Math.max(0, (last.get(t.label)?.src ? 1 : Math.min(plan.length, 2)) - (t.webPasses || 0) - (t.webQueued ? 1 : 0))), 0);
+    const mapsLeft = searched ? 0 : mapsQueued + towns.filter((t) => !t.mapsDone && !t.mapsQueued && !t.mapsPre).reduce((n, t) => n + (t.web?.best?.read ? 1 : webOff || t.webDone ? 2 : 1), 0);
+    const left = webQueued + webTowns + mapsLeft + (ratePlan - rateDone) * 3, done = steps.web + steps.maps + steps.rate;
     onProgress(text, { done, total: Math.max(done + 1, Math.round(done + left)) });
   };
   let towns = [];
@@ -254,12 +266,41 @@ export async function scanArea({ biz, keyword, searchMaps, rate = null, maxTowns
   const picked = only ? [base0, ...only.map((t) => ({ ...t, km: distanceKm(home, t), wanted: true })).filter((t) => t.km >= 2)] : spread(around, Math.max(maxTowns, served.length + 5), [base0, ...served], home);
   if (only) maxRings = 0;
   // Each town's county and state, so a result across a line stands out.
+  // OpenStreetMap allows one lookup a second, so the counties are looked up while the searches run (never waited for,
+  // unless the town's state isn't known), and a town that was on the last map keeps its county.
+  const last = prev?.towns && sameSearches({ searches: plan }, prev) ? new Map(prev.towns.map((t) => [t.label, t])) : new Map();
+  const counties = new Map((prev?.towns || []).filter((t) => t.county).map((t) => [t.label, t.county]));
+  let looking = Promise.resolve();
   const addTowns = async (list, ring) => {
     for (const t of list) {
-      const at = await placeOf(t.lat, t.lng).catch(() => null);
-      const st = t.state || at?.state || state;
-      towns.push({ ...t, km: Math.round(t.km), county: at?.county || null, state: st, label: `${t.name}${st ? `, ${st}` : ""}`, otherState: !!(state && st && st !== state), ...(ring ? { ring } : {}) });
+      const at = t.state ? null : await placeOf(t.lat, t.lng).catch(() => null);
+      const st = t.state || at?.state || state, label = `${t.name}${st ? `, ${st}` : ""}`;
+      const town = { ...t, km: Math.round(t.km), county: at?.county || counties.get(label) || null, state: st, label, otherState: !!(state && st && st !== state), ...(ring ? { ring } : {}) };
+      towns.push(town);
+      if (!town.county && !at) looking = looking.then(async () => { town.county = (await placeOf(t.lat, t.lng).catch(() => null))?.county || null; });
     }
+  };
+  // The order a town's searches are made in: the one it did best in last time first.
+  const orderOf = (t) => {
+    if (t.order) return t.order;
+    const was = last.get(t.label), k = was?.src && was.rank && !was.viaMaps ? plan.findIndex((p) => `${p} ${t.label}` === was.q) : -1;
+    return (t.order = k > 0 ? [k, ...plan.map((_, i) => i).filter((i) => i !== k)] : plan.map((_, i) => i));
+  };
+  // After its first search: as high as last time (or, checked in the last days, still not there), so the town's other
+  // searches keep what they showed then. Its best spot can't be another one: this was the best of them.
+  const settled = (t) => {
+    const was = last.get(t.label), first = t.web?.results?.[0];
+    if (!was?.src || !was.read || !first?.read) return false;
+    const full = was.full || was.kept || prev.t, days = (Date.now() - Date.parse(full)) / 864e5, rank = was.viaMaps ? null : was.rank;
+    if (!(rank ? first.rank && first.rank <= rank && days < RECHECK : !first.rank && days < RECHECK_MISSING)) return false;
+    carry(t); t.full = full;
+    return true;
+  };
+  // Last time's results for the searches not made this time, each marked with its date.
+  const carry = (t) => {
+    const was = last.get(t.label), done = new Set((t.web?.results || []).map((r) => r.q));
+    if (!was?.src || !t.web || Date.now() - Date.parse(was.full || was.kept || prev.t) > 21 * 864e5) return;
+    t.web.results.push(...(was.results || []).filter((r) => r.read && !done.has(r.q)).map((r) => ({ ...r, kept: r.kept || was.kept || prev.t })));
   };
   await addTowns(picked, 0);
 
@@ -270,28 +311,35 @@ export async function scanArea({ biz, keyword, searchMaps, rate = null, maxTowns
   // window per search): each search in the plan, in every town, so each search has a full map. A town's spot is the
   // best of its website's place in the results, its place in the map box and its place in the AI answer. A robot check
   // (or two pages in a row that won't load) stops Google for the rest of the scan: those towns use their Maps rank.
-  const webPass = async (list, j) => {
+  let budget = maxSearches;
+  const webPass = async (list, j, ring = 0) => {
     // A town already #1 needs no more searches: its overall spot can't get better (and fewer pages keep Google
     // from asking for a robot check).
-    list.forEach((t) => { if (j && t.web?.best?.spot === 1) t.webDone = true; });
-    const jobs = list.map((t) => ({ t, q: plan[j] && `${plan[j]} ${t.label}` })).filter((x) => x.q && !x.t.webDone);
+    list.forEach((t) => { if (j && !t.webDone && (t.web?.best?.spot === 1 || (j === 1 && settled(t)))) t.webDone = true; });
+    const jobs = list.map((t) => ({ t, q: plan[j] && `${plan[orderOf(t)[j]]} ${t.label}` })).filter((x) => x.q && !x.t.webDone);
+    if (j) {
+      // Lowest first, as far as the budget goes. A town left out keeps last time's other searches, when there are any.
+      jobs.sort((a, b) => (b.t.web?.best?.spot || 99) - (a.t.web?.best?.spot || 99));
+      for (const x of jobs.splice(ring ? 0 : Math.max(0, budget))) { x.t.webDone = true; carry(x.t); }
+    }
+    budget -= ring ? 0 : jobs.length;
     if (webOff || !jobs.length) return;
     jobs.forEach((x) => (x.t.webQueued = true));
     webQueued = jobs.length;
-    const base = done;
-    const step = (k, text) => { done = base + k; webQueued = jobs.length - k; say(text || `Searching Google for “${plan[j]}” (${k + 1} of ${jobs.length})…`); };
-    step(0, `Searching Google for “${plan[j]}” in ${jobs.length} towns…`);
-    const got = await searchGoogle(jobs.map((x) => x.q), step).catch(() => []);
-    done = base + jobs.length; webQueued = 0;
-    const blockedAt = got.findIndex((s) => s?.blocked);
-    jobs.forEach(({ t, q }, i) => {
-      const s = got[i] || null;
-      const blocked = !!s?.blocked || (blockedAt >= 0 && i > blockedAt);
+    const base = steps.web, taken = new Set();
+    const step = (k, text) => { steps.web = base + k; webQueued = jobs.length - k; say(text || `Searching Google (${k + 1} of ${jobs.length})…`); };
+    step(0, `Searching Google in ${jobs.length} towns…`);
+    const take = ({ t, q }, i, s, stopped = false) => {
+      if (taken.has(i)) return;
+      taken.add(i);
+      const blocked = !!s?.blocked || (stopped && !s);
       const org = s && !blocked && Array.isArray(s.organic) ? s.organic : [];
       const hit = biz.origin ? org.find((o) => sameDomain(o.url, biz.origin)) : null;
       // A map box on the page that couldn't be read (local: null) is unknown, not empty.
       const boxKnown = !!s && s.local !== null;
-      const box = boxKnown ? s?.local || [] : [];
+      // No map box, but the panel of one business beside the results: the one business Google picked for this search.
+      const one = boxKnown && !s?.local?.length && s?.business?.name && (s.business.rating != null || s.business.phone) ? [s.business] : [];
+      const box = boxKnown ? (s?.local?.length ? s.local : one) : [];
       const pack = box.findIndex((m) => isMe(m, biz)) + 1 || null;
       // Google's AI Overview at the top of the page: its place among the businesses it lists, or named in its text.
       const ai = s && !blocked ? s.ai : null, names = [biz.name, ...(biz.altNames || [])].filter(Boolean);
@@ -302,7 +350,9 @@ export async function scanArea({ biz, keyword, searchMaps, rate = null, maxTowns
       // results under it that can be read: the map box still counts.
       const shown = org.length || box.length || ai?.places?.length;
       const read = !!(s && !blocked && shown && (boxKnown || hit || aiAt || pack));
-      unread = read ? 0 : unread + 1;
+      // Pages that don't load at all, three in a row, mean Google (or the connection) is gone. One that loaded but
+      // couldn't be read is that page's own problem: the next ones are still searched.
+      unread = s ? 0 : unread + 1;
       if (blocked || unread >= 3) webOff = true; // no more Google this scan
       // The results down to yours (10 at least), each with why it isn't a business, if it isn't. Your place counts businesses.
       const at = org.indexOf(hit);
@@ -316,25 +366,34 @@ export async function scanArea({ biz, keyword, searchMaps, rate = null, maxTowns
       w.results.push({ q, read, rank: spot, site, gpos, pack, ai: aiAt, aiNamed, aiList: ai?.places?.length ? ai.places.map((m) => ({ n: m.name, ...(isMe(m, biz) ? { me: 1 } : {}) })) : null, count: read ? org.length : null,
         why: read ? "" : blocked ? "Google asked for a robot check" : shown ? "Google's map box couldn't be read" : s ? "Google's page couldn't be read" : "Google didn't load",
         list,
+        ...(one.length ? { one: 1 } : {}),
         box: box.map((m) => ({ n: m.name, ...(m.rating != null ? { r: m.rating } : {}), ...(isMe(m, biz) ? { me: 1 } : {}) })) });
       const r = { q, read, spot };
       if (!w.best || (read && (!w.best.read || (spot && (!w.best.spot || spot < w.best.spot))))) w.best = r;
       t.webQueued = false; t.webPasses = (t.webPasses || 0) + 1;
-      if (j >= plan.length - 1) t.webDone = true;
-    });
+      if (j >= plan.length - 1) { t.webDone = true; t.full = new Date().toISOString(); }
+    };
+    // Each result is used as it comes in (the towns fill in on screen), then whatever wasn't handed over that way.
+    const shown = () => onTowns?.(towns.filter((t) => t.web?.best?.read).map((t) => ({ label: t.label, name: t.name, rank: t.web.best.spot })));
+    const got = await searchGoogle(jobs.map((x) => x.q), step, (i, s) => { if (jobs[i] && s && !s.blocked) { take(jobs[i], i, s); shown(); } }, { first: !j && !ring }).catch(() => []);
+    steps.web = base + jobs.length; webQueued = 0;
+    const stopped = got.some((s) => s?.blocked);
+    jobs.forEach((x, i) => take(x, i, got[i] || null, stopped));
+    shown();
   };
 
   // Then Google Maps, one search per town: a second number, and who's around (the competitors). Where Google couldn't
   // read the town, Maps tries more searches (your keywords, category, services) and its best spot is the town's rank.
-  const seen = new Map();
+  const seen = new Map(), moreMaps = new Map();
+  const held = (t) => { const was = last.get(t.label); return !!(was?.src && was.read && Date.now() - Date.parse(was.kept || prev.t) < 21 * 864e5); };
   const searchTown = async (t, n, pre) => {
-    const qs = forTown(t.label, t.web?.best?.read ? 1 : tries);
+    const qs = forTown(t.label, t.web?.best?.read || (searchGoogle && held(t)) ? 1 : tries);
     const quick = !!t.web?.best?.read;
     let best = null;
     t.tried = []; t.results = [];
     for (const [j, q] of qs.entries()) {
-      const r = j === 0 && pre !== undefined ? pre : (say(`Searching Google Maps for “${q}” (town ${n} of ${towns.length}${j ? `, search ${j + 1}` : ""})…`), await searchMaps(q, { full: !quick }).catch(() => null));
-      if (!(j === 0 && pre !== undefined)) done++;
+      const r = j === 0 && pre !== undefined ? pre : moreMaps.has(q) ? moreMaps.get(q) : (say(`Searching Google Maps for “${q}” (town ${n} of ${towns.length}${j ? `, search ${j + 1}` : ""})…`), await searchMaps(q, { full: !quick }).catch(() => null));
+      if (!(j === 0 && pre !== undefined) && !moreMaps.has(q)) steps.maps++;
       const places = r?.places?.length ? r.places : r?.business ? [{ ...r.business, position: 1 }] : [];
       // Read only when places (or the one place) were really read: a list that couldn't be parsed is unknown, not 0.
       const read = !!(r && !r.blocked && (r.places?.length || r.business));
@@ -369,7 +428,7 @@ export async function scanArea({ biz, keyword, searchMaps, rate = null, maxTowns
     // Google read this town: its Google spot is the rank, Maps the second number.
     const g = t.web?.best;
     if (g?.read) {
-      t.maps = { rank: t.rank, q: t.q, read: t.read, count: t.count, results: t.results, tried: t.tried };
+      t.maps = { rank: t.rank, q: t.q, read: t.read, count: t.count, results: t.results, tried: t.tried, ...(t.mapsKept ? { kept: t.mapsKept } : {}) };
       t.src = "google";
       t.results = t.web.results;
       settleTown(t);
@@ -377,19 +436,37 @@ export async function scanArea({ biz, keyword, searchMaps, rate = null, maxTowns
     } else if (searchGoogle) t.web = { read: false, why: t.web?.results?.find((r) => r.why)?.why || "Google had stopped earlier in the scan" };
   };
   const runTowns = async (from) => {
-    const list = towns.slice(from);
-    for (let j = 0; j < plan.length; j++) await webPass(list, j);
-    // Towns Google read: their one Maps search each, all in one window.
-    const pre = new Map(), quick = searchMapsAll ? list.filter((t) => t.web?.best?.read) : [];
-    if (quick.length) {
+    const list = towns.slice(from), pre = new Map();
+    // One Maps search a town, all in a window of their own next to Google's. A town whose Maps list is under two weeks
+    // old keeps it: that list is the second number here, and changes slowly.
+    const mapsPass = async () => {
+      if (!searchMapsAll) return;
+      for (const t of list) { const had = mapsBefore(last.get(t.label), prev, forTown(t.label, 1)[0]); if (had) { t.mapsPre = true; t.mapsKept = had.kept; pre.set(t, had); } }
+      const quick = list.filter((t) => !pre.has(t));
+      if (!quick.length) return;
       quick.forEach((t) => (t.mapsQueued = true));
       mapsQueued = quick.length;
-      const base = done;
-      const step = (k, text) => { done = base + k; mapsQueued = quick.length - k; say(text || `Searching Google Maps (${k + 1} of ${quick.length})…`); };
+      const base = steps.maps;
+      const step = (k, text) => { steps.maps = base + k; mapsQueued = quick.length - k; say(webQueued ? undefined : text || `Searching Google Maps (${k + 1} of ${quick.length})…`); };
       step(0, `Searching Google Maps in ${quick.length} towns…`);
       const got = await searchMapsAll(quick.map((t) => forTown(t.label, 1)[0]), step).catch(() => []);
-      done = base + quick.length; mapsQueued = 0;
+      steps.maps = base + quick.length; mapsQueued = 0;
       quick.forEach((t, i) => { t.mapsQueued = false; t.mapsPre = true; pre.set(t, got[i] || null); });
+    };
+    await Promise.all([mapsPass(), (async () => { for (let j = 0; j < plan.length; j++) await webPass(list, j, from); })()]);
+    // Towns Google couldn't be read in: Maps' other searches, a round at a time in one window, until you're #1 there.
+    // Not where the last map has a Google reading under three weeks old: that one is kept (keepTowns), so Maps adds nothing.
+    if (searchMapsAll) for (let j = 1; j < tries; j++) {
+      const page = (t, k) => (k ? moreMaps.get(forTown(t.label, tries)[k]) : pre.get(t));
+      const top = (t) => Array.from({ length: j }, (_, k) => page(t, k)).some((p) => p?.places?.[0] && isMe(p.places[0], biz));
+      const qs = list.filter((t) => !t.web?.best?.read && !held(t) && pre.get(t)?.places?.length && !top(t)).map((t) => forTown(t.label, tries)[j]).filter(Boolean);
+      if (!qs.length) break;
+      mapsQueued = qs.length;
+      const base = steps.maps;
+      const got = await searchMapsAll(qs, (k, text) => { steps.maps = base + k; mapsQueued = qs.length - k; say(text || `Searching Google Maps (${k + 1} of ${qs.length})…`); }).catch(() => []);
+      steps.maps = base + qs.length; mapsQueued = 0;
+      qs.forEach((q, i) => moreMaps.set(q, got[i] || null));
+      if (got.some((r) => r?.blocked)) break;
     }
     for (let i = from; i < towns.length; i++) await searchTown(towns[i], i + 1, pre.has(towns[i]) ? pre.get(towns[i]) : undefined);
   };
@@ -416,16 +493,23 @@ export async function scanArea({ biz, keyword, searchMaps, rate = null, maxTowns
   }
   // The websites above you, opened once each: one that turns out not to be a business stops counting. Only results that
   // stand between you and #1 matter, the most common first.
+  searched = true;
+  const checked = {};
   if (checkSite) {
     const count = new Map();
     for (const t of towns.filter((x) => x.src)) for (const r of t.results || []) { const me = r.list?.find((x) => x.me); if (me && r.site > 1) for (const x of r.list) if (x.p < me.p && !x.x) count.set(x.w, (count.get(x.w) || 0) + 1); }
-    const hosts = [...count].sort((a, b) => b[1] - a[1]).slice(0, 40).map(([h]) => h), why = new Map();
+    // Looked at in the last month: remembered.
+    const why = new Map(), known = prev?.checked || {};
+    for (const h of count.keys()) if (known[h] && Date.now() - known[h].t < 30 * 864e5) { checked[h] = known[h]; if (known[h].x) why.set(h, known[h].x); }
+    const hosts = [...count].filter(([h]) => !checked[h]).sort((a, b) => b[1] - a[1]).slice(0, 40).map(([h]) => h);
     let k = 0;
-    const work = async () => { while (k < hosts.length) { const h = hosts[k++]; say(`Checking who above you is a real business (${k} of ${hosts.length})…`); const x = await checkSite(h, { retail: kind.retail, state }).catch(() => null); if (x) why.set(h, x); } };
-    await Promise.all([work(), work(), work(), work(), work()]);
+    const work = async () => { while (k < hosts.length) { const h = hosts[k++]; say(`Checking who above you is a real business (${k} of ${hosts.length})…`); const x = await checkSite(h, { retail: kind.retail, state }).catch(() => undefined); if (x) why.set(h, x); if (x !== undefined) checked[h] = { x: x || null, t: Date.now() }; } };
+    await Promise.all(Array.from({ length: 8 }, work));
     if (why.size) for (const t of towns.filter((x) => x.src)) { for (const r of t.results || []) for (const x of r.list || []) if (!x.me && !x.x && why.has(x.w)) x.x = why.get(x.w); settleTown(t); }
   }
-  for (const t of towns) { delete t.webDone; delete t.webQueued; delete t.webPasses; delete t.mapsDone; delete t.mapsQueued; delete t.mapsPre; }
+  // The last counties, for up to a few seconds: a missing one only leaves the county line out.
+  await Promise.race([looking, new Promise((r) => { const t = setTimeout(r, 6000); looking.then(() => clearTimeout(t)); })]);
+  for (const t of towns) for (const k of ["webDone", "webQueued", "webPasses", "mapsDone", "mapsQueued", "mapsPre", "mapsKept", "order"]) delete t[k];
   const homeCounty = towns[0]?.county;
   towns.forEach((t) => (t.otherCounty = !!(homeCounty && t.county && t.county !== homeCounty)));
 
@@ -449,9 +533,13 @@ export async function scanArea({ biz, keyword, searchMaps, rate = null, maxTowns
   }
   all.sort((a, b) => b.score - a.score);
 
-  // Rate the top competitors' websites.
+  const result = () => ({ t: new Date().toISOString(), keyword, searches: plan, biz: 1, googleStopped: !!(searchGoogle && webOff), home: { lat: home.lat, lng: home.lng, label: base, ...(homeGuessed ? { guessed: true } : {}) }, reachKm: reach, towns, competitors: all.slice(0, 20), dropped, ...(Object.keys(checked).length ? { checked } : {}) });
+  // Rate the top competitors' websites. One rated in the last two weeks keeps its score.
   if (rate) {
-    const toRate = all.filter((c) => c.origin && !sameDomain(c.origin, biz.origin || "")).slice(0, maxRated);
+    const top = all.filter((c) => c.origin && !sameDomain(c.origin, biz.origin || "")).slice(0, maxRated);
+    for (const c of top) { const was = prev?.competitors?.find((x) => x.origin === c.origin && x.scores), at = was?.ratedAt || prev?.t; if (was && Date.now() - Date.parse(at) < 14 * 864e5) Object.assign(c, { scores: was.scores, ratedAt: at }); }
+    const toRate = top.filter((c) => !c.scores);
+    if (toRate.length) await onMap?.(result());
     ratePlan = toRate.length;
     // Three at a time: each is a crawl of up to 30 pages, mostly waiting on the network.
     let next = 0;
@@ -460,13 +548,26 @@ export async function scanArea({ biz, keyword, searchMaps, rate = null, maxTowns
         const c = toRate[next++];
         say(`Rating competitors' websites (${rateDone + 1} of ${toRate.length}: ${c.name})…`);
         const r = await rate(c.origin).catch(() => null);
-        done += 3; rateDone++;
-        if (r?.scores) { c.scores = { overall: r.scores.overall, seo: r.scores.seo, aeo: r.scores.aeo, geo: r.scores.geo }; c.rated = r; }
+        steps.rate += 3; rateDone++;
+        if (r?.scores) { c.ratedAt = new Date().toISOString(); c.scores = { overall: r.scores.overall, seo: r.scores.seo, aeo: r.scores.aeo, geo: r.scores.geo }; c.rated = r; }
       }
     };
-    await Promise.all([worker(), worker(), worker()]);
+    await Promise.all(Array.from({ length: 5 }, worker));
   }
-  return { t: new Date().toISOString(), keyword, searches: plan, biz: 1, googleStopped: !!(searchGoogle && webOff), home: { lat: home.lat, lng: home.lng, label: base, ...(homeGuessed ? { guessed: true } : {}) }, reachKm: reach, towns, competitors: all.slice(0, 20), dropped };
+  return result();
+}
+
+/** A town's other searches keep last time's results for this many days (fewer where it didn't show up at all). */
+const RECHECK = 8, RECHECK_MISSING = 3;
+/** Were two maps made with the same searches? */
+export const sameSearches = (a, b) => { const key = (x) => [...(x?.searches || [x?.keyword])].map((s) => String(s).toLowerCase()).sort().join("|"); return key(a) === key(b); };
+/** A town's saved Maps list as a page read, when it was the same search and is under two weeks old. Else null. */
+function mapsBefore(was, prev, q, days = 14) {
+  const m = was?.maps, r = m?.results?.find((x) => x.q === q && x.read), at = m?.kept || was?.kept || prev?.t;
+  if (!r?.list?.length || !(Date.now() - Date.parse(at) < days * 864e5)) return null;
+  const full = new Map((prev.competitors || []).map((c) => [c.name, c]));
+  return { kept: at, places: r.list.map((p) => { const c = full.get(p.n) || {}; return { name: p.n, position: p.p, rating: p.r ?? null, reviews: p.v ?? null, website: p.w ? `https://${p.w}/` : null,
+    category: c.category || null, lat: c.lat ?? null, lng: c.lng ?? null, address: c.address || null }; }) };
 }
 
 /**
@@ -499,8 +600,7 @@ export function settleTown(t) {
 export function keepTowns(area, old, { days = 21, now = Date.now() } = {}) {
   if (!old?.towns) return area;
   upgradeArea(old);
-  const key = (a) => [...(a.searches || [a.keyword])].map((x) => String(x).toLowerCase()).sort().join("|");
-  if (key(area) !== key(old)) return area;
+  if (!sameSearches(area, old)) return area;
   const fresh = (t) => t.src && t.read && now - Date.parse(t.kept || old.t) < days * 864e5, keep = (t) => ({ ...t, kept: t.kept || old.t });
   const was = new Map(old.towns.map((t) => [t.label, t]));
   area.towns = area.towns.map((t) => (!t.src && was.get(t.label) && fresh(was.get(t.label)) ? keep(was.get(t.label)) : t));

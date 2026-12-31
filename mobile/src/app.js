@@ -34,7 +34,7 @@ import { addReading } from "./lib/track.js";
 import { OFF_PAGE } from "./lib/breakdown.js";
 import { rateSite } from "./lib/siterate.js";
 import { SB_URL } from "./lib/cloud.js";
-import { askChatGPT, cancelBrowse, canKeepRunning, getWatch, setWatch, canLiveUpdate, canScan, canSearch, canWidget, haptic, installNativeFetch, isNative, jobNotice, keepRunning, nap, keptRunning, liveApply, onBack, liveDownload, liveReady, newerBuild, notify, onNotificationTap, onShared, onWidgetTap, pinWidget, saveImage, scanQR, searchGoogle, searchMaps, setWidget, shareImage, stopAll, stopKeepRunning, weeklyReminder } from "./native.js";
+import { askChatGPT, cancelBrowse, canKeepRunning, getWatch, setWatch, canLiveUpdate, canScan, canSearch, canWidget, haptic, installNativeFetch, isNative, jobNotice, keepRunning, nap, keptRunning, liveApply, onBack, liveDownload, liveReady, newerBuild, notify, unnotify, onNotificationTap, onShared, onWidgetTap, pinWidget, saveImage, scanQR, searchGoogle, searchMaps, setWidget, shareImage, stopAll, stopKeepRunning, weeklyReminder } from "./native.js";
 import { findProspects, pitchText } from "./prospect.js";
 import { areaImage, reportImage } from "./report.js";
 import { readChat } from "./readers.js";
@@ -423,7 +423,7 @@ async function scanSite(origin, { quiet = false } = {}) {
     else { S.lookup = { origin, scan }; remember(origin, scan); }
     S.fresh = origin; // the next draw celebrates the new score once
     setTimeout(() => { if (S.fresh === origin) S.fresh = null; }, 4000);
-    if (!quiet) toast(`${hostOf(origin)} scored ${scan.scores.overall}`);
+    if (!quiet) { toast(`${hostOf(origin)} scored ${scan.scores.overall}`); if (document.hidden) notify(`${hostOf(origin)} scored ${scan.scores.overall}`, "The website scan is done. Tap to see what to fix."); }
     return scan;
   } catch (e) {
     if (!S.sites.has(origin) && !e.stopped) S.lookup = { origin, scan: null };
@@ -687,18 +687,25 @@ function scoreBoxes(p, prev = null, fresh = false) {
   return `<div class="scorebox${fresh ? " fresh" : ""}"><div class="big">${ring(p?.overall, "lg")}<span>Overall${d ? ` <i class="delta ${d > 0 ? "up" : "down"}">${d > 0 ? "+" : ""}${d}</i>` : ""}</span></div><div class="three">${[["SEO", p?.seo], ["AEO", p?.aeo], ["GEO", p?.geo]].map(([k, n]) => `<div>${ring(n)}<span>${k}</span></div>`).join("")}</div></div>`;
 }
 /** The time left on a job, from how long its steps took so far: "About 6 min left". Empty until two steps are done. */
+// Time spent waiting (a robot check you haven't solved yet) isn't work: a gap counts for 30 seconds at most.
+const pace = { t0: 0, at: 0, spent: 0 };
 function timeLeft(t0, done, total) {
+  if (pace.t0 !== t0) Object.assign(pace, { t0, at: t0, spent: 0 });
+  pace.spent += Math.min(3e4, Date.now() - pace.at); pace.at = Date.now();
   if (!total || done < 2 || done >= total) return "";
-  const min = Math.round(((Date.now() - t0) / done) * (total - done) / 60000);
+  const min = Math.round((pace.spent / done) * (total - done) / 60000);
   return min < 1 ? "Less than a minute left" : min >= 90 ? `About ${Math.round(min / 60)} h left` : `About ${min} min left`;
 }
 /** A progress bar with the time left under it (ids id + "bar" and id + "left"); filled in place by paintBar. */
-const jobBar = (id) => `<div class="jobbar" aria-hidden="true"><i id="${id}bar"></i></div><small class="jobleft" id="${id}left">Working out the time left…</small>`;
+const jobBar = (id) => `<div class="jobbar" aria-hidden="true"><i id="${id}bar"></i></div><small class="jobleft" id="${id}left">Working out the time left…</small>${/^(areaprog|fprog)$/.test(id) ? liveTowns() : ""}`;
 function paintBar(id, pct, left) {
   const bar = $(id + "bar"), l = $(id + "left");
   if (bar) bar.style.width = (pct >= 0 ? pct : 3) + "%";
   if (l) l.textContent = left || "Working out the time left…";
 }
+/** The towns an area scan has read so far, with your spot in each: it fills in while the scan runs. */
+const liveTowns = () => `<div class="livetowns" aria-hidden="true">${(S.liveTowns || []).map((t) => `<span class="${t.rank ? (t.rank <= 3 ? "s-pass" : t.rank <= 10 ? "s-part" : "s-fail") : "s-none"}">${esc(t.name)} <b>${t.rank ? "#" + t.rank : "–"}</b></span>`).join("")}</div>`;
+function paintTowns(list) { S.liveTowns = list; document.querySelectorAll(".livetowns").forEach((el) => (el.outerHTML = liveTowns())); }
 const scanBox = (title, id, text, sub = "", stop = true) => `<div class="scanbox"><span class="sweep" aria-hidden="true"></span><div><b>${title}</b><p id="${id}">${esc(text)}</p>${sub ? `<small>${sub}</small>` : ""}</div>${stop ? `<button class="stopjob linkish">Stop</button>` : ""}<i class="scanbar" aria-hidden="true"></i></div>`;
 
 // ------------------------------------------------------------------ rating a website: the scan stage
@@ -1429,7 +1436,7 @@ function openTown(o, label, back = null) {
   const webSecs = !web ? "" : `<h2 class="sec">Google Search <small>what most customers see</small></h2>` + t.results.map((r, i) => `<section class="proofq"><div class="row"><b>${i === 0 ? "Main search" : `Search ${i + 1}`}: “${esc(kw(r.q))}”</b>${badge(r, "not on page 1")}</div>
       <small class="unknowns">${!r.read ? esc(r.why || "Not read") : `${r.aiList || r.aiNamed ? `AI answer: ${r.ai ? `#${r.ai} of ${r.aiList.length} businesses it lists` : r.aiNamed ? "names you" : "doesn't name you"}. ` : ""}Your website: ${r.site ? `#${r.site} of the businesses in the results${r.gpos > r.site ? ` (Google result ${r.gpos}: ${r.gpos - r.site} above it ${r.gpos - r.site === 1 ? "isn't another business" : "aren't other businesses"})` : ""}` : r.count ? `not in the top ${r.count}` : "the results under the map box couldn't be read"}. Map box: ${r.pack ? `#${r.pack} of ${r.box.length}` : r.box?.length ? "not in it" : "Google showed none"}.`} <a href="${g(r.q)}" target="_blank" rel="noopener">Check on Google</a></small>
       ${r.aiList?.length ? `<p class="unknowns">AI answer (top of the page):</p><ol class="proof">${r.aiList.map((p) => `<li class="${p.me ? "me" : ""}"><b>${esc(p.n)}</b>${p.me ? " <i>you</i>" : ""}</li>`).join("")}</ol>` : ""}
-      ${r.box?.length ? `<p class="unknowns">Map box:</p><ol class="proof">${r.box.map((p) => `<li class="${p.me ? "me" : ""}"><b>${esc(p.n)}</b>${p.me ? " <i>you</i>" : ""}${p.r != null ? `<small>${p.r}★</small>` : ""}</li>`).join("")}</ol>` : ""}
+      ${r.box?.length ? `<p class="unknowns">${r.one ? "The one business Google shows beside the results:" : "Map box:"}</p><ol class="proof">${r.box.map((p) => `<li class="${p.me ? "me" : ""}"><b>${esc(p.n)}</b>${p.me ? " <i>you</i>" : ""}${p.r != null ? `<small>${p.r}★</small>` : ""}</li>`).join("")}</ol>` : ""}
       ${r.list?.length ? `<p class="unknowns">Results:</p><ol class="proof">${r.list.map((p) => `<li class="${p.me ? "me" : p.x ? "notbiz" : ""}" value="${p.p}"><b>${esc(p.n || p.w)}</b>${p.me ? " <i>you</i>" : ""}<small>${esc(p.w || "")}${p.x ? ` · ${esc(p.x)}, not counted` : ""}</small></li>`).join("")}</ol>` : ""}</section>`).join("")
     + `<h2 class="sec">Google Maps <small>${t.maps?.read ? (t.maps.rank ? `#${t.maps.rank}` : `not in the first ${t.maps.count}`) : "not read"}</small></h2>`;
   const verdict = web ? (!t.read ? "Google couldn't be read here, so this town is unknown, not a miss."
@@ -1482,33 +1489,87 @@ async function areaScanRun(o, biz, keyword, job, progress, searches = null, conf
   const s = S.sites.get(o), full = { ...bizInfo(o), ...biz };
   // The towns it already shows up for: its Search Console searches and the towns its pages name.
   const evidence = { gsc: S.data.get("gsc:" + o) || null, places: full.areas || [] };
-  const res = await stoppable(scanArea({ biz: full, keyword, also: s?.keywords || [], searches, evidence, only, wanted: townsToCheck(S.data.get("best:" + o)), onProgress: progress,
-    checkSite: job.guard((h, x) => checkBusiness(h, x)),
-    searchMaps: job.guard((q, x = {}) => searchMaps(q, readGoogle, progress, null, { list: x.full !== false })),
-    // The towns Google read: one quick Maps search each, all in one window.
-    searchMapsAll: job.guard(async (qs, step) => { let k = 0; return searchMaps(qs, readGoogle, (x) => step(Math.min(k++, qs.length - 1), x), null, { quick: true, list: 20 }); }),
-    // All towns' Google searches in one window; step(k, text) moves the progress bar with each one.
-    searchGoogle: job.guard(async (qs, step) => { let k = 0; const got = await searchGoogle(qs, readGoogle, (x) => step(Math.min(k++, qs.length - 1), x), null, { quick: true });
-      return qs.map((q) => got.find((g) => g.q === q)?.serp || null); }),
-    rate: only ? null : job.guard((x) => rateSite(x + "/")), maxRated: 10 }), job);
   const old = S.data.get("area:" + o), readOf = (a) => (a?.towns || []).filter((t) => t.read !== false && (t.read || t.rank)).length;
+  // Pages already read by a scan that was cut short (Android closed the app, the phone restarted) aren't asked for again.
+  const have = await partGet(o);
+  const through = (kind, qs, step, search) => {
+    const rest = qs.filter((q) => !have.has(kind + q)), at = qs.length - rest.length;
+    if (at) step(at);
+    if (!rest.length) return Promise.resolve([]);
+    let k = 0;
+    return search(rest, (x) => step(at + Math.min(k++, rest.length - 1), x), (i, v) => { have.set(kind + rest[i], v); partPut(o, kind, rest[i], v); });
+  };
+  const needsYou = () => notify("Google wants a quick check", `Open the app and solve it: ${s?.name || hostOf(o)}'s area scan is waiting, and carries on from where it is.`, 7005);
+  if (!only) localStorage.setItem("sgm.areaScan", JSON.stringify({ o, keyword, searches, confirmed, t: Date.now() }));
+  paintTowns([]);
+  // The finished map is kept as soon as the towns are in; the competitors' ratings are added when they're done.
+  const keep = async (res) => {
+    // Google asked for a robot check: a scan that read nothing, or far less than the last one, never replaces it.
+    if (!readOf(res) || (readOf(old) >= 4 && readOf(res) < readOf(old) / 2))
+      throw new Error(`Google couldn't be read in ${readOf(res) ? "most" : "any"} of the towns (it asked for a robot check, or the connection dropped).${old ? " Your last map is kept." : ""} Try again in an hour or so.`);
+    S.areaScans = new Map(res.competitors.filter((c) => c.rated).map((c) => [c.origin, c.rated]));
+    res.competitors = res.competitors.map(({ rated, ...c }) => c);
+    if (old) { keepTowns(res, old); res.was = keepWas(old, areaMark(old)); }
+    if (confirmed) res.confirmed = true; // the searches were checked in the scan form: a rescan keeps them
+    S.data.set("area:" + o, res);
+    await putData(["area:" + o]);
+    updateWidget();
+    return res;
+  };
+  let res;
+  try {
+    res = await stoppable(scanArea({ biz: full, keyword, also: s?.keywords || [], searches, evidence, only, wanted: townsToCheck(S.data.get("best:" + o)), onProgress: progress, prev: old || null,
+      onTowns: paintTowns, onMap: only ? null : async (part) => { if (job.alive()) { await keep({ ...part, towns: structuredClone(part.towns) }).catch(() => {}); if ($("sheet").hidden) { lastScreen = null; render(); } } },
+      checkSite: job.guard((h, x) => checkBusiness(h, x)),
+      searchMaps: job.guard((q, x = {}) => searchMaps(q, readGoogle, progress, null, { list: x.full !== false, needsYou })),
+      // One quick Maps search a town, all in one window.
+      searchMapsAll: job.guard(async (qs, step) => { const got = await through("m|", qs, step, (rest, say, done) => searchMaps(rest, readGoogle, say, null, { quick: true, list: 20, onResult: done, needsYou })); return got && qs.map((q) => have.get("m|" + q) || null); }),
+      // All towns' Google searches share two windows; step(k, text) moves the progress bar with each one, and each page
+      // is handed over as it's read.
+      // A robot check on the first round waits for you to solve it. Later rounds only refine towns already read, so there
+      // the scan ends its searches and finishes the map.
+      searchGoogle: job.guard(async (qs, step, onPage, { first = true } = {}) => {
+        qs.forEach((q, i) => have.has("g|" + q) && onPage?.(i, have.get("g|" + q)));
+        const got = await through("g|", qs, step, (rest, say, done) => searchGoogle(rest, readGoogle, say, null, { quick: true, needsYou, wait: first, onResult: (i, v) => { done(i, v); onPage?.(qs.indexOf(rest[i]), v); } }));
+        return qs.map((q) => have.get("g|" + q) || got.find((g) => g.q === q)?.serp || null); }),
+      rate: only ? null : job.guard((x) => rateSite(x + "/")), maxRated: 10 }), job);
+  } catch (e) {
+    localStorage.removeItem("sgm.areaScan");
+    if (e?.stopped) await partClear(o);
+    throw e;
+  } finally { S.liveTowns = null; unnotify(7005); }
+  localStorage.removeItem("sgm.areaScan");
+  await partClear(o);
   if (only) {
     if (!res.towns.some((t) => !t.home && t.read)) throw new Error("Google couldn't be read in any of the towns (it asked for a robot check, or the connection dropped). Your map is kept. Try again in an hour or so.");
     S.data.set("area:" + o, mergeTowns(old, res));
     await putData(["area:" + o]);
     return res;
   }
-  // Google asked for a robot check: a scan that read nothing, or far less than the last one, never replaces it.
-  if (!readOf(res) || (readOf(old) >= 4 && readOf(res) < readOf(old) / 2))
-    throw new Error(`Google couldn't be read in ${readOf(res) ? "most" : "any"} of the towns (it asked for a robot check, or the connection dropped).${old ? " Your last map is kept." : ""} Try again in an hour or so.`);
-  S.areaScans = new Map(res.competitors.filter((c) => c.rated).map((c) => [c.origin, c.rated]));
-  res.competitors.forEach((c) => delete c.rated);
-  if (old) { keepTowns(res, old); res.was = keepWas(old, areaMark(old)); }
-  if (confirmed) res.confirmed = true; // the searches were checked in the scan form: a rescan keeps them
-  S.data.set("area:" + o, res);
-  await putData(["area:" + o]);
-  updateWidget();
-  return res;
+  return keep(res);
+}
+// The Google and Maps pages of a scan that's running, kept on this phone only until it finishes (or for 6 hours).
+const PART_HOURS = 6;
+const partRange = (o) => IDBKeyRange.bound(`part|${o}|`, `part|${o}|\uffff`);
+const partPut = (o, kind, q, v) => setK(`part|${o}|${kind}${q}`, { t: Date.now(), v }).catch(() => {});
+const partClear = (o) => idb("readwrite", (st) => st.delete(partRange(o))).catch(() => {});
+async function partGet(o) {
+  const out = new Map(), n = `part|${o}|`.length;
+  try {
+    const keys = await idb("readonly", (st) => st.getAllKeys(partRange(o))), vals = await idb("readonly", (st) => st.getAll(partRange(o)));
+    keys.forEach((k, i) => { if (Date.now() - vals[i].t < PART_HOURS * 36e5) out.set(k.slice(n), vals[i].v); });
+  } catch {}
+  return out;
+}
+/** An area scan Android cut short (the app was swiped away or closed): carry on with it. Returns true if there is one. */
+function resumeArea() {
+  let was = null;
+  try { was = JSON.parse(localStorage.getItem("sgm.areaScan") || "null"); } catch {}
+  if (!was || S.job || !canSearch()) return false;
+  if (!S.sites.has(was.o) || Date.now() - was.t > PART_HOURS * 36e5) { localStorage.removeItem("sgm.areaScan"); partClear(was.o); return false; }
+  toast(`Carrying on with ${S.sites.get(was.o).name}'s area scan`);
+  runArea(was.o, was);
+  return true;
 }
 
 // ------------------------------------------------------------------ after an update that changes the results
@@ -1543,13 +1604,19 @@ async function fillBiz(o, b, job = null) {
 async function autoArea(o) {
   const s = S.sites.get(o);
   if (!s || !canSearch() || S.job || S.data.get("area:" + o) || !["mine", "client"].includes(s.role)) return;
+  await runArea(o);
+}
+/** Make a business's area map in the background of the app. was: a scan that was cut short, with its searches. */
+async function runArea(o, was = null) {
+  const s = S.sites.get(o);
   S.areaRunning = o; S.areaText = "Working out where it is…"; render();
   await keepRunning(`Scanning ${s.name}'s area`, "Finds its towns and searches Google in each. This goes away when it's done.");
   let ok = false;
   try {
     await withBrowser(`The area scan of ${s.name}`, async (job) => {
       const t0 = Date.now();
-      await refreshArea(s, job, (t, p) => { S.areaText = t; const el = $("areaprog"); if (el) el.textContent = t; const pct = p?.total ? Math.min(99, (100 * p.done) / p.total) : -1, left = p ? timeLeft(t0, p.done, p.total) : ""; paintBar("areaprog", pct, left); jobNotice({ text: t, pct, left }); });
+      const progress = (t, p) => { S.areaText = t; const el = $("areaprog"); if (el) el.textContent = t; const pct = p?.total ? Math.min(99, (100 * p.done) / p.total) : -1, left = p ? timeLeft(t0, p.done, p.total) : ""; paintBar("areaprog", pct, left); jobNotice({ text: t, pct, left }); };
+      await (was ? areaScanRun(o, bizInfo(o), was.keyword, job, progress, was.searches, was.confirmed) : refreshArea(s, job, progress));
       ok = true;
     });
     if (ok) { const line = areaSummary(S.data.get("area:" + o)).headline; toast(`Area scan done: ${line}`); notify(`${s.name}'s area map is ready`, `${line}.`); }
@@ -1663,7 +1730,7 @@ function findCompetitors(o) {
       const biz = { ...readBiz(o, "f"), areas: $("fareas").value.split(/[,;]/).map((x) => x.trim()).filter(Boolean) }, keyword = $("fkw").value.trim() || biz.category;
       const searches = [keyword, ...$("fkw2").value.split(",").map((x) => x.trim()).filter(Boolean)].slice(0, 3);
       await saveBizInfo(o, biz);
-      box.innerHTML = `<div class="sheethead"><h2 id="sheettitle" class="q">Scanning the area…</h2><button class="stopjob linkish">Stop</button></div>${scanBox("Searching Google town by town", "fprog", "Starting…", "The towns you serve and the biggest towns around you (more if you show up at the edge). Google Search first (your searches in every town, until you're #1 there), then one Google Maps search a town (more where Google couldn't be read), then rates the top competitors' websites. Keeps going with the screen off or the app closed: the notification shows how far along it is, and the results are saved with the site.", false)}${jobBar("fprog")}`;
+      box.innerHTML = `<div class="sheethead"><h2 id="sheettitle" class="q">Scanning the area…</h2><button class="stopjob linkish">Stop</button></div>${scanBox("Searching Google town by town", "fprog", "Starting…", "The towns you serve and the biggest towns around you. Google and Google Maps are read side by side, and each town shows up below as it's read. Keeps going with the app closed or the screen off.", false)}${jobBar("fprog")}`;
       const t0 = Date.now();
       let lastP = null;
       const progress = (t, p = lastP) => {
@@ -1680,10 +1747,12 @@ function findCompetitors(o) {
         await withBrowser(`The area scan of ${biz.name}`, async (job) => {
           const res = await areaScanRun(o, biz, keyword, job, progress, searches, true);
           ok = true;
+          if (document.hidden) notify(`${biz.name}'s area map is ready`, `${areaSummary(res).headline}.`);
           // Closed meanwhile: the results wait in the site's Competitors section.
           if (mine()) areaPicker(o, res, me); else toast(`Area scan done: ${areaSummary(res).headline}. Pick competitors in ${s.name}'s Competitors.`);
         });
       } catch (err) {
+        if (!err.stopped && document.hidden) notify(`${biz.name}'s area scan didn't finish`, String(err.message || err));
         if (err.stopped) { if (mine()) close(); toast("Stopped"); }
         else if (mine()) { box.innerHTML = `<div class="sheethead"><h2 id="sheettitle" class="q">Couldn't scan the area</h2><button id="fclose" class="linkish">Close</button></div><p class="lede">${esc(err.message || err)}</p>`; $("fclose").onclick = close; }
         else fail(err);
@@ -2394,7 +2463,8 @@ async function start() {
   if (!S.ready) { S.ready = true; liveReady(); }
   updateWidget();
   await pull({ quiet: false });
-  weeklyCheck({ fromReminder: !!S.weeklyTap }); S.weeklyTap = false;
+  // A scan that was cut short goes first; the weekly check comes the next time.
+  if (!resumeArea()) { weeklyCheck({ fromReminder: !!S.weeklyTap }); S.weeklyTap = false; }
   S.gscEmail = await gsc.email().catch(() => null);
   refreshAll();
   // While the app is open: every 20 seconds, and whenever it comes back to the front.

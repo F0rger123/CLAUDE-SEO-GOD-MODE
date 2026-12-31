@@ -226,13 +226,23 @@ const serpHtml = `<!doctype html><html><head><title>roof repair york pa - Google
 <div class="VkpGBb"><div role="heading">Summit Ridge Roofing</div><span role="img" aria-label="Rated 4.9 out of 5,"></span> (212) · Roofing contractor</div>
 <div class="VkpGBb"><div role="heading">Keystone Roofers</div><span role="img" aria-label="Rated 4.6 out of 5,"></span> (87) · Roofing contractor</div>
 </div>
-<div id="rhs"><div data-attrid="title">Hi Roofing</div><div data-attrid="subtitle">Roofing contractor</div>
+<div id="rhs"><h1 style="display:none">Thanks for sharing!</h1><div id="lu_map" data-local-attribute="d3bn"></div><div data-attrid="title">Hi Roofing</div><div data-attrid="subtitle">Roofing contractor</div>
  <span role="img" aria-label="Rated 3.9 out of 5"></span><span>14 Google reviews</span>
  <div data-attrid="kc:/location/location:address">Address: 1 Main St, York, PA</div><div data-attrid="kc:/collection/knowledge_panels/has_phone:phone">Phone: (717) 555-0100</div>
  <a href="${badBase}/">Website</a><a href="#">Claim this business</a></div>
 <div id="botstuff"><a href="/search?q=roof+repair+cost">roof repair cost</a><a href="/search?q=emergency+roof+repair">emergency roof repair</a></div>
 </body></html>`;
-await ctx.route("https://www.google.com/search*", (route) => route.fulfill({ status: 200, contentType: "text/html", body: serpHtml }));
+await ctx.route("https://www.google.com/search*", (route) => route.fulfill({ status: 200, contentType: "text/html", body: route.request().url().includes("nobox") ? serpHtml.replace(/<div class="VkpGBb">.*\n/g, "") : serpHtml }));
+// One business's panel beside the results has a map too: that's no map box (an empty list, not "couldn't be read"), and
+// its name is its title, not one of its hidden messages.
+{
+  const g = await ctx.newPage(), src = fs.readFileSync(path.join(here, "..", "lib", "google.js"), "utf8").replace(/^export /gm, "");
+  const readAt = async (u) => { await g.goto(u); return g.evaluate(`(() => { ${src}\nreturn readGoogle(); })()`); };
+  const none = await readAt("https://www.google.com/search?q=nobox"), box = await readAt("https://www.google.com/search?q=roofers");
+  assert.deepEqual(none.local, []); assert.equal(none.business.name, "Hi Roofing"); assert.equal(none.organic.length, 4);
+  assert.equal(box.local.length, 2);
+  await g.close();
+}
 // Address lookups and map tiles, as OpenStreetMap would answer (the business audit's map).
 await ctx.route("https://nominatim.openstreetmap.org/**", (r) => r.fulfill({ status: 200, headers: { "access-control-allow-origin": "*", "content-type": "application/json" },
   body: JSON.stringify([{ lat: "39.96", lon: "-76.73", display_name: "York, Pennsylvania" }]) }));
@@ -843,8 +853,10 @@ const areaText = await phone.$eval("#sheet", (e) => e.textContent);
 assert.match(areaText, /2 competitors around you.*Summit Roofers.*Penn Roof Pros/s, areaText.slice(0, 300));
 assert.match(areaText, /You show up in \d+ of \d+ towns/);
 // Keystone Ridge is tracked already, so it isn't offered again; its website was still rated, and the scan was saved.
-for (let i = 0; i < 50 && !sb.tables.data.some((r) => r.key === "area:" + badBase); i++) await phone.waitForTimeout(200);
-const areaRow = sb.tables.data.find((r) => r.key === "area:" + badBase), areaVal = typeof areaRow?.value === "string" ? JSON.parse(areaRow.value) : areaRow?.value;
+// (The map is saved once without the ratings, as soon as the towns are in, then again with them.)
+const areaSaved = () => { const v = sb.tables.data.find((r) => r.key === "area:" + badBase)?.value; return typeof v === "string" ? JSON.parse(v) : v; };
+for (let i = 0; i < 50 && !areaSaved()?.competitors?.some((c) => c.scores); i++) await phone.waitForTimeout(200);
+const areaVal = areaSaved();
 assert.equal(typeof areaVal?.competitors?.find((c) => c.name === "Keystone Ridge Roofing")?.scores?.overall, "number", "competitor rated and saved");
 assert.match(areaText, /Valley Electric: an electrician, not the same line of work/);
 await phone.click("#fmap");

@@ -107,6 +107,8 @@ Install in four clicks: download the zip and unzip it, open `chrome://extensions
   <img src="assets/mobile-quickadd.png" alt="Android app: Quick add a competitor" width="200">
 </p>
 
+**Scans keep going without you.** An area scan of 14 towns shows its map in about 2 minutes and keeps going with the app in the background or the screen off. Each town appears as it is read, and a notification tells you when it is done, or when Google wants a robot check that only you can solve.
+
 ```mermaid
 flowchart LR
   A["Chrome extension<br/>rates sites, checks Google"] <-->|"sites, scores, positions"| C[("Your private online copy")]
