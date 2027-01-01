@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.20.1 (2026-12-31)
+
+- **Fixed**: a sync finishing in the background could take away the "Sign out?" or "Stop tracking?" question before you answered it.
+
 ## 2.20.0 (2026-12-31): Prospect mode is a whole sales pipeline
 
 - **Today**: who to follow up with, then the best new businesses, up to a daily number you pick. It's on the home screen too.

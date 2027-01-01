@@ -208,7 +208,7 @@ async function pull({ quiet = true } = {}) {
     S.lastSync = Date.now(); S.error = null;
     await saveCache();
     if (news) updateWidget();
-    if (news || !quiet) quiet ? softRender() : render();
+    if (news || !quiet) quiet || asking() ? softRender() : render();
   } catch (e) {
     S.error = e.notReady ? "notready" : e.paused ? "paused" : String(e.message || e);
     if (e.paused) S.pausedAt = Date.now();
@@ -2393,16 +2393,19 @@ function restore(k) {
   if (k.tab) v.querySelector(`[data-batab="${k.tab}"][aria-selected="false"]`)?.click(); // the part of the audit you were reading
   if (k.tab || Math.abs(scrollY - k.y) > 2) scrollTo(0, k.y);
 }
-/** A redraw nobody asked for (sync, a lookup finishing): waits while you're typing in a field, until you leave it. */
+/** Is a yes-or-no question open on this screen ("Sign out?")? A redraw would take it away before you answer. */
+const asking = () => !!document.querySelector("#view .confirm:not([data-answered])");
+document.addEventListener("click", (e) => { const q = e.target.closest?.("#view .confirm button")?.closest(".confirm"); if (q) q.dataset.answered = "1"; }, true);
+/** A redraw nobody asked for (sync, a lookup finishing): waits while you're typing in a field or answering a question. */
 function softRender() {
   const a = document.activeElement;
-  if (a?.matches?.("input, textarea, select") && a.closest("#view, .sheetbox")) { S.redrawLater = true; return; }
+  if (a?.matches?.("input, textarea, select") && a.closest("#view, .sheetbox") || asking()) { S.redrawLater = true; return; }
   render();
 }
 document.addEventListener("input", (e) => e.target.matches?.("#view input, #view textarea") && (e.target.dataset.typed = "1"));
 // A form that was sent starts fresh on the next redraw.
 document.addEventListener("submit", (e) => e.target.querySelectorAll?.("[data-typed]").forEach((i) => delete i.dataset.typed), true);
-document.addEventListener("focusout", () => setTimeout(() => { if (S.redrawLater && !document.activeElement?.matches?.("input, textarea, select")) render(); }, 50));
+document.addEventListener("focusout", () => setTimeout(() => { if (S.redrawLater && !asking() && !document.activeElement?.matches?.("input, textarea, select")) render(); }, 50));
 
 // The opening: the launch screen's mark (same size, same place) gives a beat, turns and flies into the header logo
 // while the black lifts off the app. Starts only once the app is drawn, so it's always seen.
