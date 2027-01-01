@@ -435,6 +435,23 @@ export async function weeklyReminder(on, { weekday = 2, hour = 9 } = {}) {
     return true;
   } catch { return false; }
 }
+/** May the app show notifications? Asks once if that isn't decided yet. */
+export async function canRemind() {
+  if (!has("LocalNotifications")) return false;
+  try {
+    const p = await cap.nativePromise("LocalNotifications", "checkPermissions");
+    return p?.display === "granted" || (await cap.nativePromise("LocalNotifications", "requestPermissions"))?.display === "granted";
+  } catch { return false; }
+}
+/** Prospect follow-ups: one reminder at 9:00 on each day that has any ([{ day: "YYYY-MM-DD", body }]). Replaces the ones set before. */
+export async function followUpReminders(days) {
+  if (!has("LocalNotifications")) return;
+  const ids = Array.from({ length: 15 }, (_, i) => ({ id: 7100 + i }));
+  await cap.nativePromise("LocalNotifications", "cancel", { notifications: ids }).catch(() => {});
+  const list = days.slice(0, ids.length).map((d, i) => ({ id: 7100 + i, title: "Prospects", body: d.body, smallIcon: "ic_stat_sgm", isExactNotification: false, extra: { prospects: true },
+    schedule: { at: new Date(d.day + "T09:00:00").toISOString(), allowWhileIdle: true } })).filter((n) => Date.parse(n.schedule.at) > Date.now());
+  if (list.length) await cap.nativePromise("LocalNotifications", "schedule", { notifications: list });
+}
 /** fn() runs when a weekly-check notification is tapped. */
 export function onNotificationTap(fn) {
   if (has("LocalNotifications")) cap.addListener("LocalNotifications", "localNotificationActionPerformed", (e) => fn(e?.notification?.extra || {}));

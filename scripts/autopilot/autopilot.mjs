@@ -66,7 +66,7 @@ async function sync() {
     if (sites.length) s.cursor.sites = sites.at(-1).updated_at;
     if (data.length) s.cursor.data = data.at(-1).updated_at;
     write("sync.json", s, true); return { ...s, linked: true };
-  } catch (e) { return { ...s, linked: true, error: String(e.message || e) }; }
+  } catch (e) { return { ...s, linked: true, offline: !!e.offline, error: String(e.message || e) }; }
 }
 const book = read("clients.json", {}), keep = () => write("clients.json", book);
 /** The address both sides use: the app may track www. or http where the chat typed the short one. */
@@ -128,6 +128,8 @@ const run = {
     if (!c) die("That isn't a sync code. It looks like XXXX-XXXX-XXXX-XXXX-XXXX.");
     rmSync(file("sync.json"), { force: true }); await cloud.use(c);
     const s = await sync(), n = Object.keys(s.sites).length;
+    // Nobody answered: that says nothing about the code, so it's kept and the next run links by itself.
+    if (s.offline) return console.log(`Code saved on this computer, not checked yet. ${s.error}\nLinking finishes by itself the next time Autopilot runs and the database answers. To undo: autopilot.mjs link --forget`);
     if (s.error || !n) { await cloud.signOut(); die(s.error ? `Couldn't connect: ${s.error}` : "That code has no websites saved under it. Check it, and that sync is on in the app."); }
     for (const o of Object.keys(book)) await save(await load(o));
     console.log(`Linked. ${n} websites found.`);

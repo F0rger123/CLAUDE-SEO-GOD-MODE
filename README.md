@@ -98,6 +98,7 @@ Install in four clicks: download the zip and unzip it, open `chrome://extensions
 <p align="center">
   <img src="assets/mobile-rate.png" alt="Android app: rating a website on the phone" width="200">
   <img src="assets/mobile-sites.png" alt="Android app: home screen with the search on top, tools and next moves" width="200">
+  <img src="assets/mobile-prospects.png" alt="Android app: Prospect tab with who to contact today, a fit score and what each business needs" width="200">
   <img src="assets/mobile-autopilot.png" alt="Android app: business grade, goals and what Autopilot did last" width="200">
   <img src="assets/mobile-areas.png" alt="Android app: best areas to win, by home value" width="200">
   <img src="assets/mobile-map.png" alt="Android app: competitor map coloured by score" width="200">
@@ -117,6 +118,15 @@ flowchart LR
 ```
 
 **Install it:** on your phone, tap the button above (or open the [android-app release](https://github.com/F0rger123/CLAUDE-SEO-GOD-MODE/releases/tag/android-app)), open **SEO-God-Mode.apk**, and allow your browser to install apps if Android asks. That's all you need. To add a computer later, press **Account › Connect your computer** in the app and follow its 3 steps (the extension's **Settings › Pair your phone** shows the same steps from the other side): the extension shows a QR code and the app scans it. The sites already on both come along. No account needed. An account is optional: **Sign in or create account** (a username and password, no email, in the app or the extension) remembers your code, so you sign in on a new device instead of typing it, and you can use the app on its own without a computer. Installed once, the app offers each new version itself.
+
+### 🤝 Find clients and keep up with them
+
+Pick the trades you want, a town and how far you travel. The Prospect tab finds businesses on Google Maps, checks their websites and keeps the ones you can help. Each gets a fit score, what to offer, and a message with your name on it. You send it yourself, and the next follow-up is set for you.
+
+```mermaid
+flowchart LR
+  A["Pick trades and towns"] --> B["It searches Google Maps"] --> C["Checks each website"] --> D["Today's list,<br/>strongest first"] --> E["You send the message"] --> F["Reminds you to follow up"] --> G["They become a client"]
+```
 
 ### 🏡 The best areas to win, and a prompt for each
 

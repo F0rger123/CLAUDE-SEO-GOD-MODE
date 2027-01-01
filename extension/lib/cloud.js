@@ -47,12 +47,21 @@ export function serverError(res, j, what) {
   return new Error(j.message || `${what} (${res.status})`);
 }
 
+/** fetch, with "nobody answered" as plain words instead of "fetch failed". offline: the address couldn't be reached at all. */
+async function reach(url, opts) {
+  try { return await fetch(url, opts); } catch (e) {
+    const online = globalThis.navigator?.onLine !== false;
+    throw Object.assign(new Error(online ? "The online database didn't answer. If your internet works, its host has probably paused it. Everything stays saved on this device."
+      : "This device is offline. Everything stays saved on it."), { offline: true, cause: e });
+  }
+}
+
 /** store: { load(): {code, user?}|null, save({code, user?}|null) }. Read from the store on every call, never cached. */
 export function makeCloud(store) {
   async function rpc(fn, args) {
     const s = await store.load();
     if (!s?.code) throw Object.assign(new Error("Sync is off"), { signedOut: true });
-    const res = await fetch(`${SB_URL}/rest/v1/rpc/${fn}`, { method: "POST", body: JSON.stringify({ p_code: s.code, ...args }),
+    const res = await reach(`${SB_URL}/rest/v1/rpc/${fn}`, { method: "POST", body: JSON.stringify({ p_code: s.code, ...args }),
       headers: { apikey: SB_KEY, "content-type": "application/json" } });
     if (!res.ok) { const j = await res.json().catch(() => ({})); throw serverError(res, j, "Sync failed"); }
     return res.status === 204 ? null : res.json().catch(() => null);
@@ -79,7 +88,7 @@ export function makeCloud(store) {
     if (!/^[a-z0-9._@-]{3,60}$/.test(user)) throw new Error("Pick a username of 3 to 60 letters, numbers, dots, dashes or underscores.");
     if (String(password || "").length < 8) throw new Error("Use a password of at least 8 characters.");
     const before = (await store.load())?.code || null;
-    const res = await fetch(`${SB_URL}/rest/v1/rpc/sgm_account`, { method: "POST",
+    const res = await reach(`${SB_URL}/rest/v1/rpc/sgm_account`, { method: "POST",
       body: JSON.stringify({ p_name: user, p_password: password, p_create: kind === "signup", p_code: kind === "signup" ? before || newCode() : null }),
       headers: { apikey: SB_KEY, "content-type": "application/json" } });
     const j = await res.json().catch(() => ({}));

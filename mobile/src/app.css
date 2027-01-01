@@ -322,6 +322,53 @@ button.copied { background: var(--pass); border-color: var(--pass); color: #fff;
 .pwhy { display: flex; flex-wrap: wrap; gap: 6px; }
 .pwhy span { padding: 3px 9px; border-radius: 99px; font-size: 12px; background: var(--wash); }
 .prow .btns { margin: 0; }
+/* Prospect pipeline: a list you work down, so the number that ranks it is the loudest thing on each row */
+.ltop { margin: 2px 0 18px; }
+.ltop h1 { font: 800 27px/1.1 var(--display); letter-spacing: -.03em; margin: 0 0 6px; text-wrap: balance; }
+.ltop p { margin: 0; color: var(--muted); font-size: 14px; }
+.lgoal { display: flex; align-items: center; gap: 5px; margin-top: 12px; font-size: 12.5px; color: var(--muted); }
+.lgoal i { flex: 1; max-width: 26px; height: 7px; border-radius: 99px; background: var(--wash); }
+.lgoal i.on { background: var(--pass); }
+.lgoal span { margin-left: 6px; white-space: nowrap; }
+.lopen { display: grid; gap: 8px; width: 100%; padding: 0; border: 0; border-radius: 0; background: transparent; text-align: left; font-weight: 500; }
+.lopen .phead > span:first-child { min-width: 0; }
+.lfit { flex: none; display: grid; justify-items: end; }
+.lfit b { font: 800 24px/1 var(--display); letter-spacing: -.03em; }
+.lfit[data-fit="Strong"] b { color: var(--pass); }
+.lfit[data-fit="Maybe"] b { color: var(--muted); }
+.pwhy .lstage { background: var(--ink); color: var(--paper); font-weight: 650; }
+.pwhy .lwarn { background: color-mix(in srgb, var(--fail) 14%, transparent); color: var(--fail); font-weight: 650; }
+.lwarnbox { margin: 0 0 12px; padding: 10px 14px; border-radius: var(--r-lg); background: color-mix(in srgb, var(--fail) 10%, transparent); font-size: 13.5px; }
+.prow.lead .btns button, .prow.lead .btns .btn { min-height: 44px; }
+.prow.lead .btns .primary { flex: 1; }
+.prow > small { color: var(--muted); font-size: 13px; }
+.lfilters { display: flex; gap: 6px; overflow-x: auto; margin: 10px -16px 14px; padding: 0 16px; scrollbar-width: none; }
+.lfilters button { flex: none; min-height: 40px; }
+.lfilters button[aria-pressed="true"] { background: var(--ink); border-color: var(--ink); color: var(--paper); }
+.lfilters small { opacity: .7; }
+.lh { font: 750 15px/1.3 var(--display); margin: 20px 0 8px; }
+.loffers, .lhist { list-style: none; margin: 0; padding: 0; }
+.loffers li { display: grid; gap: 1px; padding: 9px 0; border-top: 1px solid var(--rule); }
+.loffers li:first-child { border-top: 0; padding-top: 0; }
+.loffers b { font: 700 14px/1.35 var(--display); }
+.loffers span { color: var(--muted); font-size: 13px; }
+.lhist li, .lpast > div { display: flex; justify-content: space-between; gap: 12px; padding: 8px 0; border-top: 1px solid var(--rule); font-size: 13.5px; }
+.lhist small, .lpast small { color: var(--muted); text-align: right; }
+.lpast { gap: 0; }
+#lq { width: 100%; }
+.sheethead:has(#lclose) { gap: 14px; }
+.sheethead:has(#lclose) h2 { min-width: 0; overflow-wrap: anywhere; }
+.list.plist:has(> .lead) { border: 0; background: none; border-radius: 0; overflow: visible; }
+textarea.search { width: 100%; resize: vertical; font-size: 15px; line-height: 1.5; }
+.lpick { display: flex; flex-wrap: wrap; gap: 8px; }
+.lpick input { position: absolute; opacity: 0; width: 1px; height: 1px; }
+.lpick label { position: relative; }
+.lpick span { display: inline-flex; align-items: center; min-height: 42px; padding: 0 14px; border: 1px solid var(--rule-2); border-radius: 99px; font-size: 13.5px; font-weight: 600; transition: background .15s, color .15s; }
+.lpick input:checked + span { background: var(--ink); border-color: var(--ink); color: var(--paper); }
+.lpick input:focus-visible + span { outline: 2px solid var(--ink); outline-offset: 2px; }
+.lhome { display: flex; justify-content: space-between; align-items: center; width: 100%; margin: 0 0 18px; padding: 14px 16px; border-radius: var(--r-lg); text-align: left; font-weight: 500; }
+.lhome b { display: block; font: 750 15.5px/1.3 var(--display); }
+.lhome small { color: var(--muted); font-size: 13px; }
 #view.enter .plist > * { animation: rise .38s var(--ease) both; animation-delay: calc(120ms + var(--j, 0) * 45ms); }
 
 /* Reduced motion: nothing moves at all (spinners and the scan beam stand still). */

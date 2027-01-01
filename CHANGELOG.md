@@ -1,5 +1,18 @@
 # Changelog
 
+## 2.20.0 (2026-12-31): Prospect mode is a whole sales pipeline
+
+- **Today**: who to follow up with, then the best new businesses, up to a daily number you pick. It's on the home screen too.
+- **People**: everyone a search finds is kept (up to 400), with a stage (to contact, contacted, talking, meeting set, won, not now), notes, history and the next follow-up. A new search adds people and never overwrites anyone.
+- **A fit score** from 0 to 100, with how it was worked out: what they need, whether they look busy, and how easy they are to reach.
+- **What to offer each one**: website, Google and AI search, reviews, booking or CRM, ads, social media or video. Each comes from something measured: no website, a low score, no form or booking, their place on Google Maps, reviews next to the most reviewed business there. It also finds the email and social pages on their website.
+- **Messages**: text, email, DM, call script and voicemail, with your name and number on them. They change with each follow-up. Open one in Messages or email, send it yourself, tap "I sent it", and the next follow-up is set (3, 7, then 30 days, never on a weekend). Nothing is ever sent for you.
+- **It searches by itself**: pick your trades, a town and how far. It works through every trade in every town, once a day or week when you open the app, and a month passes before one is searched again.
+- **Left out by itself**: your own businesses and clients, and anyone on your "never suggest" list. Competitors of your clients are marked and kept out of Today.
+- **To win them over**: their report picture, and prompts for an AI chat that build a demo website, write a pitch page or get you ready for the call.
+- **Reminders** at 9 in the morning on days someone is due (off until you turn it on), and a spreadsheet export with the columns of Agency Zero's Outreach page.
+- **Sync errors in plain words**: when the online database can't be reached, the app, the extension and Autopilot's link say so instead of "fetch failed". A sync code typed on the computer is kept, and the link finishes by itself.
+
 ## 2.19.0 (2026-12-31): Autopilot for any business
 
 - **Business grade** (app: a site's Overview): one grade from six measured parts: found close to home, reach, Google reviews, website, AI answers, easy to trust and contact. A part that wasn't measured is left out, never guessed. No area scan yet means no grade yet.
