@@ -363,7 +363,17 @@ await cp.click("#barun");
 await cp.waitForSelector(".ba-head", { timeout: 420000 }).catch(async (e) => { console.log("audit run label:", await cp.evaluate(() => [document.querySelector("#view .run")?.textContent, document.body.className, document.getElementById("baname")?.value]).catch(() => "?"));
     console.log("audit notice:", await cp.$eval("#notice", (n) => n.textContent).catch(() => "?"), "| sub:", (await cp.$eval("#sub", (n) => n.textContent).catch(() => "?")).slice(0, 300)); throw e; });
 // A busy computer can time out one of the stand-in Google pages, which the audit reports honestly: run it once more then.
-if (/searches couldn't be read/.test(await cp.$eval("#sub", (e) => e.textContent))) { await cp.$eval("#barun", (b) => b.click()); /* it sits in the folded details now */ await cp.waitForFunction(() => !document.querySelector(".ba-head"), null, { timeout: 5000 }).catch(() => {}); await cp.waitForSelector(".ba-head", { timeout: 420000 }); }
+// AUDIT_TWICE=1 always runs it again, to test that path.
+if (process.env.AUDIT_TWICE || /searches couldn't be read/.test(await cp.$eval("#sub", (e) => e.textContent))) {
+  // The first result stays on screen, and can be drawn again, while it runs (its button sits in the folded details):
+  // wait until a newer result is saved and the page has drawn it.
+  const auditTime = () => cp.evaluate(async () => Math.max(0, ...Object.values(await chrome.storage.local.get(null)).filter((v) => v?.competitors && v?.searched !== undefined).map((v) => +new Date(v.t))));
+  const before = await auditTime(), until = Date.now() + 420000;
+  await cp.$eval("#barun", (b) => b.click());
+  while ((await auditTime()) <= before) { assert.ok(Date.now() < until, "the audit's second run finishes"); await cp.waitForTimeout(500); }
+  await cp.waitForFunction(() => !document.body.classList.contains("busy"), null, { timeout: 20000 }); await cp.waitForTimeout(1000);
+  await cp.waitForSelector(".ba-head", { timeout: 20000 });
+}
 const auditText = await cp.$eval("#sub", (e) => e.textContent);
 assert.match(auditText, /Business Score/); assert.match(auditText, /Not listed on Yelp/); assert.match(auditText, /Summit Ridge Roofing/);
 assert.match(auditText, /Profile is claimed by the owner/); assert.match(auditText, /Check Bing Places/);
@@ -373,6 +383,8 @@ await cp.waitForSelector("#bamap .pin.me", { timeout: 20000 });
 await cp.click('[data-batab="services"]');
 assert.match(await cp.$eval('[data-pane="services"]', (e) => e.textContent), /They offer, you don't/);
 await cp.click('[data-batab="compare"]');
+if ((await cp.$$(".cmp-card")).length < 2) console.log("audit result:", JSON.stringify(await cp.evaluate(async () => Object.values(await chrome.storage.local.get(null)).filter((v) => v?.competitors && v?.searched !== undefined)
+  .map((v) => ({ searched: v.searched, unread: v.unread, competitors: v.competitors.map((c) => [c.name, c.origin]), dropped: v.dropped })))));
 assert.ok((await cp.$$(".cmp-card")).length >= 2, "you and a competitor side by side");
 await cp.click('[data-batab="plan"]');
 await noToast(); await cp.evaluate(() => window.scrollTo(0, 0)); await cp.waitForTimeout(300);
