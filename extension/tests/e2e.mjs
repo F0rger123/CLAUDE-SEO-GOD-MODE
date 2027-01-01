@@ -363,7 +363,7 @@ await cp.click("#barun");
 await cp.waitForSelector(".ba-head", { timeout: 420000 }).catch(async (e) => { console.log("audit run label:", await cp.evaluate(() => [document.querySelector("#view .run")?.textContent, document.body.className, document.getElementById("baname")?.value]).catch(() => "?"));
     console.log("audit notice:", await cp.$eval("#notice", (n) => n.textContent).catch(() => "?"), "| sub:", (await cp.$eval("#sub", (n) => n.textContent).catch(() => "?")).slice(0, 300)); throw e; });
 // A busy computer can time out one of the stand-in Google pages, which the audit reports honestly: run it once more then.
-if (/searches couldn't be read/.test(await cp.$eval("#sub", (e) => e.textContent))) { await cp.click("#barun"); await cp.waitForFunction(() => !document.querySelector(".ba-head"), null, { timeout: 5000 }).catch(() => {}); await cp.waitForSelector(".ba-head", { timeout: 420000 }); }
+if (/searches couldn't be read/.test(await cp.$eval("#sub", (e) => e.textContent))) { await cp.$eval("#barun", (b) => b.click()); /* it sits in the folded details now */ await cp.waitForFunction(() => !document.querySelector(".ba-head"), null, { timeout: 5000 }).catch(() => {}); await cp.waitForSelector(".ba-head", { timeout: 420000 }); }
 const auditText = await cp.$eval("#sub", (e) => e.textContent);
 assert.match(auditText, /Business Score/); assert.match(auditText, /Not listed on Yelp/); assert.match(auditText, /Summit Ridge Roofing/);
 assert.match(auditText, /Profile is claimed by the owner/); assert.match(auditText, /Check Bing Places/);
