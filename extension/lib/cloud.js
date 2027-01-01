@@ -1,16 +1,17 @@
 /**
- * Phone sync: a tiny client for SEO God Mode's Supabase project, shared by the extension and the Android app.
+ * Phone sync: a tiny client for SEO God Mode's sync server (sync-server/, a Cloudflare Worker), shared by the
+ * extension, the Android app and Autopilot.
  * No account needed: turning sync on makes a random sync code, and every device that has the code shares one copy of
  * your tracked sites. An account (username + password, no email, optional) just remembers the code for you.
- * The database files rows under a hash of the code and only answers requests that carry it; the tables can't be read directly. Only the publishable key is here.
+ * The server files rows under a hash of the code and only answers requests that carry it.
  *
  * Rows: sites (one per tracked website) and data (score history, positions, keyword reports, latest scans, one JSON
  * value per key, same keys as the extension's storage). The server stamps updated_at; the newest change wins.
  */
-export const SB_URL = "https://ouinmglpmeqriowdbwes.supabase.co";
-export const SB_KEY = "sb_publishable_5Ec2QcbhogpOxxs8LhUAMA_eoWOAWvQ";
+export const SYNC_URL = "https://seo-god-mode-sync.drummerforger.workers.dev";
+/** Which online database this is. A device that last synced with another one sends everything again, once. */
+export const HOME = "cloudflare-1";
 export const EPOCH = "1970-01-01T00:00:00Z";
-const PAGE = 500;
 // Crockford base32: no I, L, O or U, so the code is easy to read out and type.
 const ALPHABET = "0123456789ABCDEFGHJKMNPQRSTVWXYZ";
 
@@ -26,57 +27,92 @@ export function cleanCode(text) {
 }
 const formatCode = (v) => v.replace(/-/g, "").match(/.{4}/g).join("-");
 
-/** A server error as plain words. notReady: the database script hasn't been run yet (the functions don't exist). */
+/** A server error as plain words. */
 export function serverError(res, j, what) {
-  // Hints set by the sync server's database functions (supabase/migrations/20261129000000_sync_hardening.sql).
-  if (j.hint === "SGM_SPACE_FULL")
-    return Object.assign(new Error(j.message || "Sync space full: this sync code holds as much as it can. Remove some sites or old scans, then sync again."),
-      { spaceFull: true, limit: j.details || null });
-  if (j.hint === "SGM_CODE_RETIRED")
-    return Object.assign(new Error("This sync code was replaced by a new one. Enter the new code (or sign in) on this device."), { codeRetired: true });
-  if (j.hint === "SGM_ROTATE_SIGN_IN")
-    return Object.assign(new Error(j.message || "This sync code is saved in an account. Sign in and enter its password to change the code."), { needsPassword: true });
-  if (j.hint === "SGM_CODE_IN_USE") return Object.assign(new Error("Couldn't change the sync code this time. Try again."), { retry: true });
-  if (res.status === 404 || j.code === "PGRST202")
-    return Object.assign(new Error("The sync server isn't set up yet: its database script hasn't been run."), { notReady: true });
-  // 23514: a check rule refused the row. Today that only means the "General" site type's database script hasn't been run.
-  if (j.code === "23514") return Object.assign(new Error("General sites can't sync until the sync server's newest database script is run."), { needsUpdate: true });
-  // The online database's host turned it off for now (free monthly limit used up). Nothing is lost; it comes back.
-  if (res.status === 402 || /egress|quota|restricted|exceed/i.test(j.message || ""))
-    return Object.assign(new Error("Sync is paused for now: the online database used up its free monthly allowance. Everything stays saved on this device."), { paused: true });
+  const e = (m, x) => Object.assign(new Error(m), x);
+  switch (j.hint) {
+    case "SGM_SPACE_FULL": return e(j.message, { spaceFull: true, limit: j.details || null });
+    case "SGM_CODE_RETIRED": return e(j.message, { codeRetired: true });
+    case "SGM_ROTATE_SIGN_IN": return e(j.message, { needsPassword: true });
+    case "SGM_CODE_IN_USE": return e("Couldn't change the sync code this time. Try again.", { retry: true });
+    case "SGM_NOT_FOUND": return e("The sync server isn't set up yet.", { notReady: true });
+  }
+  // The free daily allowance is used up. Nothing is lost; it starts again at midnight UTC.
+  if (j.hint === "SGM_PAUSED" || (res.status === 429 && !j.hint))
+    return e("Sync is paused for now: the online database used up its free daily allowance. Everything stays saved on this device.", { paused: true });
   return new Error(j.message || `${what} (${res.status})`);
 }
 
-/** fetch, with "nobody answered" as plain words instead of "fetch failed". offline: the address couldn't be reached at all. */
-async function reach(url, opts) {
-  try { return await fetch(url, opts); } catch (e) {
+/** One call to the sync server. offline: the address couldn't be reached at all. */
+async function call(name, body, what = "Sync failed") {
+  let res;
+  // text/plain, so the browser doesn't send a permission request before every call.
+  try { res = await fetch(`${SYNC_URL}/v1/${name}`, { method: "POST", body: JSON.stringify(body), headers: { "content-type": "text/plain;charset=UTF-8" } }); } catch (e) {
     const online = globalThis.navigator?.onLine !== false;
-    throw Object.assign(new Error(online ? "The online database didn't answer. If your internet works, its host has probably paused it. Everything stays saved on this device."
+    throw Object.assign(new Error(online ? "The online database didn't answer. It tries again by itself. Everything stays saved on this device."
       : "This device is offline. Everything stays saved on it."), { offline: true, cause: e });
   }
+  const j = await res.json().catch(() => ({}));
+  if (!res.ok) throw serverError(res, j, what);
+  return j;
+}
+
+const b64 = (bytes) => { let s = ""; for (let i = 0; i < bytes.length; i += 32768) s += String.fromCharCode(...bytes.subarray(i, i + 32768)); return btoa(s); };
+const unb64 = (s) => Uint8Array.from(atob(s), (c) => c.charCodeAt(0));
+const through = async (bytes, stream) => new Uint8Array(await new Response(new Blob([bytes]).stream().pipeThrough(stream)).arrayBuffer());
+/** A value as it is stored: JSON, or "gz:" and the JSON gzipped when it is long (a scan gets about 8 times smaller). */
+export async function pack(v) {
+  if (v == null) return null;
+  const t = JSON.stringify(v);
+  return t.length < 2000 || !globalThis.CompressionStream ? t : "gz:" + b64(await through(new TextEncoder().encode(t), new CompressionStream("gzip")));
+}
+export const unpack = async (t) => (t == null ? null : JSON.parse(t.startsWith("gz:") ? new TextDecoder().decode(await through(unb64(t.slice(3)), new DecompressionStream("gzip"))) : t));
+
+/**
+ * The password never leaves the device. It is stretched here into two keys: proof shows the server it's you, and the
+ * other one locks the sync code (box), so the server can't read the code it keeps for you.
+ */
+async function keysFrom(user, password) {
+  const base = await crypto.subtle.importKey("raw", new TextEncoder().encode(password), "PBKDF2", false, ["deriveBits"]);
+  const bits = new Uint8Array(await crypto.subtle.deriveBits({ name: "PBKDF2", hash: "SHA-512", salt: new TextEncoder().encode("seo-god-mode-sync:" + user), iterations: 210000 }, base, 512));
+  const key = await crypto.subtle.importKey("raw", bits.slice(32), "AES-GCM", false, ["encrypt", "decrypt"]);
+  return {
+    proof: [...bits.subarray(0, 32)].map((x) => x.toString(16).padStart(2, "0")).join(""),
+    lock: async (code) => { const iv = crypto.getRandomValues(new Uint8Array(12)), c = new Uint8Array(await crypto.subtle.encrypt({ name: "AES-GCM", iv }, key, new TextEncoder().encode(code))); return b64(iv) + "." + b64(c); },
+    open: async (box) => { const [iv, c] = box.split(".").map(unb64); return new TextDecoder().decode(await crypto.subtle.decrypt({ name: "AES-GCM", iv }, key, c)); },
+  };
 }
 
 /** store: { load(): {code, user?}|null, save({code, user?}|null) }. Read from the store on every call, never cached. */
 export function makeCloud(store) {
-  async function rpc(fn, args) {
-    const s = await store.load();
-    if (!s?.code) throw Object.assign(new Error("Sync is off"), { signedOut: true });
-    const res = await reach(`${SB_URL}/rest/v1/rpc/${fn}`, { method: "POST", body: JSON.stringify({ p_code: s.code, ...args }),
-      headers: { apikey: SB_KEY, "content-type": "application/json" } });
-    if (!res.ok) { const j = await res.json().catch(() => ({})); throw serverError(res, j, "Sync failed"); }
-    return res.status === 204 ? null : res.json().catch(() => null);
-  }
+  const signedOn = async () => { const s = await store.load(); if (!s?.code) throw Object.assign(new Error("Sync is off"), { signedOut: true }); return s; };
+  // Sites are always asked first, and that answer says when data last changed: if nothing is new, data isn't asked. Used once.
+  let seen = null;
   /** Every row changed after `since`, oldest first. table: "sites" or "site_data". */
   async function changes(table, since) {
+    const { code } = await signedOn(), t = table === "sites" ? "sites" : "data", known = seen; seen = null;
+    if (known?.code === code && t === "data" && Date.now() - known.at < 5000 && !(Date.parse(known.newest[t]) > Date.parse(since))) return [];
     const out = [];
     for (let cur = since; ;) {
-      const rows = (await rpc("sgm_pull", { p_table: table === "sites" ? "sites" : "data", p_since: cur })) || [];
-      out.push(...rows);
-      if (rows.length < PAGE) return out;
+      const r = await call("pull", { code, table: t, since: cur }), rows = r.rows || [];
+      for (const x of rows) out.push(t === "data" ? { ...x, value: await unpack(x.value).catch(() => undefined) } : x);
+      if (!r.more || !rows.length) { if (t === "sites") seen = { code, at: Date.now(), newest: r.newest || {} }; return out.filter((x) => t === "sites" || x.value !== undefined); }
       cur = rows[rows.length - 1].updated_at;
     }
   }
-  const push = async (fn, rows, size) => { for (let i = 0; i < rows.length; i += size) await rpc(fn, { p_rows: rows.slice(i, i + size) }); };
+  /** Sends rows a batch at a time, at most `size` rows or about 500 KB each. */
+  async function push(table, rows, size) {
+    for (let i = 0; i < rows.length;) {
+      const part = [];
+      for (let bytes = 0; i < rows.length && part.length < size && bytes < 5e5; i++) {
+        const r = table === "data" ? { ...rows[i], value: await pack(rows[i].value) } : rows[i];
+        // Far bigger than any real scan. Left out, so it can't hold up everything behind it.
+        if (r.value?.length > 1.5e6) { console.warn("Too big to sync:", r.key); continue; }
+        part.push(r); bytes += r.value?.length || 200;
+      }
+      if (part.length) await call("push", { code: (await signedOn()).code, table, rows: part });
+    }
+  }
 
   /**
    * Optional account: a username and password, no email. The account only remembers a sync code. Creating one saves this
@@ -87,14 +123,10 @@ export function makeCloud(store) {
     user = String(user || "").trim().toLowerCase();
     if (!/^[a-z0-9._@-]{3,60}$/.test(user)) throw new Error("Pick a username of 3 to 60 letters, numbers, dots, dashes or underscores.");
     if (String(password || "").length < 8) throw new Error("Use a password of at least 8 characters.");
-    const before = (await store.load())?.code || null;
-    const res = await reach(`${SB_URL}/rest/v1/rpc/sgm_account`, { method: "POST",
-      body: JSON.stringify({ p_name: user, p_password: password, p_create: kind === "signup", p_code: kind === "signup" ? before || newCode() : null }),
-      headers: { apikey: SB_KEY, "content-type": "application/json" } });
-    const j = await res.json().catch(() => ({}));
-    if (!res.ok) throw serverError(res, j, "Sign in failed");
-    if (j.error) throw new Error(j.error);
-    const code = cleanCode(j.code);
+    const before = (await store.load())?.code || null, keys = await keysFrom(user, password);
+    let code = before || newCode();
+    if (kind === "signup") await call("account", { kind, name: user, proof: keys.proof, code, box: await keys.lock(code) }, "Sign in failed");
+    else code = cleanCode(await keys.open((await call("account", { kind, name: user, proof: keys.proof }, "Sign in failed")).box).catch(() => ""));
     if (!code) throw new Error("Sign in failed (no sync code on the account)");
     const switched = !!before && before !== code;
     if (switched) await store.save(null);
@@ -108,18 +140,8 @@ export function makeCloud(store) {
    * password so the account keeps working; without it a server refuses with needsPassword. Returns the new code.
    */
   async function rotateCode(password) {
-    const s = await store.load();
-    if (!s?.code) throw Object.assign(new Error("Sync is off"), { signedOut: true });
-    const next = newCode();
-    const withPw = !!(s.user && password);
-    let j;
-    try {
-      j = await rpc("sgm_rotate_code", { p_new_code: next, p_name: withPw ? s.user : null, p_password: withPw ? password : null });
-    } catch (e) {
-      if (e.notReady) throw Object.assign(new Error("Changing the sync code needs the sync server's newest database script."), { needsUpdate: true });
-      throw e;
-    }
-    const code = cleanCode(j?.code) || next;
+    const s = await signedOn(), code = newCode(), keys = s.user && password ? await keysFrom(s.user, password) : null;
+    await call("rotate", { code: s.code, next: code, ...(keys ? { name: s.user, proof: keys.proof, box: await keys.lock(code) } : {}) });
     // Same online copy, just under the new code, so keep this device's sync state (no save(null)).
     await store.save({ ...s, code });
     return code;
@@ -133,9 +155,10 @@ export function makeCloud(store) {
     async use(code) { const c = cleanCode(code); if (!c) throw new Error("That isn't a sync code. It looks like XXXX-XXXX-XXXX-XXXX-XXXX."); await store.save({ code: c }); return c; },
     signOut: () => store.save(null),
     changes,
-    putSites: (rows) => push("sgm_push_sites", rows, 200),
-    // Whole-site scans can be large, so a few at a time.
-    putData: (rows) => push("sgm_push_data", rows, 5),
+    putSites: (rows) => push("sites", rows, 50),
+    putData: (rows) => push("data", rows, 25),
+    /** The online database was replaced: an account made on the old one isn't on the new one. The sync code stays. */
+    async moved() { const s = await store.load(); if (s?.user) await store.save({ code: s.code }); },
   };
 }
 

@@ -14,7 +14,7 @@ import http from "node:http";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
-import { fakeSupabase } from "./fakesupabase.mjs";
+import { fakeSync } from "./fakesync.mjs";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const extSrc = path.resolve(here, "..");
@@ -512,7 +512,7 @@ assert.deepEqual(left.sites, [badBase]); assert.equal(left.trend, false, "compet
 
 // ---- Phone sync (stand-in database): turn on sync in Settings, the phone app connects with the code and sees the same sites, and a competitor added
 // on the phone shows up in the extension, ready to scan.
-const sb = fakeSupabase(); await sb.route(ctx);
+const sb = fakeSync(); await sb.route(ctx);
 const xp = bs.panel;
 await xp.click('#mode [data-mode="google"]');
 await xp.waitForSelector("#syncnew");
@@ -623,7 +623,7 @@ await phone.click("#apform .primary"); await phone.waitForSelector("#apcopy");
 assert.match(await phone.$eval(".apilot", (e) => e.textContent), /On until .*out to 40 miles.*50 Google reviews.*no AI chat is linked/s);
 await phone.waitForFunction(() => /Synced/.test(document.getElementById("status").textContent), null, { timeout: 15000 });
 { const saved = sb.tables.data.find((r) => r.key === "auto:" + badBase); assert.deepEqual(saved?.value.goals, [{ k: "reach", miles: 40 }, { k: "reviews", n: 50 }], "goals synced");
-  sb.tables.data.push({ ...saved, key: "autolog:" + badBase, value: { t: new Date().toISOString(), chat: { title: "Roofing chat" }, runs: [{ t: new Date().toISOString(), did: "Added the finished roof on Oak Street to the York page.", next: "Red Lion, once there is a job to show.", ask: "Is there a photo of the Oak Street roof?" }] }, updated_at: new Date(Date.now() + 5000).toISOString().replace("Z", "000+00:00") }); }
+  const r = await sb.ask("push", JSON.stringify({ code, table: "data", rows: [{ key: "autolog:" + badBase, value: JSON.stringify({ t: new Date().toISOString(), chat: { title: "Roofing chat" }, runs: [{ t: new Date().toISOString(), did: "Added the finished roof on Oak Street to the York page.", next: "Red Lion, once there is a job to show.", ask: "Is there a photo of the Oak Street roof?" }] }) }] })); assert.equal(r.status, 200); }
 await phone.click("#sync").catch(() => phone.click("#status"));
 await phone.waitForFunction(() => /Needs you:/.test(document.querySelector(".apilot")?.textContent || ""), null, { timeout: 15000 });
 assert.equal(await phone.$("#apcopy"), null, "linked: nothing to copy");
@@ -657,7 +657,7 @@ await xp.fill("#acctuser", "Owner.Roofing"); await xp.fill("#acctpw", "correct h
 await xp.click("#acctup");
 await xp.waitForSelector("#acctname", { timeout: 15000 });
 assert.equal(await xp.$eval("#code", (e) => e.textContent.trim()), code, "extension kept its code");
-assert.deepEqual([...sb.accounts].map(([n, a]) => [n, a.code]), [["owner.roofing", code.replace(/-/g, "")]], "account remembers the code");
+assert.deepEqual([...sb.accounts], [["owner.roofing", sb.space(code)]], "account remembers the code");
 await phone.click('#mode [data-tab="account"]');
 await phone.click("#signout");
 // Asked first: nothing is turned off until it's confirmed.
@@ -693,7 +693,7 @@ await phone.fill("#auser", "owner.roofing"); await phone.fill("#apw", "another p
 await phone.waitForFunction(() => /username is taken/.test(document.getElementById("notice").textContent));
 await phone.fill("#auser", "phone.only"); await phone.click("#aup");
 await phone.waitForFunction(() => /Signed in as phone\.only/.test(document.getElementById("view").textContent), null, { timeout: 15000 });
-assert.equal(sb.accounts.get("phone.only").code, fresh.replace(/-/g, ""), "phone-only account keeps its code");
+assert.equal(sb.accounts.get("phone.only"), sb.space(fresh), "phone-only account keeps its code");
 // Rate any website on the phone, no extension needed, then track it: the scan and score history sync.
 await phone.click('#mode [data-tab="sites"]');
 await phone.fill("#pasteurl", lookBase); await phone.click("#paste button");
@@ -934,23 +934,28 @@ await phone.waitForFunction(() => document.querySelectorAll("#map .pin").length 
 await phone.waitForTimeout(900); await phone.screenshot({ path: path.join(os.tmpdir(), "sgm-area-rank.png"), fullPage: true });
 await phone.click('[data-sview="all"]');
 await phone.click('#mode [data-tab="sites"]'); await phone.click(`[data-open="${badBase}"]`);
-// A General site, linked to a business. A server without that site type yet still takes the rest and keeps it waiting.
-sb.flags.oldRoles = true;
+// A General site, linked to a business.
 await phone.click('#mode [data-tab="sites"]');
 await phone.click("#quickadd"); await phone.click('[data-qa="general"]');
 await phone.fill("#qurl", "random-site.example");
 await phone.click(`[data-of="${lookBase}"]`); await phone.click("#qsave");
-await phone.waitForFunction(() => /except General sites/.test(document.getElementById("status").textContent), null, { timeout: 15000 });
-assert.ok(!sb.tables.sites.some((r) => r.origin === "https://random-site.example"), "waits for the server");
-sb.flags.oldRoles = false;
-await phone.click("#syncbtn");
-await phone.waitForFunction(() => /^Synced/.test(document.getElementById("status").textContent), null, { timeout: 15000 });
+for (let i = 0; i < 75 && !sb.tables.sites.some((r) => r.origin === "https://random-site.example"); i++) await phone.waitForTimeout(200);
 assert.ok(sb.tables.sites.some((r) => r.origin === "https://random-site.example" && r.role === "general" && r.competitor_of === lookBase), "General site saved with its link");
 await xp.evaluate(() => chrome.runtime.sendMessage({ type: "syncNow" }));
 assert.equal(await xp.evaluate(async () => (await chrome.storage.local.get("tracked")).tracked.find((s) => s.origin === "https://random-site.example")?.role), "general", "General site reaches the extension");
-// The tables can't be read directly, like the real database.
-const anon = await xp.evaluate(async () => (await fetch("https://ouinmglpmeqriowdbwes.supabase.co/rest/v1/sync_sites?select=*", { headers: { apikey: "x" } })).status);
-assert.equal(anon, 401);
+// No call needed the browser's extra permission request, which would double what the free plan counts.
+assert.ok(!sb.log.some((x) => x.startsWith("OPTIONS")), "no extra requests");
+// The online database was replaced (this phone last synced with another one): everything is sent again under the same code.
+{ const before = sb.tables.sites.length; assert.ok(before > 0);
+  for (const t of ["sites", "data", "accounts", "spaces"]) sb.DB.db.exec("DELETE FROM " + t);
+  await phone.evaluate(() => localStorage.setItem("sgm.home", "older")); await phone.reload();
+  const mine = await phone.evaluate(() => new Promise((res) => { const r = indexedDB.open("sgm"); r.onsuccess = () => { const g = r.result.transaction("kv").objectStore("kv").get("sites"); g.onsuccess = () => res(g.result.map((x) => x.origin)); }; }));
+  const there = () => mine.length && mine.every((o) => sb.tables.sites.some((r) => r.origin === o));
+  for (let i = 0; i < 100 && !there(); i++) await phone.waitForTimeout(200);
+  assert.ok(there(), `the phone's ${mine.length} sites are in the new database (${sb.tables.sites.length}), status: ${await phone.$eval("#status", (e) => e.textContent)}`);
+  await xp.evaluate(async () => { await chrome.storage.local.set({ syncHome: "older" }); return chrome.runtime.sendMessage({ type: "syncNow", force: true }); });
+  const tracked = await xp.evaluate(async () => (await chrome.storage.local.get("tracked")).tracked.map((s) => s.origin));
+  assert.ok(tracked.length && tracked.every((o) => sb.tables.sites.some((r) => r.origin === o && r.space === extSpace)), "the computer's sites too"); }
 app.close();
 
 await ctx.close(); s1.close(); s2.close(); lookSrv.srv.close();

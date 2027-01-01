@@ -17,12 +17,12 @@ import { getSettings as settings, refreshAll, runDaily, runWatch, staleCode, syn
 import { history } from "./lib/proof.js";
 import { onStorageChange, startSync, stopSync, syncNow } from "./lib/sync.js";
 
-// Phone sync (lib/sync.js): sends changes after you sign in, and fetches the phone's changes every minute.
+// Phone sync (lib/sync.js): sends changes after you sign in, and fetches the phone's changes every 2 minutes.
 chrome.storage.onChanged.addListener(onStorageChange);
 chrome.alarms.onAlarm.addListener((a) => a.name === "sync" && syncNow());
 
 // Chrome doesn't promise alarms survive an update or a restart: the sync one is made again when sync is on.
-const syncAlarm = async () => { if ((await chrome.storage.local.get("cloud")).cloud?.code && !(await chrome.alarms.get("sync"))) chrome.alarms.create("sync", { periodInMinutes: 1 }); };
+const syncAlarm = async () => { if ((await chrome.storage.local.get("cloud")).cloud?.code && (await chrome.alarms.get("sync"))?.periodInMinutes !== 2) chrome.alarms.create("sync", { periodInMinutes: 2 }); };
 chrome.runtime.onInstalled.addListener(async () => {
   syncAlarm();
   chrome.sidePanel.setPanelBehavior({ openPanelOnActionClick: true }).catch(() => {});

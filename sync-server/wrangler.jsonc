@@ -1,0 +1,15 @@
+{
+  "$schema": "https://developers.cloudflare.com/schemas/wrangler/config.json",
+  "name": "seo-god-mode-sync",
+  "main": "src/index.js",
+  "compatibility_date": "2026-12-31",
+  "workers_dev": true,
+  "preview_urls": false,
+  "observability": { "enabled": true, "logs": { "enabled": true, "head_sampling_rate": 0.1 }, "traces": { "enabled": true, "head_sampling_rate": 0.01 } },
+  "triggers": { "crons": ["23 4 * * *"] },
+  "d1_databases": [{ "binding": "DB", "database_name": "seo-god-mode-sync", "database_id": "a71dc249-2ada-451a-9216-c8bcd25c3a2d", "migrations_dir": "migrations" }],
+  "ratelimits": [
+    { "name": "CALLS", "namespace_id": "7301", "simple": { "limit": 120, "period": 60 } },
+    { "name": "SIGNINS", "namespace_id": "7302", "simple": { "limit": 15, "period": 60 } }
+  ]
+}

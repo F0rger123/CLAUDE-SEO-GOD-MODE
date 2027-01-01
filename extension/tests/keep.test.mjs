@@ -56,9 +56,10 @@ const server = { data: new Map(), clock: 0 }; let offline = false;
 globalThis.fetch = async (url, o) => {
   if (offline) throw new Error("Failed to fetch");
   const b = JSON.parse(o.body), fn = url.split("/").pop();
-  if (fn === "sgm_push_data") for (const r of b.p_rows) server.data.set(r.key, { ...r, updated_at: now(++server.clock) });
-  if (fn === "sgm_pull") return Response.json(b.p_table === "data" ? [...server.data.values()].filter((r) => r.updated_at > b.p_since).sort((x, y) => x.updated_at.localeCompare(y.updated_at)) : []);
-  return Response.json(null);
+  if (fn === "push" && b.table === "data") for (const r of b.rows) server.data.set(r.key, { ...r, value: JSON.parse(r.value), updated_at: now(++server.clock) });
+  if (fn === "pull") return Response.json({ more: false, newest: { sites: now(0), data: now(server.clock) }, rows: b.table !== "data" ? []
+    : [...server.data.values()].filter((r) => r.updated_at > b.since).sort((x, y) => x.updated_at.localeCompare(y.updated_at)).map((r) => ({ ...r, value: JSON.stringify(r.value) })) });
+  return Response.json({});
 };
 const K = "trend:https://b.com", pts = (xs) => (xs || []).map((x) => x.t);
 store = { cloud: { code: "AAAA-BBBB-CCCC-DDDD-EEEE" } }; onChange = Y.onStorageChange;

@@ -977,7 +977,7 @@ let pairPoll = null;
 async function renderSync(el, mode = "") {
   if (!el) return;
   const s = await cloud.current();
-  const { syncStatus: st } = await chrome.storage.local.get("syncStatus");
+  const { syncStatus: st, accountAgain } = await chrome.storage.local.get(["syncStatus", "accountAgain"]);
   // The panel may have moved on while this read storage.
   if (!el.isConnected) return;
   const start = async (msg) => {
@@ -1008,7 +1008,7 @@ async function renderSync(el, mode = "") {
     const { phoneSeen } = await chrome.storage.local.get("phoneSeen");
     if (!el.isConnected) return;
     el.innerHTML = `<div class="upd on"><p><b>On.</b> ${st?.paused ? esc(st.error) : st?.error ? `Last try failed: ${esc(st.error)}.` : st ? `Last synced ${ago(st.at)}.` : "Syncing…"}</p>
-      ${s.user ? `<p>Signed in as <b id="acctname">${esc(s.user)}</b>. Sign in with it on your phone or another computer to see the same sites.</p>` : ""}
+      ${s.user ? `<p>Signed in as <b id="acctname">${esc(s.user)}</b>. Sign in with it on your phone or another computer to see the same sites.</p>` : accountAgain ? `<p id="acctagain">Sync moved to a new online database, and your sites moved with it. To sign in as <b>${esc(accountAgain)}</b> again, press <b>Save to an account</b> and make the account once more.</p>` : ""}
       <h3 class="pairhead">Pair your phone in 3 steps</h3>
       <ol class="steps">
         <li><b>Get the Android app.</b> Scan this with your phone's camera to download it, then open the download and tap Install.
@@ -1022,7 +1022,7 @@ async function renderSync(el, mode = "") {
       <p class="unknowns">Can't scan? In the app, press <b>Type the code instead</b> and type this. It also works in another computer's extension. Anyone with the code can see and change your tracked sites, so keep it private${s.user ? "" : ", and write it down: it's how you get your data back on a new computer (or save it to an account)"}.</p>
       <div class="btns"><button id="copycode" class="primary">Copy code</button><a class="btn" id="mailcode" href="mailto:?subject=${encodeURIComponent("SEO God Mode sync code")}&body=${encodeURIComponent(`My SEO God Mode sync code: ${s.code}\n\nAndroid app: ${APP_DL}`)}">Email it to myself</a>${s.user ? "" : `<button id="acctsave">Save to an account</button>`}<a class="btn" href="${APP_DL}" target="_blank" rel="noopener">Get the Android app</a></div>
       <div class="btns"><button id="syncnow">Sync now</button><button id="syncoff">${s.user ? "Sign out and turn off sync here" : "Turn off sync on this computer"}</button></div>
-      <p class="unknowns">Your tracked sites, competitors, keywords, scores, positions, keyword reports and newest whole-site scans are kept in SEO God Mode's online database under this code. Changes go both ways about once a minute.</p></div>`;
+      <p class="unknowns">Your tracked sites, competitors, keywords, scores, positions, keyword reports and newest whole-site scans are kept in SEO God Mode's online database under this code. Changes go both ways every couple of minutes.</p></div>`;
     $("copycode").onclick = () => ui.copy(s.code, "Sync code copied");
     // While the steps show and the phone hasn't connected yet, sync every few seconds to notice it.
     clearInterval(pairPoll);

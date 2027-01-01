@@ -21,7 +21,7 @@ import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync
 import { homedir, tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { cleanCode, EPOCH, makeCloud } from "../../extension/lib/cloud.js";
+import { cleanCode, EPOCH, HOME, makeCloud } from "../../extension/lib/cloud.js";
 import { addRun, briefText, fillStart, goalText, GOALS, lastRun, REACH, setupPrompt, stateOf, turnOff, turnOn, UNTIL, untilText } from "../../extension/lib/autopilot.js";
 import { GOALS as BEST } from "../../extension/lib/bestareas.js";
 import { bigRivals } from "../../extension/lib/bigrivals.js";
@@ -57,7 +57,9 @@ const code = () => { try { return readFileSync(file("sync-code"), "utf8").trim()
 const cloud = makeCloud({ load: async () => (code() ? { code: code() } : null), save: async (s) => (s ? write("sync-code", s.code, true) : rmSync(file("sync-code"), { force: true })) });
 /** Only what changed since last time is fetched; the rest is kept here. */
 async function sync() {
-  const s = read("sync.json", { cursor: { sites: EPOCH, data: EPOCH }, sites: {}, data: {} });
+  const empty = { home: HOME, cursor: { sites: EPOCH, data: EPOCH }, sites: {}, data: {} }, kept = read("sync.json", empty);
+  // What was fetched from an earlier online database is fetched again from this one.
+  const s = kept.home === HOME ? kept : empty;
   if (!code()) return { ...s, linked: false };
   try {
     const sites = await cloud.changes("sites", s.cursor.sites), data = await cloud.changes("site_data", s.cursor.data);

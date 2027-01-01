@@ -2,11 +2,11 @@
  * Sync with the phone app, run by the background worker once sync is on (Settings > Sync with your phone, which shows the sync code).
  *  - Push: whenever the extension saves a tracked site, score history, positions, keyword report or a whole-site scan,
  *    the change is sent a moment later. Only the newest whole-site scan of each site is sent ("scan:<origin>").
- *  - Pull: every minute (and when the panel opens) it fetches what changed since last time, such as a site or
+ *  - Pull: every 2 minutes (and when the panel opens) it fetches what changed since last time, such as a site or
  *    competitor added on the phone, and saves it here. Sites added on the phone are listed in Track to be scanned.
  * Nothing is sent while sync is off.
  */
-import { EPOCH, makeCloud, mergeReadings, siteFromRow, siteRow } from "./cloud.js";
+import { EPOCH, HOME, makeCloud, mergeReadings, siteFromRow, siteRow } from "./cloud.js";
 
 export const cloud = makeCloud({
   load: async () => (await chrome.storage.local.get("cloud")).cloud || null,
@@ -64,12 +64,8 @@ export async function push() {
   if (!s) { queue.sites.clear(); queue.keys.clear(); await chrome.storage.local.remove("syncDirty"); return; }
   const sites = [...queue.sites.values()], keys = [...queue.keys];
   const sent = (xs) => xs.forEach((x) => queue.sites.get(x.site.origin) === x && queue.sites.delete(x.site.origin));
-  let later = null;
   try {
-    // General sites go last and separately, so a server without that site type yet still takes everything else.
-    const general = sites.filter((x) => x.site.role === "general"), rest = sites.filter((x) => x.site.role !== "general");
-    await cloud.putSites(rest.map((x) => siteRow(x.site, x.deleted))); sent(rest);
-    await cloud.putSites(general.map((x) => siteRow(x.site, x.deleted))).then(() => sent(general), (e) => { if (!e.needsUpdate) throw e; later = e; });
+    await cloud.putSites(sites.map((x) => siteRow(x.site, x.deleted))); sent(sites);
     const got = keys.length ? await chrome.storage.local.get(keys.map(([k]) => k)) : {};
     const rows = keys.map(([k]) => {
       const m = k.match(SCANS);
@@ -79,7 +75,7 @@ export async function push() {
     if (rows.length) await cloud.putData(rows);
     for (const [k, n] of keys) if (queue.keys.get(k) === n) queue.keys.delete(k);
   } finally { await keep(); }
-  await status(later);
+  await status(null);
 }
 
 /** Everything here, queued once right after signing in. */
@@ -158,17 +154,28 @@ async function syncOnce({ force = false } = {}) {
   // Paused by the database host: try again at most every 30 minutes instead of every minute.
   const { syncStatus: last } = await chrome.storage.local.get("syncStatus");
   if (!force && last?.paused && Date.now() - last.at < 30 * 60e3) return { ok: false, error: last.error, paused: true };
-  try { const n = await pull(); await push(); return { ok: true, n }; }
+  try {
+    // The online database was replaced: this computer's sites are sent to the new one, together with what's there already.
+    const { syncHome } = await chrome.storage.local.get("syncHome"), s = await cloud.current(), move = s && syncHome !== HOME;
+    if (move) {
+      await chrome.storage.local.remove("syncState"); await load(); await pushAll(); await keep();
+      if (s.user) { await chrome.storage.local.set({ accountAgain: s.user }); await cloud.moved(); }
+      joining = true;
+    }
+    try { const n = await pull(); await push(); if (move) await chrome.storage.local.set({ syncHome: HOME }); return { ok: true, n }; }
+    finally { if (move) joining = false; }
+  }
   catch (e) { await status(e); return { ok: false, error: String(e.message || e), paused: !!e.paused }; }
 }
 
-/** Right after turning sync on (new code or one from another device): send everything, fetch everything, and sync every minute from then on. */
+/** Right after turning sync on (new code or one from another device): send everything, fetch everything, and sync every 2 minutes from then on. */
 export async function startSync() {
   await chrome.storage.local.remove(["syncState", "phoneSeen"]);
+  await chrome.storage.local.set({ syncHome: HOME });
   await pushAll();
   joining = true;
   const r = await syncNow({ force: true }).finally(() => { joining = false; });
-  if (r.ok) await chrome.alarms.create("sync", { periodInMinutes: 1 });
+  if (r.ok) await chrome.alarms.create("sync", { periodInMinutes: 2 });
   return r;
 }
 

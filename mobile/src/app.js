@@ -20,7 +20,7 @@
  * Everything is saved on the phone first and synced only if sync is on.
  */
 import { setSleep } from "./lib/map.js";
-import { cleanCode, EPOCH, makeCloud, mergeReadings, newCode, siteFromRow, siteRow } from "./lib/cloud.js";
+import { cleanCode, EPOCH, HOME, makeCloud, mergeReadings, newCode, siteFromRow, siteRow } from "./lib/cloud.js";
 import { qrSvg } from "./lib/qr.js";
 import { lineChart } from "./lib/track.js";
 import { summaryText } from "./lib/summary.js";
@@ -34,7 +34,7 @@ import { readGoogle } from "./lib/google.js";
 import { addReading } from "./lib/track.js";
 import { OFF_PAGE } from "./lib/breakdown.js";
 import { rateSite } from "./lib/siterate.js";
-import { SB_URL } from "./lib/cloud.js";
+import { SYNC_URL } from "./lib/cloud.js";
 import { askChatGPT, canRemind, followUpReminders, cancelBrowse, canKeepRunning, getWatch, setWatch, canLiveUpdate, canScan, canSearch, canWidget, haptic, installNativeFetch, isNative, jobNotice, keepRunning, nap, keptRunning, liveApply, onBack, liveDownload, liveReady, newerBuild, notify, unnotify, onNotificationTap, onShared, onWidgetTap, pinWidget, saveImage, scanQR, searchGoogle, searchMaps, setWidget, shareImage, stopAll, stopKeepRunning, weeklyReminder } from "./native.js";
 import { makeLeads } from "./leadsview.js";
 import { areaImage, reportImage } from "./report.js";
@@ -53,7 +53,7 @@ import { checkBusiness } from "./lib/realbiz.js";
 import { readUpdates } from "./lib/gupdates.js";
 import { placeFromEntity, scoreMapHtml, showScoreMap, withArea } from "./lib/scoremap.js";
 
-installNativeFetch([SB_URL]);
+installNativeFetch([SYNC_URL]);
 
 const $ = (id) => document.getElementById(id);
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
@@ -156,15 +156,25 @@ const pendingCount = () => Object.keys(S.pending.sites).length + S.pending.keys.
 /** Send what's waiting. Throws (and keeps it waiting) if the server can't take it. */
 async function flush() {
   const sites = Object.values(S.pending.sites), keys = [...S.pending.keys], sent = new Map(keys.map((k) => [k, ver.get(k) || 0]));
-  // General sites go last and separately, so a server without that site type yet still takes everything else.
-  const general = sites.filter((r) => r.role === "general"), rest = sites.filter((r) => r.role !== "general");
-  if (rest.length) await cloud.putSites(rest);
-  S.oldServer = false;
-  if (general.length) await cloud.putSites(general).catch((e) => { if (!e.needsUpdate) throw e; S.oldServer = true; });
+  if (sites.length) await cloud.putSites(sites);
   if (keys.length) await cloud.putData(keys.map((key) => { const value = S.data.get(key) ?? null; return { key, value, deleted_at: value == null ? new Date().toISOString() : null }; }));
-  for (const r of S.oldServer ? rest : sites) if (S.pending.sites[r.origin] === r) delete S.pending.sites[r.origin];
+  for (const r of sites) if (S.pending.sites[r.origin] === r) delete S.pending.sites[r.origin];
   S.pending.keys = S.pending.keys.filter((k) => !sent.has(k) || (ver.get(k) || 0) !== sent.get(k));
   await saveCache();
+}
+
+/** The online database was replaced since this phone last synced: everything here is sent to the new one, once. */
+async function moveHome() {
+  if (localStorage.getItem("sgm.home") === HOME) return;
+  const s = await cloud.current();
+  if (s) {
+    for (const x of S.sites.values()) S.pending.sites[x.origin] ||= siteRow(x);
+    S.pending.keys = [...new Set([...S.pending.keys, ...S.data.keys()])];
+    S.cursor = { sites: EPOCH, data: EPOCH };
+    await saveCache(); await cloud.moved();
+    if (s.user) notice(`Sync moved to a new online database, and your sites move with it. To sign in as <b>${esc(s.user)}</b> again, open Account and press <b>Save to an account</b> once.`);
+  }
+  localStorage.setItem("sgm.home", HOME);
 }
 
 /** Fetch everything changed since the last sync. */
@@ -271,14 +281,13 @@ function paintStatus() {
   const waiting = pendingCount(), btn = $("syncbtn");
   btn.hidden = !!S.local; btn.classList.toggle("busy", !!S.busy); btn.disabled = !!S.busy;
   btn.onclick = () => pull({ quiet: false });
-  el.className = `url ${S.busy ? "busy" : S.local || !S.error && !S.oldServer ? "ok" : "wait"}`;
+  el.className = `url ${S.busy ? "busy" : S.local || !S.error ? "ok" : "wait"}`;
   if (S.local) { el.innerHTML = `<i class="syncdot"></i>Saved on this phone`; return; }
-  el.innerHTML = `<i class="syncdot"></i>${S.busy ? "Syncing…" : S.oldServer ? "Synced, except General sites: the sync server needs an update" : S.error === "notready" ? "Saved on this phone. Sync isn't available yet"
+  el.innerHTML = `<i class="syncdot"></i>${S.busy ? "Syncing…" : S.error === "notready" ? "Saved on this phone. Sync isn't available yet"
     : S.error === "paused" ? `Saved on this phone${waiting ? ` (${waiting} to send later)` : ""}. Sync paused`
     : S.error ? `Saved on this phone${waiting ? ` (${waiting} to send)` : ""}. Can't reach sync right now` : S.lastSync ? `Synced ${ago(S.lastSync)}` : "Not synced yet"}`;
   // The reason, in words, when the line is tapped (a phone has no hover).
-  const why = S.error === "paused" ? "The online database used up its free monthly allowance, so phone and computer don't share changes for now. Everything stays saved on this phone and sends once sync is back."
-    : S.oldServer ? "General sites stay on this phone for now: the online database is missing its newest setup step. Everything else syncs."
+  const why = S.error === "paused" ? "The online database used up its free daily allowance, so phone and computer don't share changes for now. Everything stays saved on this phone and sends once sync is back."
     : S.error === "notready" ? "The online database for sync isn't set up yet. Everything is saved on this phone and you can keep using the app."
     : S.error ? `Couldn't reach sync: ${S.error.replace(/\.? *Everything stays saved.*$|\.$/, "")}. Everything stays saved on this phone and sends once it's back.` : "";
   el.title = why;
@@ -2174,7 +2183,7 @@ async function renderAccount() {
         render();
         return code;
       } catch (e) {
-        notice(e.needsPassword ? "Type your account password to change the code." : e.needsUpdate ? "Changing the code needs an update to the sync server first. Your current code keeps working." : esc(e.message || e));
+        notice(e.needsPassword ? "Type your account password to change the code." : esc(e.message || e));
       }
     });
   };
@@ -2438,7 +2447,7 @@ let poll;
 async function start() {
   clearInterval(poll);
   $("mode").hidden = false; $("quickadd").hidden = false;
-  const ready = (async () => { await loadCache(); S.local = !(await cloud.current()); render(); paintStatus(); })();
+  const ready = (async () => { await loadCache(); await moveHome(); S.local = !(await cloud.current()); render(); paintStatus(); })();
   // The opening plays while the saved data loads. Fresh data waits until the opening and the screen's entrance are
   // over, so a redraw never lands mid-animation.
   if ($("intro")) await new Promise((go) => requestAnimationFrame(() => requestAnimationFrame(() => { const p = intro(ready); p ? p.then(() => setTimeout(go, 900)) : ready.then(go, go); })));
@@ -2452,7 +2461,7 @@ async function start() {
   S.gscEmail = await gsc.email().catch(() => null);
   refreshAll();
   // While the app is open: every 20 seconds, and whenever it comes back to the front.
-  poll = setInterval(() => document.visibilityState === "visible" && pull(), 20000);
+  poll = setInterval(() => document.visibilityState === "visible" && pull(), 30000);
 }
 
 document.querySelectorAll("#mode button").forEach((b) => (b.onclick = () => { S.tab = b.dataset.tab; S.open = null; S.pairing = false; S.paired = null; notice(""); render(); scrollTo(0, 0); }));

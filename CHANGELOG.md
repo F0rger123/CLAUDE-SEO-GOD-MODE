@@ -1,5 +1,12 @@
 # Changelog
 
+## 2.21.0 (2026-12-31)
+
+- **Sync moved to a new online database** on Cloudflare; the old one had gone offline. Sync codes stay the same. Each phone and computer sends its sites again once after it updates.
+- **Accounts need making again once**: Account, then Save to an account. The password now never leaves your device.
+- Less data and fewer requests: long results are packed about 8 times smaller, and a check with nothing new is one small request.
+- The sync server's code and setup are in `sync-server/`, and the tests run against that same code.
+
 ## 2.20.1 (2026-12-31)
 
 - **Fixed**: a sync finishing in the background could take away the "Sign out?" or "Stop tracking?" question before you answered it.
