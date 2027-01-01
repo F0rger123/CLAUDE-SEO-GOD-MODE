@@ -19,4 +19,12 @@ flowchart LR
 2. `npx wrangler d1 migrations apply seo-god-mode-sync --remote`
 3. `npx wrangler deploy`, and put the address it prints in `SYNC_URL` in `extension/lib/cloud.js`. Change `HOME` there too, so devices send their sites to the new database once.
 
+## Link your own computer without the sync code
+
+If the database is yours, Autopilot can be linked from here, with nothing to type:
+
+`WRANGLER=<path to wrangler.js> node sync-server/link-owner.mjs your-site.com another-site.com`
+
+It finds the saved copy that has all of those websites and gives this computer its own key. The key only reads and saves results: it can't change the sync code. Changing the sync code in the app doesn't unlink it; `autopilot.mjs link --forget` does, on this computer, and deleting its row in `links` does for good.
+
 Test without touching the live server: `node extension/tests/syncserver.test.mjs`.

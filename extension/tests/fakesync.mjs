@@ -1,7 +1,7 @@
 // The sync server, for tests: the real Worker code (sync-server/src/index.js) over an in-memory SQLite database made by
-// its own migration, so the tests and the live server can't drift apart. The live server is never contacted.
+// its own migrations, so the tests and the live server can't drift apart. The live server is never contacted.
 import { createHash } from "node:crypto";
-import { readFileSync } from "node:fs";
+import { readdirSync, readFileSync } from "node:fs";
 import { DatabaseSync } from "node:sqlite";
 import { gunzipSync } from "node:zlib";
 import worker from "../../sync-server/src/index.js";
@@ -10,7 +10,8 @@ import { SYNC_URL } from "../lib/cloud.js";
 /** Just enough of Cloudflare's D1 for the Worker. */
 export function fakeD1() {
   const db = new DatabaseSync(":memory:");
-  db.exec(readFileSync(new URL("../../sync-server/migrations/0001_init.sql", import.meta.url), "utf8"));
+  const dir = new URL("../../sync-server/migrations/", import.meta.url);
+  for (const f of readdirSync(dir).sort()) db.exec(readFileSync(new URL(f, dir), "utf8"));
   const stmt = (sql, args = []) => {
     if (args.length > 100) throw new Error("too many SQL variables");
     const all = () => { const p = db.prepare(sql), reads = /^\s*SELECT|RETURNING/i.test(sql), before = db.prepare("SELECT total_changes() n").get().n;

@@ -30,12 +30,14 @@ async function hashOf(code) {
   if (!/^[0-9A-HJKMNP-TV-Z]{20}$/.test(v)) throw new Refuse(400, "SGM_BAD_CODE", "That sync code is not valid");
   return sha(v);
 }
-/** The space of a code: null when nothing was ever saved under it. Refuses a code that was replaced. */
+/** The space of a code, or of a linked computer's own key: null when nothing was ever saved under it. Refuses a code that was replaced. */
 async function spaceOf(db, hash) {
-  const [a, b] = await db.batch([db.prepare("SELECT * FROM spaces WHERE hash = ?").bind(hash), db.prepare("SELECT 1 FROM retired WHERE hash = ?").bind(hash)]);
+  const [a, b] = await db.batch([db.prepare("SELECT * FROM spaces WHERE hash = ?1 OR id = (SELECT space FROM links WHERE hash = ?1)").bind(hash), db.prepare("SELECT 1 FROM retired WHERE hash = ?").bind(hash)]);
   if (b.results.length) throw retired();
   return a.results[0] || null;
 }
+/** A linked key (see link-owner.mjs) only reads and saves rows. */
+const codeOnly = (s, hash) => { if (s && s.hash !== hash) throw bad("This computer is linked with its own key. Do this on a device that has the sync code."); return s; };
 async function makeSpace(db, hash) {
   // A brake on someone filling the database with made-up codes.
   if ((await db.prepare("SELECT count(*) n FROM spaces").first()).n >= MAX.spaces) throw new Refuse(503, "SGM_BUSY", "The sync server isn't taking new sync codes right now. Codes already in use keep working.");
@@ -102,14 +104,14 @@ async function push(db, { code, table, rows }) {
   // One transaction: move the clock on, then give each row its own tick. Found by hash, so a code changed a moment ago saves nothing.
   const now = Date.now(), n = list.length, from = "FROM spaces s WHERE s.hash = ?";
   const out = await db.batch([
-    db.prepare("UPDATE spaces SET clock = max(clock, ?) + ?, seen = ? WHERE hash = ?").bind(now, n, now, hash),
+    db.prepare("UPDATE spaces SET clock = max(clock, ?) + ?, seen = ? WHERE hash = ?").bind(now, n, now, s.hash),
     ...list.map((r, i) => sites
       ? db.prepare(`INSERT INTO sites (space, origin, name, role, competitor_of, keywords, added_at, deleted_at, clock, bytes) SELECT s.id, ?, ?, ?, ?, ?, ?, ?, s.clock - ?, ? ${from}
           ON CONFLICT (space, origin) DO UPDATE SET name = excluded.name, role = excluded.role, competitor_of = excluded.competitor_of, keywords = excluded.keywords, added_at = excluded.added_at, deleted_at = excluded.deleted_at, clock = excluded.clock, bytes = excluded.bytes`)
-        .bind(r.id, r.name, r.role, r.of, r.keywords, r.added, r.gone, n - 1 - i, r.bytes, hash)
+        .bind(r.id, r.name, r.role, r.of, r.keywords, r.added, r.gone, n - 1 - i, r.bytes, s.hash)
       : db.prepare(`INSERT INTO data (space, key, value, deleted_at, clock, bytes) SELECT s.id, ?, ?, ?, s.clock - ?, ? ${from}
           ON CONFLICT (space, key) DO UPDATE SET value = excluded.value, deleted_at = excluded.deleted_at, clock = excluded.clock, bytes = excluded.bytes`)
-        .bind(r.id, r.value, r.gone, n - 1 - i, r.bytes, hash)),
+        .bind(r.id, r.value, r.gone, n - 1 - i, r.bytes, s.hash)),
   ]);
   if (!out[0].meta.changes) throw retired();
   return "{}";
@@ -141,7 +143,7 @@ async function account(db, { kind, name, proof, code, box }) {
   box = boxIn(box);
   const hash = await hashOf(code), taken = () => new Refuse(409, "SGM_NAME_TAKEN", "That username is taken. Pick another, or sign in.");
   if (await db.prepare("SELECT 1 FROM accounts WHERE name = ?").bind(name).first()) throw taken();
-  const s = (await spaceOf(db, hash)) || (await makeSpace(db, hash)), salt = newSalt();
+  const s = codeOnly(await spaceOf(db, hash), hash) || (await makeSpace(db, hash)), salt = newSalt();
   const r = await db.prepare("INSERT OR IGNORE INTO accounts (name, salt, proof, box, space, created_at) VALUES (?, ?, ?, ?, ?, ?)").bind(name, salt, await sha(salt + proof), box, s.id, Date.now()).run();
   if (!r.meta.changes) throw taken();
   return "{}";
@@ -151,7 +153,7 @@ async function account(db, { kind, name, proof, code, box }) {
 async function rotate(db, { code, next, name, proof, box }) {
   const old = await hashOf(code), to = await hashOf(next);
   if (old === to) throw bad("The new sync code must be different from the old one.");
-  const s = (await spaceOf(db, old)) || (await makeSpace(db, old));
+  const s = codeOnly(await spaceOf(db, old), old) || (await makeSpace(db, old));
   if (await spaceOf(db, to)) throw new Refuse(409, "SGM_CODE_IN_USE", "That new sync code is already in use. Try again.");
   const needs = (m) => new Refuse(401, "SGM_ROTATE_SIGN_IN", m);
   let who = null;
@@ -169,7 +171,7 @@ async function rotate(db, { code, next, name, proof, box }) {
 /** Once a day: what nobody has used for 180 days is deleted. Accounts are kept, and so is the (empty) space they point to. */
 export async function cleanup(db, now = Date.now()) {
   const { results } = await db.prepare("SELECT id, EXISTS (SELECT 1 FROM accounts a WHERE a.space = spaces.id) kept FROM spaces WHERE seen < ? AND (data_all > 0 OR sites_all > 0 OR NOT EXISTS (SELECT 1 FROM accounts a WHERE a.space = spaces.id)) LIMIT 50").bind(now - 180 * DAY).all();
-  for (const s of results) await db.batch([db.prepare("DELETE FROM sites WHERE space = ?").bind(s.id), db.prepare("DELETE FROM data WHERE space = ?").bind(s.id), ...(s.kept ? [] : [db.prepare("DELETE FROM spaces WHERE id = ?").bind(s.id)])]);
+  for (const s of results) await db.batch([db.prepare("DELETE FROM sites WHERE space = ?").bind(s.id), db.prepare("DELETE FROM data WHERE space = ?").bind(s.id), ...(s.kept ? [] : [db.prepare("DELETE FROM links WHERE space = ?").bind(s.id), db.prepare("DELETE FROM spaces WHERE id = ?").bind(s.id)])]);
   return results.length;
 }
 

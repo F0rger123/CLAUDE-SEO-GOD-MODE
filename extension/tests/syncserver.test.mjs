@@ -2,6 +2,7 @@
 import assert from "node:assert/strict";
 import { EPOCH, makeCloud, newCode, pack, unpack } from "../lib/cloud.js";
 import worker, { cleanup } from "../../sync-server/src/index.js";
+import { findSql, hostOf, keyHash, linkSql } from "../../sync-server/link-owner.mjs";
 import { fakeSync } from "./fakesync.mjs";
 
 let n = 0; const test = async (name, fn) => { await fn(); n++; console.log("ok - " + name); };
@@ -91,6 +92,18 @@ await test("unused for 180 days: deleted, but an account still finds its code", 
   sv.DB.db.prepare("UPDATE spaces SET seen = 1 WHERE hash IN (?, ?)").run(sv.space(c), sv.space((await y.current()).code));
   assert.equal(await cleanup(sv.DB), 2); assert.equal(await cleanup(sv.DB), 0); assert.deepEqual(await x.changes("site_data", EPOCH), []);
   assert.equal((await device().account("signin", "old.timer", "correct horse")).code, c); await x.putData([item("q", 2)]); assert.equal(sv.accounts.get("old.timer"), sv.space(c));
+});
+await test("the owner's computer gets its own key: reads and saves, nothing more, and it outlives a code change", async () => {
+  const c = newCode(), phone = device(c), key = newCode(), pc = device(key), sql = (q) => sv.DB.db.prepare(q);
+  await phone.putSites([site("https://www.mine.com"), site("https://client.com")]); await device(newCode()).putSites([site("https://client.com")]);
+  assert.equal(sql(findSql(["client.com"])).all().length, 2); assert.equal(sql(findSql(["nobody.com"])).all().length, 0);
+  const found = sql(findSql(["https://mine.com/", "client.com"].map(hostOf))).all(); assert.equal(found.length, 1);
+  sql(linkSql(keyHash(key), found[0].id)).run();
+  assert.equal((await pc.changes("sites", EPOCH)).length, 2); await pc.putSites([site("https://new.com")]); await pc.putData([item("auto:x", 1)]);
+  assert.equal((await phone.changes("sites", EPOCH)).length, 3); assert.equal((await phone.changes("site_data", EPOCH))[0].value, 1);
+  await assert.rejects(pc.rotateCode(), /its own key/); await assert.rejects(pc.account("signup", "sneaky.pc", "correct horse"), /its own key/);
+  await phone.rotateCode(); await pc.putData([item("auto:x", 2)]); assert.equal((await phone.changes("site_data", EPOCH)).at(-1).value, 2);
+  assert.throws(() => hostOf("a'b.com")); sql("UPDATE spaces SET seen = 1 WHERE id = ?").run(found[0].id); await cleanup(sv.DB); assert.equal(sql("SELECT count(*) n FROM links").get().n, 0);
 });
 await test("long values are packed small and come back the same", async () => {
   const v = { rows: [...Array(900)].map((_, i) => ({ url: "https://a.com/page-" + i, title: "LED lights · York" })) }, t = await pack(v);

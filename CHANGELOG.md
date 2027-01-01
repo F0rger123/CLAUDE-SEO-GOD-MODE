@@ -1,5 +1,9 @@
 # Changelog
 
+## Sync server (2026-12-31)
+
+- The owner of the sync database can link Autopilot on their computer without typing the sync code: `sync-server/link-owner.mjs`. Nothing changes in the app or the extension.
+
 ## 2.21.0 (2026-12-31)
 
 - **Sync moved to a new online database** on Cloudflare; the old one had gone offline. Sync codes stay the same. Each phone and computer sends its sites again once after it updates.

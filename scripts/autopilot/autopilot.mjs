@@ -11,6 +11,7 @@
  *   autopilot.mjs report <site> --did "..." [--result "..."] [--next "..."] [--ask "..."]
  *   autopilot.mjs off <site>   |   list   |   setup <site> (the message that links a chat)
  *   autopilot.mjs link [--forget]           connect to the phone app's sync; the person types the sync code, hidden
+ *                                           (the database's owner can use sync-server/link-owner.mjs instead: nothing to type)
  *
  * Goals: home, reach:<miles>, clients:<value|income|owners|older|newer>, reviews:<number>, clicks, rival:<name>, service:<name>
  * Files: ~/.config/seo-god-mode/autopilot/ (clients.json, sync.json, sync-code). Never printed: the sync code.
