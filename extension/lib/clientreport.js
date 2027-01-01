@@ -33,7 +33,9 @@ export function monthData(d, m, today = new Date().toISOString().slice(0, 10)) {
       const pEnd = upTo === end ? monthEnd(prev) : [`${prev}-${String(n).padStart(2, "0")}`, monthEnd(prev)].sort()[0], before = totals(g.days, prev + "-01", pEnd), y = shiftMonth(m, -12);
       const lists = g.month?.m === m ? { queries: g.month.queries, pages: g.month.pages, when: "month" } : g.end >= from && g.start <= upTo && m === g.end.slice(0, 7) ? { queries: g.queries, pages: g.pages, when: `${day(g.start)} to ${day(g.end)}` } : null;
       out.google = { now, before, part: upTo < end, year: totals(g.days, y + "-01", upTo === end ? monthEnd(y) : `${y}-${String(Math.min(n, 28)).padStart(2, "0")}`), upTo, since: g.days[0][0] > from ? g.days[0][0] : null,
-        chart: points(g.days, from, upTo, "c"), shown: points(g.days, from, upTo, "i"), lists, compared: before.full, ai: g.month?.m === m ? g.month.ai : m === g.end.slice(0, 7) && g.ai ? { ...g.ai, days: 28 } : null };
+        chart: points(g.days, from, upTo, "c"), shown: points(g.days, from, upTo, "i"), lists, compared: before.full };
+      const A = g.ai?.days?.length ? totals(g.ai.days, from, upTo) : null, B = A && totals(g.ai.days, prev + "-01", pEnd);
+      if (A?.i) out.google.ai = { now: A, before: B, pages: (lists?.when === "month" ? g.month.aiPages : lists && g.ai.pages) || [] };
     }
   }
 
@@ -63,6 +65,7 @@ export function monthData(d, m, today = new Date().toISOString().slice(0, 10)) {
 export function summaryOf(x) {
   const out = [], g = x.google, moved = (a, b) => (a === b ? "the same as" : a > b ? "up from" : "down from");
   if (g) out.push(`Google showed the website ${num(g.now.i)} times and ${plural(g.now.c, "person")} clicked through`.replace("persons", "people") + (g.compared ? `, ${moved(g.now.c, g.before.c)} ${num(g.before.c)} ${g.part ? "in the same days of" : "in"} ${monthName(shiftMonth(x.m, -1), false)}.` : "."));
+  if (g?.ai?.now.c && g.ai.now.c <= g.now.c) out.push(`${num(g.ai.now.c)} of those came from Google's AI answers.`);
   if (x.score) out.push(`The website scores ${x.score.now.overall} out of 100${x.score.before ? `, ${moved(x.score.now.overall, x.score.before.overall)} ${x.score.before.overall}` : ""}.`);
   if (x.area) out.push(`It's in the top 3 on ${x.area.google ? "Google" : "Google Maps"} in ${x.area.top3} of ${plural(x.area.n, "town")} checked${x.area.first ? `, and first in ${x.area.first}` : ""}.`);
   if (x.rivals.length) out.push(`We saw ${plural(x.rivals.length, "move")} by competitors.`);
@@ -99,7 +102,12 @@ export function reportBody(x, { by = "", note = "" } = {}) {
       if (q.length) sec("What people searched", table(q, "Search", (k) => k) + `<p class="fine">Google leaves out rare searches to protect privacy, so these add up to less than the total.</p>${fine}`);
       if (p.length) sec("Pages people found", table(p, "Page", (k) => (pathOf(k) === "/" ? "Homepage" : pathOf(k))) + fine);
     }
-    if (g.ai?.i) sec("Google's AI answers", `<p>Google's AI answers showed the website ${num(g.ai.i)} times${g.ai.days ? ` over ${g.ai.days} days` : " this month"}, with ${plural(g.ai.c, "click")}.</p>`);
+    if (g.ai) {
+      const d2 = (k) => (g.ai.before.full ? delta(k, g.ai.now, g.ai.before) : null), ap = g.ai.pages.filter((r) => r.i).slice(0, 6);
+      sec("Google's AI answers", `<p>How often the answers Google writes itself (AI Overviews and AI Mode) showed the website. These are part of the Google numbers above.</p>
+      <div class="tiles">${tile("Clicks", num(g.ai.now.c), d2("c"))}${tile("Times shown", num(g.ai.now.i), d2("i"))}${tile("Click rate", (g.ai.now.ctr * 100).toFixed(1) + "%", d2("ctr"))}</div>
+      ${ap.length ? `<table><tr><th>Page</th><th>Clicks</th><th>Shown</th></tr>${ap.map((r) => `<tr><td>${esc(pathOf(r.k) === "/" ? "Homepage" : pathOf(r.k))}</td><td>${num(r.c)}</td><td>${num(r.i)}</td></tr>`).join("")}</table>${g.lists.when === "month" ? "" : `<p class="fine">Pages: ${g.lists.when}.</p>`}` : ""}`);
+    }
   }
   if (x.area || x.keywords.length) sec("Where you rank", `${x.keywords.length ? `<table><tr><th>Search</th><th>Before</th><th>Now</th></tr>${x.keywords.map((k) => `<tr><td>${esc(k.q)}</td><td>${k.before ? (k.before.pos ? "#" + k.before.pos : "–") : ""}</td><td>${k.now ? "#" + k.now : "–"}</td></tr>`).join("")}</table><p class="fine">“–” means not on the results we checked. Google shows different people different results.</p>` : ""}
       ${x.area ? `<p class="cap">Town by town, ${day(x.area.t)}</p>${x.area.towns.length ? `<table><tr><th>Town</th><th>Spot</th></tr>${x.area.towns.map((t) => `<tr><td>${esc(t.label)}</td><td>#${t.rank}${t.via ? " on Maps" : ""}</td></tr>`).join("")}</table>` : `<p>Not found yet in the ${plural(x.area.n, "town")} checked.</p>`}` : ""}`);

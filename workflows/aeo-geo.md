@@ -54,7 +54,7 @@ On money pages and FAQs:
 
 ### 5. Visibility check
 
-- Google first: Search Console's **Generative AI performance report** (clicks, impressions and CTR in AI Overviews and AI Mode, by page, country and device), then the AI query groups in Insights if the property has them. It leaves out the Gemini app. From the command line: `gsc.py performance --scope generativeAi --dimensions page`.
+- Google first: Search Console's **Generative AI performance report** (clicks, impressions and CTR in AI Overviews and AI Mode, by page, country and device), then the AI query groups in Insights if the property has them. It leaves out the Gemini app and never gives the questions. The extension and phone app show it under Search Console. From the command line: `gsc.py performance --scope generativeAi --dimensions page`.
 - ChatGPT, Perplexity and Copilot, manually: ask 5–10 real customer questions in ChatGPT, Perplexity, Google AI Mode/Overviews, Copilot (logged out where possible, location set). Record whether the client is mentioned or cited, who is cited instead, and which sources appear. Save to `<client>/data/ai-visibility-<date>.md`.
 - Paid trackers exist (see `references/tools.md`); results vary by run, so compare trends, not single answers.
 - Checkpoint: `--source ai_manual --metric prompts_mentioned --value "3/10"`.

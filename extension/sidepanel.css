@@ -645,6 +645,7 @@ details.fold[open] > summary::before { transform: rotate(180deg); }
 .gsn button[aria-pressed="true"] { background: var(--ink); color: var(--paper); border-color: var(--ink); }
 .glist { margin-top: 18px; }
 .gtiles { display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; }
+.gtiles.g3 { grid-template-columns: repeat(3, 1fr); }
 .gtiles button { display: grid; justify-items: start; align-content: start; gap: 0; padding: 8px 10px; text-align: left; border-radius: var(--r-sm); font-weight: 500; }
 .gtiles button[aria-pressed="true"] { border-color: var(--ink); box-shadow: inset 0 0 0 1px var(--ink); }
 .gtiles small { color: var(--muted); font-size: 11.5px; white-space: nowrap; } .gtiles b { font: 750 20px/1.25 var(--display); }

@@ -139,7 +139,7 @@ flowchart LR
 
 ### 📈 Clicks, competitor news and a monthly client report
 
-Connect Google Search Console once ([10 minutes, read only](docs/CONNECT.md)) and every business shows its clicks, how often Google shows it and its average spot, with charts, searches and pages. It tells you when a page really drops, when Google removes one, and when a competitor adds pages, changes its homepage title or gets reviews faster than you. **Monthly report** turns the month into a PDF you can send to a client.
+Connect Google Search Console once ([10 minutes, read only](docs/CONNECT.md)) and every business shows its clicks, how often Google shows it and its average spot, with charts, searches and pages, plus the clicks that came from Google's AI answers and which pages they used. It tells you when a page really drops, when Google removes one, and when a competitor adds pages, changes its homepage title or gets reviews faster than you. **Monthly report** turns the month into a PDF you can send to a client.
 
 <p align="center">
   <img src="assets/mobile-google.png" alt="Android app: clicks and times shown from Google Search Console" width="220">

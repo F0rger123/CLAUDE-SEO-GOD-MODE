@@ -71,7 +71,7 @@ Compete opens on a home screen: **where your site ranks** for every search you'v
 
 Add any website and it's scanned straight away. Every whole-site scan of a tracked site adds a point to its score chart (overall, SEO, AEO, GEO), and every Google search you analyze in Compete records where each tracked site ranks, so you get a keyword position chart too. Click a site for its full history, keywords and scans.
 
-**Google Search Console:** connect it once under **Settings > Google Search Console** (steps in [CONNECT.md](../docs/CONNECT.md)). Each business and client then shows clicks, times shown, click rate and average spot with charts, the searches and pages behind them, and whether its main pages are in Google. Real drops become alerts; small ups and downs stay quiet.
+**Google Search Console:** connect it once under **Settings > Google Search Console** (steps in [CONNECT.md](../docs/CONNECT.md)). Each business and client then shows clicks, times shown, click rate and average spot with charts, the searches and pages behind them, whether its main pages are in Google, and the clicks that came from Google's AI answers (AI Overviews and AI Mode), page by page. Real drops become alerts; small ups and downs stay quiet.
 
 **Your biggest competitors:** opening a business in Track lists them with the reason for each, where they're ahead and what to do. **See what they do** compares their pages with yours and looks for websites that link to them and not to you (it needs access to all sites, and searches Google four times in a background tab).
 

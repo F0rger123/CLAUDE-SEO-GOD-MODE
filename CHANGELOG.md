@@ -1,5 +1,11 @@
 # Changelog
 
+## 2.23.0 (2027-01-01): clicks from Google's AI answers
+
+- **New under Search Console: Google's AI answers.** Clicks, times shown and click rate from AI Overviews and AI Mode, with a chart, the pages they used, and how many of all Google clicks came from there. Works with the Search Console connection you already have; press Read again once. Google doesn't say which questions people asked.
+- **New alerts and next moves**: clicks from AI answers really dropped or grew, AI answers use a page much less, and a page that is shown there a lot but hardly clicked.
+- The monthly report and the prompts use these numbers too.
+
 ## 2.22.0 (2027-01-01): faster scans, new AI search checks
 
 - **Area scans are faster**: Google Maps towns are searched two at a time (on phones with the memory for it), and the app moves on as soon as a results page stops changing instead of waiting for its last pictures. No extra Google searches, so no extra robot checks.

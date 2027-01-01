@@ -29,7 +29,11 @@ async function google(route) {
   if (/\/sitemaps$/.test(u)) return json({ sitemap: [{ path: O + "/sitemap.xml", errors: "0", warnings: "0", lastDownloaded: ago(2) }] });
   const b = JSON.parse(r.postData());
   if (/inspect$/.test(u)) { const bad = dropped.on && b.inspectionUrl.endsWith("/york"); return json({ inspectionResult: { indexStatusResult: { verdict: bad ? "NEUTRAL" : "PASS", coverageState: bad ? "Crawled - currently not indexed" : "Submitted and indexed", lastCrawlTime: ago(4) } } }); }
-  if (b.scope) return json({ rows: [{ keys: [END], clicks: 3, impressions: 120, position: 2 }] });
+  // Like Google: no searches and no spot for the AI answers.
+  if (b.scope) {
+    const o2 = b.endDate < iso(Date.parse(END) - 27 * DAY), d = b.dimensions[0], k = d === "page" ? [O + "/metal-roofs", O + "/"] : d === "device" ? ["MOBILE", "DESKTOP"] : Array.from({ length: 90 }, (_, i) => iso(Date.parse(END) - i * DAY));
+    return d === "query" ? json({}, 400) : json({ rows: k.map((x, i) => ({ keys: [x], clicks: d === "date" ? i % 3 ? 0 : 1 : o2 ? 2 : 5 - i, impressions: d === "date" ? 12 + (i % 5) : 160 - i * 40 })) });
+  }
   const dim = b.dimensions[0], old = b.endDate < iso(Date.parse(END) - 27 * DAY);
   if (dim === "date") { const rows = []; for (let t = Math.max(Date.parse(b.startDate), Date.parse(END) - 480 * DAY); iso(t) <= END && iso(t) <= b.endDate; t += DAY) { const [c, i, p] = daily(iso(t)); rows.push({ keys: [iso(t)], clicks: c, impressions: i, position: p }); } return json({ rows }); }
   return json({ rows: LISTS[dim].map(([k, c, i, p]) => ({ keys: b.dimensions.length > 1 ? [k, O + "/metal-roofs"] : [k], clicks: old ? c * 2 : c, impressions: i, position: p })) });
@@ -72,9 +76,10 @@ try {
   // The biggest competitors, from the area map: why, the plan, and a study saved by the phone.
   await p.waitForSelector("[data-br]");
   const br = await p.$$eval("[data-br]", (xs) => xs.map((x) => x.textContent)); assert.ok(br.length >= 1 && /You track it/.test(br[0]) && /See what they do/.test(br[0]), br[0]);
-  await p.click("[data-br] summary"); await p.waitForSelector("[data-br][open] [data-br-study]"); await p.locator("#gscbox .gchart").scrollIntoViewIfNeeded();
-  const box = await p.locator("#gscbox .gchart").boundingBox(); await p.mouse.move(box.x + box.width / 2, box.y + 60); await p.waitForSelector(".gtip:not([hidden])"); assert.match(await p.textContent(".gtip"), /before/);
+  await p.click("[data-br] summary"); await p.waitForSelector("[data-br][open] [data-br-study]"); await p.locator("#gscbox .gchart").first().scrollIntoViewIfNeeded();
+  const box = await p.locator("#gscbox .gchart").first().boundingBox(); await p.mouse.move(box.x + box.width / 2, box.y + 60); await p.waitForSelector(".gtip:not([hidden])"); assert.match(await p.textContent(".gtip"), /before/);
   await p.$eval("#gscbox", (e) => e.scrollIntoView()); await shot(p, "ext-gsc", { fullPage: true });
+  assert.match(await p.textContent("#gscbox"), /Google's AI answers/); await p.click('[data-gam="i"]'); await p.waitForSelector('[data-gam="i"][aria-pressed="true"]');
   for (const n of ["7", "90", "365"]) { await p.click(`[data-gsn="${n}"]`); await p.waitForSelector(`[data-gsn="${n}"][aria-pressed="true"]`); }
   await p.click('[data-gsm="p"]'); await p.waitForSelector('[data-gsm="p"][aria-pressed="true"]'); await p.click('[data-gsl="pages"]'); await p.waitForFunction(() => /metal-roofs/.test(document.querySelector(".gtable")?.textContent));
   // A page that falls out of Google is an alert the next time it's read.
@@ -112,7 +117,9 @@ try {
   await p.waitForFunction(() => document.querySelector(".gsites .s-fail, .gsites .s-pass") && !document.querySelector("#gscnow[disabled]"), null, { timeout: 20000 }); await p.$eval("#gscsetup", (e) => e.scrollIntoView()); await shot(p, "app-connect");
   await tab("sites"); await p.waitForSelector(".mv"); await shot(p, "app-home");
   await p.evaluate((o) => document.querySelector(`[data-open="${o}"]`).click(), O); await p.click('[data-stab="google"]'); await p.waitForSelector(".gchart");
-  await p.click('[data-gsm="i"]'); await p.waitForSelector('[data-gsm="i"][aria-pressed="true"]'); await p.locator(".gchart").tap(); await p.waitForTimeout(3500); await p.evaluate(() => scrollTo(0, document.querySelector(".segs").getBoundingClientRect().top + scrollY - 110)); await p.locator(".gchart").tap(); await p.waitForSelector(".gtip:not([hidden])"); await shot(p, "app-google");
+  await p.click('[data-gsm="i"]'); await p.waitForSelector('[data-gsm="i"][aria-pressed="true"]'); await p.locator(".gchart").first().tap(); await p.waitForTimeout(3500); await p.evaluate(() => scrollTo(0, document.querySelector(".segs").getBoundingClientRect().top + scrollY - 110)); await p.locator(".gchart").first().tap(); await p.waitForSelector(".gtip:not([hidden])"); await shot(p, "app-google");
+  await p.click('[data-gam="ctr"]'); await p.waitForSelector('[data-gam="ctr"][aria-pressed="true"]'); await p.evaluate(() => { const h = [...document.querySelectorAll("h2")].find((x) => /AI answers/.test(x.textContent)); scrollTo(0, h.getBoundingClientRect().top + scrollY - 110); }); await p.waitForTimeout(300);
+  await p.locator(".gchart").nth(1).tap(); await p.waitForFunction(() => /%/.test(document.querySelectorAll(".gtip")[1]?.textContent)); await shot(p, "app-google-ai");
   assert.equal(await p.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true, "nothing sticks out sideways");
   await p.click('[data-stab="overview"]'); await p.click("#monthly"); await p.waitForSelector("#crpdf"); await p.waitForTimeout(500); await shot(p, "app-month");
   const [dl] = await Promise.all([p.waitForEvent("download"), p.click("#crpdf")]); console.log("phone report:", checkPdf(fs.readFileSync(await dl.path()), "app-report"), "pages");

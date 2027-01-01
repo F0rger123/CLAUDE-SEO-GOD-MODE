@@ -8,7 +8,8 @@
  * a phone shows them without connecting anything.
  *
  * Saved: { t, property, start, end, days: [[date, clicks, impressions, position]], queries, pages, devices, countries:
- * [{ k, c, i, p, pc, pi, pp }] (last 28 days, and the 28 before as p*), ai, sitemaps, index, month }.
+ * [{ k, c, i, p, pc, pi, pp }] (last 28 days, and the 28 before as p*), ai: { c, i, pc, pi, days, pages, devices } (only
+ * Google's AI answers, already counted in the numbers above), sitemaps, index, month }.
  */
 const API = "https://www.googleapis.com/webmasters/v3", INSPECT = "https://searchconsole.googleapis.com/v1/urlInspection/index:inspect", TOKEN = "https://oauth2.googleapis.com/token";
 const SCOPE = "https://www.googleapis.com/auth/webmasters.readonly";
@@ -104,6 +105,19 @@ export function fillDays(rows, today) {
   return out;
 }
 
+/** Google's numbers for its AI answers start here; before that there is nothing to compare with. */
+const AI_SINCE = "2026-05-18";
+/** One page under one address: Google lists http, https, www and a last slash apart. */
+function samePage(rows) {
+  const m = new Map();
+  for (const x of rows || []) {
+    let key = x.k; try { const u = new URL(x.k); key = u.hostname.replace(/^www\./, "") + u.pathname.replace(/\/+$/, "") + u.search; } catch { /* kept as it is */ }
+    const o = m.get(key);
+    if (!o) m.set(key, { ...x }); else { if (x.i > o.i || (x.i === o.i && x.k.startsWith("https:"))) o.k = x.k; for (const f of ["c", "i", "pc", "pi"]) o[f] += x[f]; }
+  }
+  return [...m.values()].sort((a, b) => b.c - a.c || b.i - a.i || b.pi - a.pi);
+}
+
 /** Everything about one website. was: what was saved before, so finished parts aren't asked for again. */
 async function readSite(call, sites, origin, { was = null, list = null, now = Date.now() } = {}) {
   const prop = propertyFor(origin, list || (await sites()));
@@ -118,17 +132,21 @@ async function readSite(call, sites, origin, { was = null, list = null, now = Da
   const both = async (dim, n) => pair(...(await Promise.all([q(a, end, [dim]), q(b0, b1, [dim])])), n);
   // A domain property also lists the pages of its subdomains (a staging site, a shop): only this website's own count.
   const own = (rows) => rows.filter((x) => { try { return new URL(x.k).hostname.replace(/^www\./, "") === new URL(origin).hostname.replace(/^www\./, ""); } catch { return true; } });
-  const [queries, allPages, devices, countries, qp, maps, ai, ai0] = await Promise.all([both("query", 60), both("page", 40), both("device", 5), both("country", 8), q(a, end, ["query", "page"]),
-    call(base + "/sitemaps").catch(() => null), q(a, end, ["date"], { scope: "generativeAi" }).catch(() => null), q(b0, b1, ["date"], { scope: "generativeAi" }).catch(() => null)]);
+  // The part of it that came from Google's AI answers (AI Overviews and AI Mode). Google doesn't say for which searches.
+  const AI = { scope: "generativeAi" }, aiPair = async (dim, f, t, f0, t0, n) => { const r = await Promise.all([q(f, t, [dim], AI), q(f0, t0, [dim], AI)]).catch(() => null); return r && pair(...r, n).map(({ p, pp, ...x }) => x); };
+  const [queries, allPages, devices, countries, qp, maps, aiRows, aiPages, aiDevices] = await Promise.all([both("query", 60), both("page", 40), both("device", 5), both("country", 8), q(a, end, ["query", "page"]),
+    call(base + "/sitemaps").catch(() => null), q([plus(today, -486), AI_SINCE].sort()[1], end, ["date"], { ...AI, rowLimit: 25000 }).catch(() => null), aiPair("page", a, end, b0, b1, 40), aiPair("device", a, end, b0, b1, 5)]);
   const pages = own(allPages);
   // Which page Google shows for each search: the one seen most.
   const page = new Map(); for (const r of qp) { const [k, u] = r.keys; if (!page.has(k) || page.get(k)[1] < r.impressions) page.set(k, [u, r.impressions]); }
   for (const x of queries) if (page.has(x.k)) x.u = page.get(x.k)[0];
-  const tot = (rows) => (rows ? { c: sum(rows, (r) => r.clicks), i: sum(rows, (r) => r.impressions) } : null), A = tot(ai), B = tot(ai0);
+  const aiDays = [], got = new Map((aiRows || []).map((r) => [r.keys[0], r]));
+  for (let d = [...got.keys()].sort()[0]; d && d <= end; d = plus(d, 1)) aiDays.push([d, got.get(d)?.clicks || 0, got.get(d)?.impressions || 0, null]);
+  const A = totals(aiDays, a, end), B = totals(aiDays, b0, b1);
   // The last full month, for the client report: asked for once, when Google has finished it.
   const m = lastMonth(today), done = end >= monthEnd(m);
-  let month = was?.month?.m === m && was.property === prop.url ? was.month : null;
-  if (!month && done) { const p = shiftMonth(m, -1), get = async (dim) => pair(...(await Promise.all([q(m + "-01", monthEnd(m), [dim]), q(p + "-01", monthEnd(p), [dim])])), 15); month = { m, queries: await get("query"), pages: own(await get("page")), ai: tot(await q(m + "-01", monthEnd(m), ["date"], { scope: "generativeAi" }).catch(() => null)) }; }
+  let month = was?.month?.m === m && was.property === prop.url && "aiPages" in was.month ? was.month : null;
+  if (!month && done) { const p = shiftMonth(m, -1), get = async (dim) => pair(...(await Promise.all([q(m + "-01", monthEnd(m), [dim]), q(p + "-01", monthEnd(p), [dim])])), 15); month = { m, queries: await get("query"), pages: own(await get("page")) }; const ap = await aiPair("page", m + "-01", monthEnd(m), p + "-01", monthEnd(p), 15); month.aiPages = ap && samePage(own(ap)); }
   // Is it in Google? The homepage and the pages that were seen the most (Google allows 2,000 of these a day).
   const home = origin + "/", seen = [...pages].sort((x, y) => Math.max(y.i, y.pi) - Math.max(x.i, x.pi)).map((x) => x.k).filter((u) => !u.includes("#") && (origin.startsWith("http:") || u.startsWith("https:")));
   const urls = [...new Set([seen.find((u) => { try { return new URL(u).pathname === "/"; } catch { return false; } }) || home, ...seen])].slice(0, 10), index = [];
@@ -139,7 +157,7 @@ async function readSite(call, sites, origin, { was = null, list = null, now = Da
     if (x) index.push({ u, ok: x.verdict === "PASS", state: x.coverageState || "", crawled: x.lastCrawlTime || null, had: !!(old?.ok || old?.had) });
   }
   return { t: new Date(now).toISOString(), property: prop.url, level: prop.level, start: a, end, days, queries, pages, devices, countries,
-    ai: A ? { ...A, pc: B?.c ?? null, pi: B?.i ?? null } : null,
+    ai: aiRows ? { c: A.c, i: A.i, pc: B.c, pi: B.i, days: aiDays, pages: aiPages && samePage(own(aiPages)), devices: aiDevices } : null,
     sitemaps: maps ? (maps.sitemap || []).slice(0, 10).map((s) => ({ path: s.path, errors: +s.errors || 0, warnings: +s.warnings || 0, read: s.lastDownloaded || null })) : null,
     index: index.length ? index : was?.index || null, month };
 }
@@ -194,6 +212,21 @@ export function gscMoves(g) {
       `${listOf(fell.map((x) => `“${x.k}” (average spot ${x.pp} to ${x.p})`))}.`, "Bring the page that shows for it up to date: answer that search better than the pages above it.");
     if (up) add("win", `up:${mo}`, 45, `More clicks from Google: ${num(before.c)} to ${num(now.c)}`, `Last 28 days next to the 28 before.${yr}`);
   }
+  const ai = g.ai?.days?.length ? periods(g.ai) : null, ap = g.ai?.pages || [];
+  if (ai) {
+    const { now, before } = ai, rate = now.i ? now.c / now.i : 0;
+    if (before.full) {
+      const less = ap.filter((x) => x.pi >= 100 && x.i < x.pi / 2).sort((x, y) => y.pi - y.i - (x.pi - x.i));
+      if (now.c !== before.c && clear(now.c, before.c, { min: 8 })) now.c > before.c ? add("win", `aiup:${mo}`, 44, `More clicks from Google's AI answers: ${num(before.c)} to ${num(now.c)}`, `Last 28 days next to the 28 before. They showed the site ${times(now.i)}, ${times(before.i)} before.`)
+        : add("alert", `aidown:${mo}`, 72, `Fewer clicks from Google's AI answers: ${num(before.c)} to ${num(now.c)}`, `Last 28 days next to the 28 before. They showed the site ${times(now.i)}, ${times(before.i)} before.`, "Look at which page lost them below, then bring its answers and facts up to date.");
+      if (less.length) add("alert", `aigone:${mo}`, 66, less.length === 1 ? `Google's AI answers use ${pageName(less[0].k)} less` : `Google's AI answers use ${less.length} pages less`,
+        `Times shown, last 28 days next to the 28 before: ${listOf(less.map((x) => `${pageName(x.k)} (${num(x.pi)} to ${num(x.i)})`))}.`, "Check the page still loads and still answers its question near the top. Update anything out of date: prices, years, steps.");
+    }
+    // Much less than this site's own usual: people read the answer and had no reason to go on to the page.
+    const idle = ap.filter((x) => x.i >= 100 && now.c >= 5 && x.c / x.i < rate / 3).sort((x, y) => y.i - x.i);
+    if (idle.length) add("do", `aidull:${idle[0].k}`, 46, `In AI answers but hardly clicked: ${pageName(idle[0].k)}`, `Google's AI answers showed it ${times(idle[0].i)} in 28 days, for ${clicks(idle[0].c)}. Across this site it's about ${(rate * 100).toFixed(1)}%.`,
+      "Give people something the answer can't: real job photos, a price for their own case, a checklist or a quick quote. Say so in the title and the first lines.");
+  }
   const near = g.queries.filter((x) => x.i >= 30 && x.p >= 4 && x.p <= 15).sort((a, b) => b.i - a.i);
   if (near.length) add("do", `near:${near[0].k}`, 62, `Almost there: “${near[0].k}”`, `Google showed the site ${times(near[0].i)} in 28 days at an average spot of ${near[0].p}, for ${clicks(near[0].c)}.${near.length > 1 ? ` Also close: ${listOf(near.slice(1).map((x) => `“${x.k}” (${x.p})`), 2)}.` : ""}`,
     `Improve ${near[0].u ? pathOf(near[0].u) === "/" ? "the homepage" : pathOf(near[0].u) : "the page that shows for it"}: say it in the title and a heading, and add a section that answers it with real detail.`);
@@ -246,7 +279,25 @@ const nameIn = (list, k) => (list === "pages" ? (pathOf(k) === "/" ? "Homepage" 
 const country = (k) => ({ usa: "United States", can: "Canada", gbr: "United Kingdom", ind: "India", aus: "Australia", mex: "Mexico", deu: "Germany", fra: "France", phl: "Philippines", bra: "Brazil", irl: "Ireland", esp: "Spain", ita: "Italy", nld: "Netherlands" })[k] || k.toUpperCase();
 const moved = (x) => (x.c === x.pc ? "" : `<i class="${x.c > x.pc ? "up" : "down"}">${x.c > x.pc ? "+" : "−"}${Math.abs(x.c - x.pc)}</i>`);
 
-/** ui: { m: metric, n: days, list, all }. Buttons carry data-gsm, data-gsn, data-gsl and data-gsall. */
+/** What came from Google's AI answers, over the same period as the rest. */
+function aiHtml(g, ui, n) {
+  const A = g.ai, head = `<h2 class="sec">Google's AI answers</h2>`; if (!A) return "";
+  // Saved by an older version: totals only.
+  if (!A.days) return `<p class="gline"><b>Google's AI answers</b> showed the site ${times(A.i)} in 28 days, with ${clicks(A.c)}.</p>`;
+  if (!A.days.length) return `${head}<p class="lede">Google's AI answers haven't shown this site yet.</p>`;
+  const P = periods(A, n), all = periods(g, n).now, m = ui.am === "i" || ui.am === "ctr" ? ui.am : "c", from = P.from < A.days[0][0] ? A.days[0][0] : P.from;
+  const now = points(A.days, from, P.to, m), before = P.before.full ? points(A.days, plus(P.from, -n), plus(P.from, -1), m) : [], same = before.length === now.length;
+  const rows = (A.pages || []).filter((x) => x.i || x.pi), max = ui.aall ? rows.length : 8, cmp = P28(g) && periods(A).before.full, dev = (A.devices || []).filter((x) => x.c), dc = sum(dev, (x) => x.c);
+  return `${head}<p class="lede">People who saw this site in an AI Overview or AI Mode.${P.now.c && all.c >= P.now.c ? ` <b>${num(P.now.c)} of ${clicks(all.c)}</b> from Google came from there.` : ""}</p>
+    <div class="gtiles g3" role="group" aria-label="Number in the AI answers chart">${["c", "i", "ctr"].map((k) => { const d = delta(k, P.now, P.before); return `<button data-gam="${k}" aria-pressed="${k === m}"><small>${METRICS[k]}</small><b>${show(k, valueOf(P.now, k))}</b><i class="${d?.cls || ""}">${d ? d.text : "&nbsp;"}</i></button>`; }).join("")}</div>
+    <div class="gplot">${gscChart(now, same ? before : [], m, { h: 130 })}<div class="gtip" hidden></div></div>
+    <div class="legend"><span class="main"><i></i>${day(from)} to ${day(P.to, true)}</span>${same ? `<span class="k4"><i></i>The ${RANGES[n]} before</span>` : ""}</div>
+    ${rows.length ? `<table class="mini gtable"><tr><th>Page in AI answers</th><th>Clicks</th><th>Shown</th><th>Rate</th></tr>${rows.slice(0, max).map((x) => `<tr><td>${esc(nameIn("pages", x.k))}</td><td class="num">${num(x.c)} ${cmp ? moved(x) : ""}</td><td class="num">${num(x.i)}</td><td class="num">${x.i ? show("ctr", x.c / x.i) : "–"}</td></tr>`).join("")}</table>
+      ${rows.length > max ? `<div class="btns"><button data-gaall>Show all ${rows.length}</button></div>` : ""}` : ""}
+    <p class="unknowns">${rows.length ? `Pages: ${day(g.start)} to ${day(g.end)}${cmp ? ", next to the 28 days before" : ""}. One answer can show two pages, so these can add up to more than the total. ` : ""}${dc ? `Clicks by device: ${dev.map((x) => `${nameIn("devices", x.k).toLowerCase()} ${Math.round((100 * x.c) / dc)}%`).join(", ")}. ` : ""}Google doesn't say which questions people asked.</p>`;
+}
+
+/** ui: { m: metric, n: days, list, all, am: AI metric, aall }. Buttons carry data-gsm, data-gsn, data-gsl, data-gsall, data-gam and data-gaall. */
 export function gscHtml(g, ui = {}) {
   const m = METRICS[ui.m] ? ui.m : "c", n = RANGES[ui.n] ? +ui.n : 28, list = LISTS[ui.list] ? ui.list : "queries";
   if (!g.days?.length) return `<p class="lede">Connected. Google hasn't shown this site in search results yet, or it was just added to Search Console. New numbers take 2 to 3 days.</p>`;
@@ -262,7 +313,7 @@ export function gscHtml(g, ui = {}) {
     <div class="gsn glist" role="group" aria-label="List">${Object.entries(LISTS).map(([k, l]) => `<button data-gsl="${k}" aria-pressed="${k === list}">${l}</button>`).join("")}</div>
     ${rows.length ? `<table class="mini gtable"><tr><th>${LISTS[list].replace(/ies$/, "y").replace(/(ch)es$/, "$1").replace(/s$/, "")}</th><th>Clicks</th><th>Shown</th><th>Spot</th></tr>${rows.slice(0, max).map((x) => `<tr><td>${esc(nameIn(list, x.k))}</td><td class="num">${num(x.c)} ${P28(g) ? moved(x) : ""}</td><td class="num">${num(x.i)}</td><td class="num">${x.p ?? "–"}</td></tr>`).join("")}</table>
       ${rows.length > max ? `<div class="btns"><button data-gsall>Show all ${rows.length}</button></div>` : ""}<p class="unknowns">${day(g.start)} to ${day(g.end)}${P28(g) ? ", next to the 28 days before" : ""}. Google leaves out rare searches to protect privacy, so these add up to less than the total.</p>` : `<p class="lede">Nothing here yet.</p>`}
-    ${g.ai ? `<p class="gline"><b>Google's AI answers</b> showed the site ${times(g.ai.i)} in 28 days${g.ai.pi != null && P28(g) ? ` (${num(g.ai.pi)} before)` : ""}, with ${clicks(g.ai.c)}.</p>` : ""}
+    ${aiHtml(g, ui, n)}
     ${g.index?.length ? `<details class="fold"${bad.length ? " open" : ""}><summary>In Google <small>${g.index.filter((x) => x.ok).length} of ${g.index.length} main pages</small></summary><div class="list">${g.index.map((x) => `<div class="factor"><span class="dot ${x.ok ? "s-pass" : MOVED.test(x.state) ? "s-part" : "s-fail"}"></span><div><b>${esc(nameIn("pages", x.u))}</b><small>${esc(x.state || (x.ok ? "In Google" : "Not in Google"))}${x.crawled ? ` · Google visited ${day(x.crawled.slice(0, 10))}` : ""}</small></div></div>`).join("")}</div></details>` : ""}
     ${g.sitemaps ? `<p class="unknowns">${g.sitemaps.length ? g.sitemaps.map((s) => `Sitemap ${esc(pathOf(s.path))}: ${s.errors ? `${s.errors} errors` : "no errors"}${s.read ? `, read ${day(s.read.slice(0, 10))}` : ", not read yet"}`).join(". ") + "." : "No sitemap is submitted in Search Console yet."}</p>` : ""}`;
 }
@@ -274,6 +325,8 @@ export function bindGsc(el, set) {
   el.querySelectorAll("[data-gsm]").forEach((b) => (b.onclick = () => set({ m: b.dataset.gsm })));
   el.querySelectorAll("[data-gsn]").forEach((b) => (b.onclick = () => set({ n: +b.dataset.gsn })));
   el.querySelectorAll("[data-gsl]").forEach((b) => (b.onclick = () => set({ list: b.dataset.gsl, all: false })));
+  el.querySelectorAll("[data-gam]").forEach((b) => (b.onclick = () => set({ am: b.dataset.gam })));
+  el.querySelectorAll("[data-gaall]").forEach((b) => (b.onclick = () => set({ aall: true })));
   el.querySelectorAll("[data-gsall]").forEach((b) => (b.onclick = () => set({ all: true })));
   el.querySelectorAll(".gchart[data-gp]").forEach((svg) => {
     const ps = JSON.parse(svg.dataset.gp), m = svg.dataset.gm, L = +svg.dataset.gl, R = +svg.dataset.gr, W = svg.viewBox.baseVal.width, tip = svg.parentElement.querySelector(".gtip"), cross = svg.querySelector(".cross");

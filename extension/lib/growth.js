@@ -46,6 +46,10 @@ Close to the top, shown often (improve the page that already ranks):
 ${near.map((x) => `- "${x.k}": shown ${x.i} times, average spot ${x.p.toFixed(1)}, ${x.c} clicks${x.u ? `, page ${pathOf(x.u)}` : ""}`).join("\n") || "- none"}
 Near the top but hardly clicked (title and description don't sell it):
 ${dull.map((x) => `- "${x.k}": shown ${x.i} times, ${x.c} clicks${x.u ? `, page ${pathOf(x.u)}` : ""}`).join("\n") || "- none"}${lost.length ? `\nPages losing clicks:\n${lost.map((x) => `- ${pathOf(x.k)}: ${x.pc} to ${x.c}`).join("\n")}` : ""}`);
+    const ap = (gsc.ai?.pages || []).filter((x) => x.i).slice(0, 8);
+    if (ap.length) out.push(`GOOGLE'S AI ANSWERS (Search Console, ${gsc.start} to ${gsc.end}, OBSERVED; Google doesn't give the questions)
+${ap.map((x) => `- ${pathOf(x.k)}: shown ${x.i} times, ${x.c} clicks`).join("\n")}
+Keep what these pages answer correct and near the top. Shown often but hardly clicked: add something the answer can't give (real photos, a price for their own case, a quick quote).`);
   } else unknown.push("real clicks and searches (connect Search Console)");
   if (ai?.rows?.length) {
     const miss = ai.rows.filter((r) => !(r.mentioned || []).some((m) => m.origin === d.biz.origin));

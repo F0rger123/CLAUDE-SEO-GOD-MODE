@@ -79,7 +79,7 @@ await test("connecting: signs in with the key, reads the site, and keeps nothing
     if (/\/sites$/.test(u)) return json({ siteEntry: [{ siteUrl: "sc-domain:a.com", permissionLevel: "siteFullUser" }, { siteUrl: "sc-domain:x.com", permissionLevel: "siteUnverifiedUser" }] });
     if (/sitemaps$/.test(u)) return json({ sitemap: [{ path: "https://a.com/sitemap.xml", errors: "0", warnings: "0" }] });
     if (/inspect$/.test(u)) return json({ inspectionResult: { indexStatusResult: { verdict: "PASS", coverageState: "Submitted and indexed" } } });
-    if (body.scope) return json({});
+    if (body.scope) { assert.ok(!body.dimensions.includes("query")); const d = body.dimensions[0]; return json({ rows: d === "date" ? [{ keys: ["2026-12-20"], clicks: 1, impressions: 5 }] : d === "page" ? [{ keys: ["https://a.com/x"], clicks: 1, impressions: 3 }, { keys: ["http://www.a.com/x/"], clicks: 0, impressions: 2 }, { keys: ["https://shop.a.com/y"], clicks: 9, impressions: 9 }] : [{ keys: ["MOBILE"], clicks: 1, impressions: 5 }] }); }
     const k = { date: "2026-12-23", query: "roofs", page: "https://a.com/roofs", device: "MOBILE", country: "usa" };
     return json({ rows: [{ keys: body.dimensions.map((d) => k[d]), clicks: 2, impressions: 9, position: 4.04 }] });
   };
@@ -91,10 +91,31 @@ await test("connecting: signs in with the key, reads the site, and keeps nothing
     assert.match(new URLSearchParams(calls[0][1].body).get("assertion"), /^[\w-]+\.[\w-]+\.[\w-]+$/);
     const g = await gsc.read("https://a.com", { now: NOW });
     assert.equal(g.end, "2026-12-23"); assert.equal(g.queries[0].u, "https://a.com/roofs"); assert.equal(g.index[0].ok, true);
+    assert.equal(g.ai.days.length, 4); assert.equal(g.ai.c, 1); assert.deepEqual(g.ai.pages.map((x) => [x.k, x.c, x.i]), [["https://a.com/x", 1, 5]]);
     assert.doesNotMatch(JSON.stringify(g), /PRIVATE|seo@p/);
     await assert.rejects(gsc.read("https://other.com"), /isn't in your Search Console/);
     await gsc.disconnect(); assert.equal(kept, null);
   } finally { globalThis.fetch = real; }
+});
+
+// ---- Google's AI answers
+const AI = (f, x = {}) => ({ c: 0, i: 0, pc: 0, pi: 0, days: daysOf(70, (k) => [...f(k), null]), pages: [], devices: [], ...x });
+await test("AI answers: tiles, chart and pages, and the change from the 28 days before", () => {
+  const h = gscHtml(G({ ai: AI((k) => (k < 28 ? [2, 50] : [1, 50]), { pages: [{ k: "https://a.com/<b>", c: 56, i: 1400, pc: 28, pi: 1400 }], devices: [{ k: "MOBILE", c: 42, i: 1 }, { k: "DESKTOP", c: 14, i: 1 }] }) }));
+  assert.match(h, /56 of 112 clicks/); assert.match(h, /▲ 100%/); assert.match(h, /4\.0%/); assert.match(h, /mobile 75%, desktop 25%/); assert.doesNotMatch(h, /\/<b>|NaN|undefined/);
+});
+await test("AI answers: never shown, an older save, and no access are all said honestly", () => {
+  assert.match(gscHtml(G({ ai: AI(() => [0, 0], { days: [] }) })), /haven't shown this site yet/); assert.match(gscHtml(G({ ai: { c: 3, i: 40, pc: 1, pi: 2 } })), /showed the site 40 times in 28 days, with 3 clicks/);
+  assert.doesNotMatch(gscHtml(G()), /AI answers/); assert.deepEqual(gscMoves(G({ ai: { c: 3, i: 40, pc: 90, pi: 900 } })), []);
+});
+await test("AI answers: a real drop, a page used less, and one nobody clicks", () => {
+  const ms = gscMoves(G({ ai: AI((k) => (k < 28 ? [1, 60] : [3, 90]), { pages: [{ k: "https://a.com/cost", c: 20, i: 600, pc: 40, pi: 700 }, { k: "https://a.com/old", c: 0, i: 10, pc: 9, pi: 400 }, { k: "https://a.com/idle", c: 0, i: 500, pc: 0, pi: 480 }] }) }));
+  assert.deepEqual(kinds(ms).sort(), ["gscaidown", "gscaidull", "gscaigone"]); assert.match(ms.find((m) => m.key.startsWith("gscaigone")).why, /\/old \(400 to 10\)/); assert.match(ms.find((m) => m.key.startsWith("gscaidull")).title, /\/idle/);
+  assert.deepEqual(gscMoves(G({ ai: AI(() => [1, 20]) })), []);
+});
+await test("AI answers in the client report use only that month", () => {
+  const d = { site: { origin: "https://a.com", name: "A", keywords: [] }, gsc: G({ days: daysOf(90, () => [4, 100, 6]), ai: AI(() => [1, 20], { days: daysOf(90, () => [1, 20, null]) }), month: { m: "2026-11", queries: [], pages: [], aiPages: [{ k: "https://a.com/cost", c: 30, i: 600, pc: 0, pi: 0 }] } }) };
+  const x = monthData(d, "2026-11", "2026-12-27"), h = reportHtml(x); assert.equal(x.google.ai.now.c, 30); assert.match(h, /30 of those came from Google&#39;s AI answers/); assert.match(h, /\/cost/); assert.doesNotMatch(h, /NaN|undefined/);
 });
 
 // ---- competitors
