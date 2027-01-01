@@ -8,14 +8,14 @@
 import { botChallenge, isNoindex, isNosnippet, LOCAL_TYPES, normalizeUrl, parseJsonld, parsePage, sameSite, schemaTypes } from "./pyparse.js";
 import { parseRobots, robotsAllows } from "./site.js";
 
-export const RUBRIC_VERSION = "2.2";
+export const RUBRIC_VERSION = "2.3";
 // The lookbehind stops a phone being read out of a longer number (an order number, a ZIP+4 run).
 const PHONE_RE = /(?<![\w+])(?:\+?1[\s.-]?)?\(?\d{3}\)?[\s.-]?\d{3}[\s.-]?\d{4}\b/g;
 const CRAWL_UA = "AgencyZeroSEO";
 export const SEARCH_BOTS = {
   Googlebot: "Mozilla/5.0 (compatible; Googlebot/2.1; +http://www.google.com/bot.html)",
   Bingbot: "Mozilla/5.0 (compatible; bingbot/2.0; +http://www.bing.com/bingbot.htm)",
-  "OAI-SearchBot": "Mozilla/5.0 (compatible; OAI-SearchBot/1.0; +https://openai.com/searchbot)",
+  "OAI-SearchBot": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36; compatible; OAI-SearchBot/1.4; +https://openai.com/searchbot",
   PerplexityBot: "Mozilla/5.0 (compatible; PerplexityBot/1.0; +https://perplexity.ai/perplexitybot)",
   "Claude-SearchBot": "Mozilla/5.0 (compatible; Claude-SearchBot/1.0; +https://www.anthropic.com)",
 };
@@ -25,7 +25,7 @@ const POLICY_BOTS = ["GPTBot", "ClaudeBot", "Google-Extended", "CCBot"];
 // counts only when a normal browser got the homepage and an AI crawler's user-agent got an error.
 export const AI_PROBE = {
   "OAI-SearchBot": SEARCH_BOTS["OAI-SearchBot"], PerplexityBot: SEARCH_BOTS.PerplexityBot, "Claude-SearchBot": SEARCH_BOTS["Claude-SearchBot"],
-  GPTBot: "Mozilla/5.0 AppleWebKit/537.36 (KHTML, like Gecko; compatible; GPTBot/1.1; +https://openai.com/gptbot)",
+  GPTBot: "Mozilla/5.0 AppleWebKit/537.36 (KHTML, like Gecko); compatible; GPTBot/1.4; +https://openai.com/gptbot",
   ClaudeBot: "Mozilla/5.0 AppleWebKit/537.36 (KHTML, like Gecko; compatible; ClaudeBot/1.0; +claudebot@anthropic.com)",
 };
 const SPOOF_PROBE = ["Googlebot", "Bingbot"];
@@ -107,6 +107,8 @@ export const SITE_CHECKS = {
   "site-contact": { why: "A clickable phone or email makes you easy to reach and confirms who you are.", goal: "Show a clickable phone number or email on the homepage and in schema.", guide: LOC, say: "show a clickable phone or email" },
   "site-cites": { why: "Claims backed by sources are more likely to be trusted and cited.", goal: "Back claims and statistics with links to their sources; never publish unsourced numbers.", guide: GEOW, say: "cite your sources" },
   "site-bing": { why: "ChatGPT search and Copilot use Bing's index.", goal: "Allow Bingbot and register the site in Bing Webmaster Tools.", guide: G + "workflows/bing-webmaster.md", say: "open the site to Bing", setup: true },
+  "site-aiuse": { why: "These settings ask AI search (ChatGPT, Copilot and others) not to use your pages in its answers. A plugin or CDN can switch them on without telling you.", goal: "Remove ai-input=no from the Content-Signal line in robots.txt and ai-grounding:disallow from the bingbot meta tag, unless the owner chose to stay out of AI answers. Keep ai-train=no if it's there: that only covers training.", guide: GEOW, say: "allow AI answers to use your pages", setup: true },
+  "site-twins": { why: "Pages that say the same thing with only a town or service name changed can count as doorway pages, which Google can drop or penalise.", goal: "Give each of these pages its own real facts (local jobs, photos, prices, travel, questions), or merge them into one and 301 the rest to it. Never invent local details.", guide: TECH, say: "make look-alike pages different" },
   "site-llms": { why: "llms.txt is an optional map for AI agents. Google Search does not use it.", goal: "Optionally publish /llms.txt listing key pages.", guide: GEOW, say: "add llms.txt" },
 };
 
@@ -155,6 +157,54 @@ function robotsFrom(r) {
   if (r.status >= 400 && r.status < 500 && r.status !== 429) return [];
   if (r.status !== 200) return [[["*"], [[false, "/"]]]];
   return parseRobots(r.body);
+}
+/**
+ * The crawlers a robots.txt tells not to use the whole site for AI answers: "Content-Signal: ai-input=no"
+ * (contentsignals.org; Cloudflare can add the line). ai-train=no alone is a training choice and doesn't count.
+ */
+export function aiInputOptOut(text) {
+  const out = []; let agents = [], lastWasAgent = false;
+  for (const raw of String(text || "").split(/\r\n|\r|\n/)) {
+    const line = raw.split("#")[0].trim(), at = line.indexOf(":");
+    if (at < 0) continue;
+    const key = line.slice(0, at).trim().toLowerCase(), val = line.slice(at + 1).trim().toLowerCase();
+    if (key === "user-agent") { agents = lastWasAgent ? [...agents, val] : [val]; lastWasAgent = true; continue; }
+    lastWasAgent = false;
+    // An optional path comes first; only the whole site ("/" or none) counts.
+    if (key === "content-signal" && (!val.startsWith("/") || /^\/\*?\s/.test(val)) && /\bai-input\s*=\s*no\b/.test(val)) for (const a of agents.length ? agents : ["*"]) if (!out.includes(a)) out.push(a);
+  }
+  return out;
+}
+const words = (s) => String(s || "").toLowerCase().match(/[a-z0-9']+/g) || [];
+/** Every run of 3 words in the page's sentences (paragraphs and list items of 8+ words: not menus or buttons). */
+export function pagePhrases(blocks) {
+  const out = new Set();
+  for (const [kind, text] of blocks) {
+    if (kind !== "p" && kind !== "li" && kind !== "dd") continue;
+    const w = words(text);
+    if (w.length >= 8) for (let i = 0; i < w.length - 2; i++) out.add(`${w[i]} ${w[i + 1]} ${w[i + 2]}`);
+  }
+  return out;
+}
+/**
+ * Pages that say nearly the same as another page: 70% or more of the shorter one's phrases are on the other. Phrases
+ * on every page (the footer) are left out. The usual case is one town page copied with the town's name swapped.
+ * phrases: [[url, Set]]. scripts/ai_answer/answer_check.py near_duplicates() does exactly the same.
+ */
+export function nearDuplicates(phrases) {
+  let sets = phrases.filter(([, s]) => s.size);
+  if (sets.length >= 3) {
+    const everywhere = [...sets[0][1]].filter((x) => sets.every(([, s]) => s.has(x)));
+    sets = sets.map(([u, s]) => { const own = new Set(s); everywhere.forEach((x) => own.delete(x)); return [u, own]; });
+  }
+  sets = sets.filter(([, s]) => s.size >= 60);
+  const out = [];
+  sets.forEach(([a, x], i) => { for (const [b, y] of sets.slice(i + 1)) {
+    const [small, big] = x.size <= y.size ? [x, y] : [y, x];
+    let same = 0; for (const f of small) if (big.has(f)) same++;
+    if (same / small.size >= 0.7) out.push({ a, b, share: same / small.size });
+  } });
+  return out.sort((p, q) => q.share - p.share);
 }
 const canFetch = (groups, agent, url) => robotsAllows(groups, agent.split("/")[0], url);
 
@@ -208,7 +258,7 @@ function analyse(resp, root, rp) {
     elapsed_ms: resp.elapsed_ms, x_robots_tag: resp.headers["x-robots-tag"] || "", blocked_by_robots: !canFetch(rp, "Googlebot", url) };
   const linksOut = [];
   if (resp.status === 200 && ctype.includes("html")) {
-    const p = parsePage(resp.body);
+    const p = resp._parsed || (resp._parsed = parsePage(resp.body));
     const { items, errors } = parseJsonld(p.jsonld);
     const internal = [], external = [];
     for (const link of p.links) {
@@ -227,7 +277,7 @@ function analyse(resp, root, rp) {
       internal_links: internal, external_links: external,
       images: p.images.map((i) => ({ ...i, src: i.src ? normalizeUrl(i.src, resp.final_url) : "" })),
       jsonld_types: [...new Set(items.flatMap((i) => schemaTypes(i)).filter(Boolean))].sort(), jsonld_errors: errors,
-      og: p.og, viewport: p.viewport,
+      og: p.og, viewport: p.viewport, bingbot_meta: p.meta.bingbot || "",
       indexable: !noindex && !page.blocked_by_robots && !page.redirect_chain.length && (canonical == null || canonical === normalizeUrl(resp.final_url)),
       js_shell_suspect: words < 80 && p.scriptCount >= 3,
       _parsed: p, _body: resp.body, _headers: resp.headers,
@@ -263,6 +313,7 @@ function checkPage(url, r) {
       if (qn && !visible.includes(qn)) fs.push({ tag: "OBSERVED", area: "schema", finding: `FAQPage question not in visible text: '${qn.slice(0, 70)}'`, url });
     }
   }
+  row.phrases = pagePhrases(meta.blocks);
   return [row, fs];
 }
 
@@ -307,7 +358,11 @@ export function siteOrigins(url) {
 /** Server speed of one URL: time to the first byte, one request at a time, the middle of 3 tries (null if none answered). */
 async function medianTtfb(url, signal = null) {
   const t = [];
-  for (let k = 0; k < 3; k++) { const r = await pyFetch(url, { timeout: 15000, signal }); if (r.ttfb_ms != null) t.push(r.ttfb_ms); }
+  for (let k = 0; k < 3; k++) {
+    const r = await pyFetch(url, { timeout: 15000, signal }); if (r.ttfb_ms != null) t.push(r.ttfb_ms);
+    // Two on the same side of a second: the middle of three would be on that side too, so the third isn't needed.
+    if (k === 1 && t.length === 2 && t[0] < 1000 === t[1] < 1000) return Math.round((t[0] + t[1]) / 2);
+  }
   t.sort((a, b) => a - b);
   return t.length ? t[Math.floor(t.length / 2)] : null;
 }
@@ -323,8 +378,20 @@ export async function rateSite(siteUrl, { maxPages = 30, onProgress = () => {}, 
   const stop = () => { if (signal?.aborted) throw new Error("Stopped"); };
   const cache = new Map();
   const get = (u, o) => { if (!cache.has(u)) cache.set(u, pyFetchS(u, o)); return cache.get(u); };
+  // Pages wait for one of CRAWL_AT_ONCE places. A place is used again as soon as its page is in, so one slow page
+  // doesn't hold up the others. The time to the first byte is counted from when the page gets its place.
+  let busy = 0; const line = [];
+  const getPage = (u) => {
+    if (!cache.has(u)) cache.set(u, (async () => {
+      if (busy >= CRAWL_AT_ONCE) await new Promise((go) => line.push(go)); else busy++;
+      try { return await pyFetchS(u); } finally { const next = line.shift(); next ? next() : busy--; }
+    })());
+    return cache.get(u);
+  };
   let site = normalizeUrl(siteUrl);
   onProgress("Loading the homepage…");
+  // Most sites don't redirect to another address, so what's read next is asked for together with the homepage.
+  for (const f of ["/robots.txt", "/llms.txt"]) get(normalizeUrl(f, site));
   const home = await pyFetchS(site);
   if (home.status == null) throw new Error(`Can't reach ${site}: ${home.error}`);
   // A homepage that isn't the real page (an error, or a firewall's bot check) can't be rated: the score would be made up.
@@ -332,6 +399,8 @@ export async function rateSite(siteUrl, { maxPages = 30, onProgress = () => {}, 
   if (home.status !== 200 || challenge) throw new Error(`Can't rate ${site}: the homepage returned ${challenge ? `a ${challenge} page` : `HTTP ${home.status}`}, not the site itself.`);
   { const f = new URL(home.final_url); site = normalizeUrl(f.origin + "/"); }
   const host = new URL(site).host;
+  // The homepage is already here: not fetched a second time for the crawl.
+  if (home.chain.length === 1 && home.url === site) cache.set(site, home);
 
   onProgress("Reading robots.txt and the sitemap…");
   // Asked for now, used further down: the other addresses of the homepage, and llms.txt. They load while the crawl runs.
@@ -340,6 +409,7 @@ export async function rateSite(siteUrl, { maxPages = 30, onProgress = () => {}, 
   variants.delete(site);
   const variantPages = [...variants].map((v) => [v, pyFetchS(v, { timeout: 15000 })]);
   get(normalizeUrl("/llms.txt", site));
+  const bogusPage = pyFetchS(normalizeUrl(`/zz-${Math.random().toString(16).slice(2, 12)}-not-a-page`, site), { timeout: 15000 });
   const robotsResp = await get(normalizeUrl("/robots.txt", site));
   const rp = robotsFrom(robotsResp), robotsUnknown = robotsResp.status == null;
   const declared = robotsResp.status === 200 ? robotsResp.body.split(/\r?\n/).filter((l) => l.toLowerCase().startsWith("sitemap:")).map((l) => l.split(/:(.*)/s)[1].trim()) : [];
@@ -349,26 +419,27 @@ export async function rateSite(siteUrl, { maxPages = 30, onProgress = () => {}, 
   // ---- crawl.py
   const root = site, queue = [root], seen = new Set([root]), pages = [], inlinks = new Map();
   if (smOk) for (let u of await sitemapUrls(sitemap, get)) { u = normalizeUrl(u); if (!seen.has(u) && sameSite(u, root)) { seen.add(u); queue.push(u); } }
+  // Pages are taken in the queue's order, so the same ones are read every time. Those further down are already loading.
+  const ahead = () => { for (const u of queue.slice(0, maxPages - pages.length)) if (canFetch(rp, CRAWL_UA, u)) getPage(u); };
+  ahead();
   while (queue.length && pages.length < maxPages) {
     stop();
-    const batch = queue.splice(0, Math.min(CRAWL_AT_ONCE, maxPages - pages.length));
+    const url = queue.shift();
     onProgress(`Crawling page ${pages.length + 1} of up to ${maxPages}…`);
-    const done = await Promise.all(batch.map(async (url) => (canFetch(rp, CRAWL_UA, url) ? analyse(await get(url), root, rp) : null)));
-    batch.forEach((url, k) => {
-      if (!done[k]) { pages.push({ url, status: null, blocked_by_robots: true, indexable: false }); return; }
-      const [page, links] = done[k];
-      pages.push(page);
-      const final = page.final_url;
-      if (final && final !== url && !seen.has(final) && sameSite(final, root)) { seen.add(final); queue.push(final); }
-      for (const link of links) {
-        if (link === url || link === final) continue;
-        if (!inlinks.has(link)) inlinks.set(link, new Set());
-        inlinks.get(link).add(url);
-        const path = new URL(link).pathname.toLowerCase();
-        if (seen.has(link) || SKIP_EXT.some((e) => path.endsWith(e)) || link.includes("?")) continue;
-        seen.add(link); queue.push(link);
-      }
-    });
+    if (!canFetch(rp, CRAWL_UA, url)) { pages.push({ url, status: null, blocked_by_robots: true, indexable: false }); continue; }
+    const [page, links] = analyse(await getPage(url), root, rp);
+    pages.push(page);
+    const final = page.final_url;
+    if (final && final !== url && !seen.has(final) && sameSite(final, root)) { seen.add(final); queue.push(final); }
+    for (const link of links) {
+      if (link === url || link === final) continue;
+      if (!inlinks.has(link)) inlinks.set(link, new Set());
+      inlinks.get(link).add(url);
+      const path = new URL(link).pathname.toLowerCase();
+      if (seen.has(link) || SKIP_EXT.some((e) => path.endsWith(e)) || link.includes("?")) continue;
+      seen.add(link); queue.push(link);
+    }
+    ahead();
   }
   for (const p of pages) p.inlinks = new Set([...(inlinks.get(p.url) || []), ...(inlinks.get(p.final_url) || [])]).size;
   const hitLimit = queue.length > 0;
@@ -379,12 +450,12 @@ export async function rateSite(siteUrl, { maxPages = 30, onProgress = () => {}, 
   if (entries.some((e) => !sameSite(e.loc, sitemap))) problems.push("URL(s) on a different host than the sitemap");
   if (entries.length !== new Set(entries.map((e) => e.loc)).size) problems.push("duplicate URL(s) in sitemap");
   const urlIssues = (await pLimit(entries.slice(0, 60), CRAWL_AT_ONCE, async (e) => {
-    let r = await get(e.loc);
-    if (r.status == null) { cache.delete(e.loc); r = await get(e.loc); } // no answer once can be a hiccup: only twice counts
+    let r = await getPage(e.loc);
+    if (r.status == null) { cache.delete(e.loc); r = await getPage(e.loc); } // no answer once can be a hiccup: only twice counts
     if (r.status == null) return { url: e.loc, issue: "error" };
     if (r.chain.length > 1) return { url: e.loc, issue: "redirects" };
     if (r.status !== 200) return { url: e.loc, issue: `status ${r.status}` };
-    const p = parsePage(r.body);
+    const p = r._parsed || (r._parsed = parsePage(r.body));
     if (isNoindex(p.robotsMeta + "," + (r.headers["x-robots-tag"] || ""))) return { url: e.loc, issue: "noindex" };
     if (p.canonical && normalizeUrl(p.canonical, e.loc) !== normalizeUrl(e.loc)) return { url: e.loc, issue: "canonical elsewhere" };
     return null;
@@ -417,7 +488,7 @@ export async function rateSite(siteUrl, { maxPages = 30, onProgress = () => {}, 
   const ok = pages.filter((p) => p.status === 200 && "title" in p && !p.redirect_chain?.length);
   const idx = ok.filter((p) => p.indexable);
   const reached = pages.filter((p) => p.status != null);
-  const homeMeta = parsePage(home.body);
+  const homeMeta = home._parsed || parsePage(home.body);
   const { items } = parseJsonld(homeMeta.jsonld);
   const allTypes = new Set(ok.flatMap((p) => p.jsonld_types || []));
   const entity = items.find((i) => schemaTypes(i).some((t) => ENTITY_TYPES.has(t))) || null;
@@ -459,7 +530,7 @@ export async function rateSite(siteUrl, { maxPages = 30, onProgress = () => {}, 
   const notidx = failing(ok, (p) => p.indexable);
   add("site-indexable", "crawl", "Pages are indexable", share(ok, (p) => p.indexable), 6, `${idx.length}/${ok.length} HTML pages indexable${eg(notidx)}`,
     "Remove unintended noindex tags and make canonicals self-referencing.", "OBSERVED", "High", notidx);
-  const bogus = await pyFetchS(normalizeUrl(`/zz-${Math.random().toString(16).slice(2, 12)}-not-a-page`, site), { timeout: 15000 });
+  const bogus = await bogusPage;
   add("site-404", "crawl", "Missing pages return a real 404", bogus.status == null ? null : [404, 410].includes(bogus.status) ? 1 : 0, 3, bogus.status == null ? "the test address didn't answer, so unknown" : `random URL returned HTTP ${bogus.status}` + (bogus.status === 200 ? " (soft 404)" : ""),
     "Make unknown URLs return HTTP 404/410 instead of 200, so Google doesn't waste crawling on them.", "OBSERVED", "Medium");
   const nocanon = failing(ok, (p) => p.canonical);
@@ -517,6 +588,11 @@ export async function rateSite(siteUrl, { maxPages = 30, onProgress = () => {}, 
   bad = failing(idx, (p) => p.word_count >= 250);
   add("site-words", "info", "Short pages to look at (not scored)", null, 0, `${bad.length} indexable page(s) under 250 words${eg(bad)}. Google has no word-count target; add to a page only if a visitor would still have questions`,
     "", "INFERRED", "Medium", bad);
+  const twins = nearDuplicates(rows.filter((r) => r.phrases).map((r) => [r.url, r.phrases]));
+  bad = [...new Set(twins.flatMap((t) => [pathOf(t.a), pathOf(t.b)]))];
+  add("site-twins", "info", "Pages that nearly repeat each other (not scored)", null, 0,
+    twins.slice(0, 4).map((t) => `${pathOf(t.a)} and ${pathOf(t.b)} (${pyRound(t.share * 100)}% the same)`).join("; ") + (twins.length > 4 ? ` (+${twins.length - 4} more pairs)` : "")
+    + (twins.length ? ". Town or service pages with only the name swapped can count as doorway pages: give each its own facts, or merge them" : "no two pages share most of their sentences"), "", "OBSERVED", "Medium", bad);
   const others = idx.filter((p) => p.url !== site);
   // With only a few pages crawled, most links point at pages that were never fetched, so a page's inlink count is
   // mostly missing data, not a site problem: report it as unknown instead of failing it (rate_site.py does the same).
@@ -605,6 +681,15 @@ export async function rateSite(siteUrl, { maxPages = 30, onProgress = () => {}, 
     waf.ratio != null ? `homepage HTTP by stand-in user-agent (sent from here, not from the crawlers' own addresses): browser ${home.status}, ${Object.keys(AI_PROBE).map((b) => `${label(b)} ${probe[b]}`).join(", ")}; for information only: fake ${SPOOF_PROBE.map((b) => `${b} ${spoof[b]}`).join(", ")} (CDNs often block fake Googlebot/Bingbot on purpose, so those don't count)`
       : "user-agent probe unavailable in this browser",
     `Check CDN/WAF bot settings: ${waf.blocked.map(label).join(", ") || "a crawler"} got an error status.`, "INFERRED", "High");
+  // Two newer ways to say "don't use this in AI answers": Content-Signal ai-input=no in robots.txt (the whole site), and
+  // Bing's page-level ai-grounding:disallow (Copilot). Often switched on by a plugin or CDN without anyone noticing.
+  const optedOut = robotsResp.status === 200 ? aiInputOptOut(robotsResp.body) : [];
+  const grounds = (p) => !/\bai-grounding\s*:\s*disallow/i.test(p.bingbot_meta);
+  bad = failing(ok, grounds);
+  add("site-aiuse", "geo", "No opt-out from AI answers (Content-Signal, Bing grounding)", optedOut.length ? 0 : share(ok, grounds), 10,
+    `robots.txt: ${optedOut.length ? "ai-input=no for " + optedOut.join(", ") : "no ai-input=no"}; ${bad.length} page(s) with ai-grounding:disallow${eg(bad)}`,
+    "Remove ai-input=no from Content-Signal in robots.txt and ai-grounding:disallow from the bingbot meta tag, unless you chose to stay out of AI answers. Opting out of training (ai-train=no) can stay.",
+    "OBSERVED", "High", bad);
   const name = entity?.name || homeMeta.og["og:site_name"] || "";
   // "Summit Ridge Roofing LLC" in schema and "Summit Ridge Roofing" on the page are the same name.
   const core = typeof name === "string" ? nameCore(name) : "";

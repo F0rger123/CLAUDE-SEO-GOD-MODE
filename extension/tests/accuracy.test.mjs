@@ -5,7 +5,7 @@ import assert from "node:assert/strict";
 import { botChallenge, isNoindex, isNosnippet, robotsDirectives } from "../lib/pyparse.js";
 import { consistencyChecks, pageWasRead, phonesIn, sameAddress, sameBusiness, streetNumber, withTimeout } from "../lib/business.js";
 import { judgePhone, linksTo, readMentions } from "../lib/mentions.js";
-import { localityOf, nameCore, wafVerdict } from "../lib/siterate.js";
+import { aiInputOptOut, localityOf, nameCore, nearDuplicates, pagePhrases, wafVerdict } from "../lib/siterate.js";
 import { auditBusiness } from "../lib/compete.js";
 import { searchUrl } from "../lib/google.js";
 import { CHECKS } from "../lib/rubric.js";
@@ -151,6 +151,27 @@ await test("withTimeout aborts the work it gives up on", async () => {
   const r = await withTimeout((signal) => new Promise((res) => { signal.addEventListener("abort", () => { aborted = true; res("late"); }); }), 30);
   assert.equal(r, null); assert.equal(aborted, true);
   assert.equal(await withTimeout(async () => 7, 1000), 7);
+});
+
+// ---- opting out of AI answers, and pages that repeat each other (the same cases are in tests/test_core.py)
+await test("ai-input=no is an opt-out from AI answers; ai-train=no alone isn't", () => {
+  assert.deepEqual(aiInputOptOut("User-agent: *\nContent-Signal: search=yes, ai-train=no, use=reference\nAllow: /"), []);
+  assert.deepEqual(aiInputOptOut("User-Agent: *\nContent-Signal: ai-train=no, search=yes, ai-input=no\nAllow: /"), ["*"]);
+  assert.deepEqual(aiInputOptOut("User-agent: Bingbot\nUser-agent: OAI-SearchBot\nContent-signal: / ai-input = no"), ["bingbot", "oai-searchbot"]);
+  assert.deepEqual(aiInputOptOut("User-agent: *\nContent-Signal: /private/ ai-input=no\n# Content-Signal: ai-input=no"), []);
+});
+const page = (town, own = "") => [["p", `We install permanent outdoor lighting for homes in ${town} and the towns around it, with a written quote before any work starts.`],
+  ["p", `Every job in ${town} is measured on site, cut to fit the roof line and wired to one controller that you run from your phone.`],
+  ["li", "Warm white for every day, team colors on game day and a timer that turns everything off at night."], ["p", own], ["a", "Get a quote"]];
+await test("a town page with only the name swapped is a near duplicate; one with its own facts isn't", () => {
+  const own = "The stone farmhouses along the creek need clips that grip slate, so we bring a lift and two people, and we finish most of them in one long day before the school traffic starts on the main road. "
+    + "Parking is tight near the square, so we start at seven and keep the sidewalk open while the ladders are up, and the borough asks for a permit when the truck blocks the lane for longer than an hour.";
+  const P = (...a) => pagePhrases(page(...a));
+  const twins = nearDuplicates([["/york", P("York")], ["/dover", P("Dover")], ["/hanover", P("Hanover", own)]]);
+  assert.deepEqual(twins, [], "phrases on every page are left out");
+  const two = nearDuplicates([["/york", P("York")], ["/dover", P("Dover")]]);
+  assert.equal(two.length, 1); assert.ok(two[0].share >= 0.7 && two[0].share < 1);
+  assert.deepEqual(nearDuplicates([["/york", P("York")], ["/about", pagePhrases([["p", own + " " + own.split(" ").reverse().join(" ")]])]]), []);
 });
 
 // ---- tech detection

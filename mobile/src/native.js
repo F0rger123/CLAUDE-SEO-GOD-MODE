@@ -9,6 +9,7 @@
  *  - Google searches for position checks, and ChatGPT questions, in a real browser window on the phone.
  *  - QR scanning (pairing with the extension) through Google's code scanner: no camera permission needed.
  */
+import { mapsReady, serpReady } from "./pageready.js";
 const cap = window.Capacitor;
 export const isNative = !!cap?.isNativePlatform?.();
 const has = (name) => isNative && !!cap.isPluginAvailable?.(name);
@@ -134,7 +135,8 @@ export const readFor = (v, q, batch = []) => { const p = pageSearch(v); return !
  * lanes: how many windows share the list (each reads one page at a time). accept(value, page) says "done", "again" (read
  * it once more shortly), "wait" (not the page yet) or "blocked" (a robot check or sign-in: you deal with it in the
  * window). It never tries to get past one: the other windows wait, and after it one window finishes the list.
- * page: { ready (the page's readyState), sinceLoad (ms since it finished loading, or -1), ms (since it was asked for) }.
+ * page: { ready (the page's readyState), sinceLoad (ms since it finished loading, or -1), ms (since it was asked for),
+ * mem (an object of this page's own, to remember things between its reads) }.
  * With the app closed when a robot check comes up, needsYou() is told, and the job waits (up to `awayWait`) for the app
  * to be opened. onResult(i, value): each page as it's read. Returns [{ q, value }] in the list's order for the jobs done;
  * value is null if that page couldn't be read. Closing the window stops it.
@@ -181,33 +183,33 @@ async function browse(jobs, read, { title, accept, blockedText, headers, revealA
   const page = async (w, job) => {
     w.q = job.q; w.late = null;
     const t0 = Date.now();
-    let until = t0 + timeout, blocked = false, told = false, value = null;
+    let mem = {}, until = t0 + timeout, blocked = false, told = false, value = null;
     const slow = revealAfter ? after(revealAfter, () => reveal(w, blockedText)) : () => {};
     try {
       await (w.id ? call("setUrl", { id: w.id, url: job.url }) : call("openWebView", { url: job.url, title, isPresentAfterPageLoad: false, hidden: true, invisibilityMode: "FAKE_VISIBLE", toolbarType: "compact",
         toolbarColor: "#000000", toolbarTextColor: "#FFFFFF", ...(headers ? { headers } : {}) }).then((r) => { w.id = r?.id; }));
       if (!w.id) return null;
-      await nap(500);
+      await nap(300);
       while (!closed && Date.now() < until) {
         const r = await ask(w), v = r?.value;
         if (closed) return null;
         // No answer, or the window is still on the page before: not this search's page yet.
         if (!v || !readFor(v, job.q, batch)) { await nap(300); continue; }
-        const a = accept(v, { ready: r.ready, sinceLoad: r.sinceLoad, ms: Date.now() - t0 });
+        const a = accept(v, { ready: r.ready, sinceLoad: r.sinceLoad, ms: Date.now() - t0, mem });
         if (a === "done") return v;
         if (a === "blocked") {
           // Another window already has the robot check: once that's solved, this page is asked for again.
           if (alone && !w.free) {
             await alone;
             if (closed || stop) return null;
-            await call("setUrl", { id: w.id, url: job.url }); until = Date.now() + timeout; await nap(500); continue;
+            await call("setUrl", { id: w.id, url: job.url }); until = Date.now() + timeout; mem = {}; await nap(500); continue;
           }
           value = v;
           if (!blocked) { blocked = true; one = true; alone = alone || new Promise((r) => (w.free = r)); onProgress(blockedText); until = blockWait ? Date.now() + blockWait : until; }
           if (document.hidden && needsYou) { if (!told) { told = true; needsYou(); until = Date.now() + awayWait; } }
           else { if (told) { told = false; until = Date.now() + (blockWait || timeout); } reveal(w, blockedText); }
         } else if (blocked) { blocked = false; value = null; conceal(w); w.free?.(); w.free = alone = null; until = Date.now() + timeout; }
-        await nap(poll);
+        await nap(blocked ? 1500 : poll);
       }
       if (stopOnBlock && value?.blocked) stop = true; // a robot check nobody solved: the next searches would be blocked too
       return value;
@@ -216,7 +218,7 @@ async function browse(jobs, read, { title, accept, blockedText, headers, revealA
   const lane = async (n) => {
     const w = (windows[n] = { n, id: null, q: null });
     // The windows start a moment apart, so their searches alternate instead of coming in pairs.
-    if (n) await nap(n * 1700);
+    if (n) await nap(n * 1000);
     for (let first = true; next < jobs.length && !closed && !stop; first = false) {
       if (!first) await nap(gap + Math.random() * gap * 0.6);
       // A robot check is up in another window: wait for it. After one, a single window does the rest.
@@ -252,17 +254,8 @@ export async function searchGoogle(qs, read, onProgress, onReveal, { quick = fal
   // A robot check is shown for you to solve (with the app closed: a notification, and the scan waits for you). With
   // wait: false it ends the searches instead.
   const got = await browse(jobs, read, { title: "Google: solve the check, then this hides again", onProgress, onReveal, onResult, needsYou, headers: { "User-Agent": DESKTOP_UA }, blockedText: "Google is asking for a robot check. Solve it in the window and the check carries on.",
-    poll: 450, timeout: 60000, blockWait: 180000, ...(quick ? { timeout: 30000, stopOnBlock: true, gap: 500, lanes: 2 } : {}),
-    accept: (v, { ready, sinceLoad, ms }) => {
-      if (v.blocked) return wait ? "blocked" : "done";
-      if (v.kind !== "serp" || ready === "loading") return "wait";
-      const settled = sinceLoad >= 0 ? sinceLoad : ms - 5000;
-      // No results on it yet: up to 5 seconds more.
-      if (!v.organic?.length) return settled > 5000 ? "done" : "again";
-      // Google adds its AI Overview a second or two after the page: wait for it, so the businesses it names count.
-      if (v.ai) return !v.aiPending || settled > 7000 ? "done" : "again";
-      return settled > 2500 ? "done" : "again";
-    } });
+    poll: 350, timeout: 60000, blockWait: 180000, ...(quick ? { timeout: 30000, stopOnBlock: true, gap: 500, lanes: 2 } : {}),
+    accept: (v, page) => serpReady(v, page, wait) });
   return got.map(({ q, value }) => ({ q, serp: value }));
 }
 
@@ -271,32 +264,23 @@ export async function searchGoogle(qs, read, onProgress, onReveal, { quick = fal
 export async function searchMaps(q, read, onProgress, onReveal, { list = false, quick = false, onResult = null, needsYou = null } = {}) {
   // list: true scrolls the list to 40 places; a number stops at that many.
   if (globalThis.sgmTestBrowse) { const got = await globalThis.sgmTestBrowse("maps", Array.isArray(q) ? q : [q]); got.forEach((g, i) => { if (g?.value && !g.value.blocked) onResult?.(i, g.value); }); return Array.isArray(q) ? got.map((g) => g?.value || null) : got[0]?.value || null; }
-  // Maps fills the place in after the page loads: the page is read again (every second, timed by the app, so it
+  // Maps fills the place in after the page loads: the page is read again (twice a second, timed by the app, so it
   // keeps going with the screen off) until it's there. With list, each read also scrolls the list to load more, until it
-  // holds 40, reaches its "end of the list" line, or two scrolls add nothing.
+  // holds 40, reaches its "end of the list" line, or scrolling adds nothing for six seconds.
+  // Already at the bottom with nothing new: it steps up a little, so the next read scrolls down again (Maps loads more
+  // only when the list moves, and sometimes misses the first time).
   // Built as text (it runs inside the Maps window), so the app itself never needs eval.
   const once = `function () { const r = (${read})(); const f = document.querySelector('[role="feed"]');
-    if (r && r.places?.length && f) { r.end = /end of the list/i.test(f.textContent || ""); f.scrollTop = f.scrollHeight; } return r; }`;
-  let reads = 0, n = -1, still = 0;
-  // Each page starts its own count (browse announces each one before opening it).
-  const announce = (text) => { reads = 0; n = -1; still = 0; onProgress?.(text); };
-  const settle = (v) => {
-    if (v.blocked) return "blocked";
-    if (v.kind !== "maps") return "wait";
-    reads++;
-    if (v.business || reads >= 34) return "done";
-    if (!v.places?.length) return "again";
-    if (!list || v.places.length >= (list === true ? 40 : list) || v.end) return "done";
-    still = v.places.length === n ? still + 1 : 0; n = v.places.length;
-    return still >= 2 ? "done" : "again";
-  };
+    if (r && r.places?.length && f) { r.end = /end of the list/i.test(f.textContent || ""); const low = f.scrollHeight - f.clientHeight; f.scrollTop = f.scrollTop >= low - 5 ? low - 300 : low; } return r; }`;
+  const settle = (v, page) => mapsReady(v, page, list);
   // English, United States, not personalised: the same results for everyone (like the extension's searches).
   const qs = Array.isArray(q) ? q : [q];
   const jobs = qs.map((x, i) => ({ q: x, url: /^https?:/.test(x) ? x : "https://www.google.com/maps/search/" + encodeURIComponent(x) + "?hl=en&gl=us",
     label: /^https?:/.test(x) ? "Opening your Google profile…" : `Finding “${x}” on Google Maps${qs.length > 1 ? ` (${i + 1} of ${qs.length})` : ""}…` }));
   const got = await browse(jobs, once,
-    { title: "Google Maps: solve the check, then this hides again", onProgress: announce, onReveal, onResult, needsYou, poll: 1000, blockWait: 180000, headers: { "User-Agent": DESKTOP_UA }, blockedText: "Google is asking for a robot check. Solve it in the window and the check carries on.",
-      ...(quick ? { timeout: 40000, stopOnBlock: true, gap: 500 } : {}), accept: settle });
+    { title: "Google Maps: solve the check, then this hides again", onProgress: (text) => onProgress?.(text), onReveal, onResult, needsYou, poll: 500, blockWait: 180000, headers: { "User-Agent": DESKTOP_UA }, blockedText: "Google is asking for a robot check. Solve it in the window and the check carries on.",
+      // A list of towns: two Maps windows side by side, on a phone with the memory for it (Maps is heavy).
+      ...(quick ? { timeout: 40000, stopOnBlock: true, gap: 500, lanes: (navigator.deviceMemory || 4) >= 4 ? 2 : 1 } : {}), accept: settle });
   if (!Array.isArray(q)) return got[0]?.value || null;
   return qs.map((x) => got.find((g) => g.q === x)?.value || null);
 }

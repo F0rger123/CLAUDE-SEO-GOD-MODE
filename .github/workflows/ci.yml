@@ -57,6 +57,7 @@ jobs:
         run: |
           node extension/tests/accuracy.test.mjs
           node extension/tests/areascan.test.mjs
+          node extension/tests/pageready.test.mjs
           node extension/tests/realbiz.test.mjs
           node extension/tests/syncserver.test.mjs
           node extension/tests/pageorder.test.mjs

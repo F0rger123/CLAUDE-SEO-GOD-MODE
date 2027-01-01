@@ -306,8 +306,10 @@ export const CHECKS = [
     steps: ["In robots.txt allow OAI-SearchBot, PerplexityBot and Claude-SearchBot (training bots are your call).", "Check Cloudflare/CDN 'block AI bots' settings too."], platform: {},
     goal: "Update robots.txt to allow OAI-SearchBot, PerplexityBot and Claude-SearchBot (keep my choice for training bots). Check CDN bot settings." },
   { id: "userbots", cat: "geo", group: "Access", name: "AI 'fetch for user' agents allowed", weight: 4, tag: "OBSERVED",
-    test: (p, s) => { if (robotsUnknown(s)) return unknownRobots; const bots = ["ChatGPT-User", "Claude-User", "Perplexity-User"]; const ok = bots.filter((b) => s.bots[b]); return { ratio: ok.length / bots.length, detail: `blocked: ${bots.filter((b) => !s.bots[b]).join(", ") || "none"}` }; },
-    why: "These fetch your page when someone asks an assistant about it directly.", steps: ["Don't disallow ChatGPT-User, Claude-User or Perplexity-User in robots.txt."], platform: {},
+    test: (p, s) => { if (robotsUnknown(s)) return unknownRobots; const bots = ["ChatGPT-User", "Claude-User", "Perplexity-User"];
+      // OpenAI and Perplexity say theirs may ignore robots.txt, so only Anthropic's is really kept out by it.
+      return { ratio: yes(s.bots["Claude-User"]), detail: `disallowed in robots.txt: ${bots.filter((b) => !s.bots[b]).join(", ") || "none"} (only Claude-User always obeys it)` }; },
+    why: "These fetch your page when someone asks an assistant about it directly.", steps: ["Don't disallow Claude-User in robots.txt. ChatGPT-User and Perplexity-User may fetch pages whatever robots.txt says."], platform: {},
     goal: "Make sure robots.txt doesn't block ChatGPT-User, Claude-User or Perplexity-User." },
   { id: "bing", cat: "geo", group: "Access", name: "Bing can crawl (ChatGPT/Copilot)", weight: 5, tag: "OBSERVED",
     test: (p, s) => (robotsUnknown(s) ? unknownRobots : { ratio: yes(s.bots.Bingbot), detail: s.bots.Bingbot ? "Bingbot allowed" : "Bingbot blocked" }), why: "ChatGPT search and Copilot use Bing's index.",

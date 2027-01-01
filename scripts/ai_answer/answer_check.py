@@ -80,6 +80,35 @@ def finding(tag: str, area: str, text: str, url: str = "") -> dict:
     return {"tag": tag, "area": area, "finding": text, "url": url}
 
 
+def page_phrases(blocks: list[tuple[str, str]]) -> set[str]:
+    """Every run of 3 words in the page's sentences (paragraphs and list items of 8+ words: not menus or buttons)."""
+    out: set[str] = set()
+    for kind, text in blocks:
+        w = words(text)
+        if kind in ("p", "li", "dd") and len(w) >= 8:
+            out.update(" ".join(w[i:i + 3]) for i in range(len(w) - 2))
+    return out
+
+
+def near_duplicates(phrases: dict[str, set[str]]) -> list[dict]:
+    """
+    Pages that say nearly the same as another page: 70% or more of the shorter one's phrases are on the other. Phrases
+    on every page (the footer) are left out. The usual case is one town page copied with the town's name swapped.
+    extension/lib/siterate.js nearDuplicates() does exactly the same.
+    """
+    sets = {u: s for u, s in phrases.items() if s}
+    if len(sets) >= 3:
+        everywhere = set.intersection(*sets.values())
+        sets = {u: s - everywhere for u, s in sets.items()}
+    urls, out = [u for u, s in sets.items() if len(s) >= 60], []
+    for i, u in enumerate(urls):
+        for v in urls[i + 1:]:
+            share = len(sets[u] & sets[v]) / min(len(sets[u]), len(sets[v]))
+            if share >= 0.7:
+                out.append({"a": u, "b": v, "share": share})
+    return sorted(out, key=lambda d: -d["share"])
+
+
 def load_queries(path: str | None) -> dict[str, list[dict]]:
     if not path:
         return {}
@@ -193,6 +222,7 @@ def check_page(url: str, profile: dict, queries: list[dict]) -> tuple[dict, list
                 qn = plain_text(q.get("name", "") if isinstance(q, dict) else "")
                 if qn and qn not in visible:
                     fs.append(finding("OBSERVED", "schema", f"FAQPage question not in visible text: '{qn[:70]}'", url))
+    row["_phrases"] = page_phrases(blocks)
     row["schema_types"] = sorted({t for it in items for t in common.schema_types(it) if t})
 
     # Query grading.
@@ -243,12 +273,21 @@ def main():
     lt = common.fetch(common.normalize_url("/llms.txt", site))
     findings.append(finding("OBSERVED", "llms-txt", f"/llms.txt HTTP {lt['status']} — optional; Google Search does not use it"))
 
-    rows = []
+    opted_out = [] if rp.unknown or rr["status"] != 200 else common.ai_input_opt_out(rr["body"])
+    if opted_out:
+        findings.append(finding("OBSERVED", "crawler-access", f"Content-Signal ai-input=no in robots.txt for {', '.join(opted_out)}: asks AI search not to use the site in its answers"))
+
+    rows, phrases = [], {}
     for u in urls:
         row, fs = check_page(u, profile, queries.get(u, []))
+        phrases[u] = row.pop("_phrases", set())
         rows.append(row)
         findings.extend(fs)
         print(f"checked {u}", file=sys.stderr)
+
+    twins = near_duplicates(phrases)
+    for t in twins[:20]:
+        findings.append(finding("OBSERVED", "near-duplicate", f"{round(t['share'] * 100)}% of its sentences are also on {t['b']}", t["a"]))
 
     if not queries:
         findings.append(finding("UNKNOWN", "query-answer", "no Search Console query export supplied; cannot grade pages against real queries"))
@@ -261,6 +300,7 @@ def main():
 
     out = Path(a.out)
     common.write_json(out / "answer-check.json", {"site": site, "date": common.today(), "crawler_access": access,
+                                                 "ai_input_opt_out": opted_out, "near_duplicates": twins,
                                                  "pages": rows, "findings": findings})
     order = {"OBSERVED": 0, "INFERRED": 1, "RECOMMENDED": 2, "UNKNOWN": 3}
     findings.sort(key=lambda f: (order[f["tag"]], f["area"]))

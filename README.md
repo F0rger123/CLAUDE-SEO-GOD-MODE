@@ -65,7 +65,7 @@ Potential: fixing the top 5 items could lift the overall score to about 96.
 3. 🔴 Write unique 120–160 character meta descriptions (7 pages).   +1.3 pts
 ```
 
-<sub>Real output for theagencyzero.com, trimmed. Every point is explained in [references/rating-rubric.md](references/rating-rubric.md); 39 scored checks, rubric v2.2.</sub>
+<sub>Real output for theagencyzero.com, trimmed. Every point is explained in [references/rating-rubric.md](references/rating-rubric.md); 40 scored checks, rubric v2.3.</sub>
 
 From a terminal: `python scripts/rate_site.py example.com`. From MCP: `seo_rate_site`. Without Python (for example a claude.ai chat), the `rate-my-site` skill rates by hand with the same rubric and labels the result approximate.
 

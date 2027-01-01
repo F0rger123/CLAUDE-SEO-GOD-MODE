@@ -90,5 +90,30 @@ class SvgTitleTest(unittest.TestCase):
         self.assertEqual(p.title, "Real title")
 
 
+class AiAnswersTest(unittest.TestCase):
+    """The same cases as extension/tests/accuracy.test.mjs."""
+
+    def test_ai_input_opt_out(self):
+        f = common.ai_input_opt_out
+        self.assertEqual(f("User-agent: *\nContent-Signal: search=yes, ai-train=no, use=reference\nAllow: /"), [])
+        self.assertEqual(f("User-Agent: *\nContent-Signal: ai-train=no, search=yes, ai-input=no\nAllow: /"), ["*"])
+        self.assertEqual(f("User-agent: Bingbot\nUser-agent: OAI-SearchBot\nContent-signal: / ai-input = no"), ["bingbot", "oai-searchbot"])
+        self.assertEqual(f("User-agent: *\nContent-Signal: /private/ ai-input=no\n# Content-Signal: ai-input=no"), [])
+
+    def test_near_duplicates(self):
+        sys.path.insert(0, str(Path(common.__file__).parent / "ai_answer"))
+        import answer_check as ac
+
+        def page(town):
+            return ac.page_phrases([
+                ("p", f"We install permanent outdoor lighting for homes in {town} and the towns around it, with a written quote before any work starts."),
+                ("p", f"Every job in {town} is measured on site, cut to fit the roof line and wired to one controller that you run from your phone."),
+                ("li", "Warm white for every day, team colors on game day and a timer that turns everything off at night."), ("a", "Get a quote")])
+        twins = ac.near_duplicates({"/york": page("York"), "/dover": page("Dover")})
+        self.assertEqual(len(twins), 1)
+        self.assertTrue(0.7 <= twins[0]["share"] < 1)
+        self.assertEqual(ac.near_duplicates({"/york": page("York"), "/about": {f"own phrase {i}" for i in range(80)}}), [])
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -1,4 +1,4 @@
-# Rating rubric v2.2 (scripts/rate_site.py)
+# Rating rubric v2.3 (scripts/rate_site.py)
 
 Published so every score is explainable and repeatable. Each check earns `ratio × weight` points. A score is points earned ÷ points possible × 100, counted only over checks that could be measured. UNKNOWN checks are left out; they are never scored as a pass or a fail.
 
@@ -28,6 +28,7 @@ Published so every score is explainable and repeatable. Each check earns `ratio 
 | | Viewport + html lang | 3 | share |
 | | Social cards (og:title, og:description, og:image) | 2 | share |
 | Content | Short pages (under 250 words) | 0 | listed to look at; Google has no word-count target |
+| | Pages that nearly repeat each other | 0 | listed to look at: 70% or more of one page's 3-word phrases are also on another (phrases on every page left out). Usually a town page copied with the name swapped |
 | | 2+ internal inlinks | 4 | share, excluding the homepage |
 | | HTML response < 1 s | 3 | share |
 | Structured data | Organization/LocalBusiness on homepage | 5 | JSON-LD types |
@@ -52,6 +53,7 @@ Published so every score is explainable and repeatable. Each check earns `ratio 
 |---|---|---|
 | AI search crawlers allowed in robots.txt (Googlebot, Bingbot, OAI-SearchBot, PerplexityBot, Claude-SearchBot) | 20 | share allowed |
 | No CDN/WAF blocking of those user agents | 15 | live homepage fetch per user agent; 401/403/429/503 = blocked (INFERRED: some WAFs verify by IP) |
+| No opt-out from AI answers | 10 | 0 when robots.txt says `Content-Signal: ai-input=no` for the whole site; otherwise the share of pages without Bing's `ai-grounding:disallow`. `ai-train=no` (training only) never counts against a site |
 | Business name stated in homepage text | 15 | entity name from schema or og:site_name |
 | Location/service area in schema | 10 | scored only for local-type entities, or when declared |
 | Phone in business schema matches the homepage | 10 | same 10 digits shown on the homepage; scored only when the schema has a telephone |
@@ -69,6 +71,7 @@ Rankings, clicks, impressions, queries, index status, backlinks, brand mentions,
 
 ## Changelog
 
+- **v2.3 (January 2027):** added "No opt-out from AI answers" (Content-Signal `ai-input=no`, Bing's `ai-grounding:disallow`), and a list of pages that nearly repeat each other (not scored). The crawler test uses OpenAI's current user agents. Scores move by a point at most.
 - **v2.2 (December 2026, after checking every rule against Google's documentation):** stopped scoring what Google says it doesn't use: title and description length, exactly one H1, heading order, word count and FAQ markup (FAQ results ended in May 2026). Answer-format habits (question headings, short opener, H2 sections) went from half of AEO to a quarter, because Google says AI features need no special format. A robots.txt that answers 429 now counts as blocked, as Google treats it. Scores from v2.1 and v2.2 can't be compared: rescan once to get a new starting point.
 - **v2.1:** added two local-business checks to GEO: the business schema's phone matches the homepage (NAP), and opening hours are declared.
 - **v2.0:** added canonical host, soft 404, canonical tag, contact details, og:description, start-of-page heading skips, estimated performance, fix kits, and potential score. Rebalanced GEO (Bing 10→5, contact details 5).

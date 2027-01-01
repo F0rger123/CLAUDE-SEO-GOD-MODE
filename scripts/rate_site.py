@@ -32,12 +32,12 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import common  # noqa: E402
 
 S = Path(__file__).resolve().parent
-RUBRIC_VERSION = "2.2"
+RUBRIC_VERSION = "2.3"
 PHONE_RE = re.compile(r"(?<![\w+])(?:\+?1[\s.-]?)?\(?\d{3}\)?[\s.-]?\d{3}[\s.-]?\d{4}\b")
 SEARCH_BOTS = {  # robots token -> user-agent string used for the live CDN/WAF probe
     "Googlebot": "Mozilla/5.0 (compatible; Googlebot/2.1; +http://www.google.com/bot.html)",
     "Bingbot": "Mozilla/5.0 (compatible; bingbot/2.0; +http://www.bing.com/bingbot.htm)",
-    "OAI-SearchBot": "Mozilla/5.0 (compatible; OAI-SearchBot/1.0; +https://openai.com/searchbot)",
+    "OAI-SearchBot": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36; compatible; OAI-SearchBot/1.4; +https://openai.com/searchbot",
     "PerplexityBot": "Mozilla/5.0 (compatible; PerplexityBot/1.0; +https://perplexity.ai/perplexitybot)",
     "Claude-SearchBot": "Mozilla/5.0 (compatible; Claude-SearchBot/1.0; +https://www.anthropic.com)",
 }
@@ -46,7 +46,7 @@ SEARCH_BOTS = {  # robots token -> user-agent string used for the live CDN/WAF p
 # normal browser got the homepage and an AI crawler's user-agent got an error.
 AI_PROBE = {
     "OAI-SearchBot": SEARCH_BOTS["OAI-SearchBot"], "PerplexityBot": SEARCH_BOTS["PerplexityBot"], "Claude-SearchBot": SEARCH_BOTS["Claude-SearchBot"],
-    "GPTBot": "Mozilla/5.0 AppleWebKit/537.36 (KHTML, like Gecko; compatible; GPTBot/1.1; +https://openai.com/gptbot)",
+    "GPTBot": "Mozilla/5.0 AppleWebKit/537.36 (KHTML, like Gecko); compatible; GPTBot/1.4; +https://openai.com/gptbot",
     "ClaudeBot": "Mozilla/5.0 AppleWebKit/537.36 (KHTML, like Gecko; compatible; ClaudeBot/1.0; +claudebot@anthropic.com)",
 }
 SPOOF_PROBE = ("Googlebot", "Bingbot")
@@ -337,6 +337,11 @@ def main():
     bad = failing(idx, lambda p: p.get("word_count", 0) >= 250)
     c.add("info", "Short pages to look at (not scored)", None, 0,
           f"{len(bad)} indexable page(s) under 250 words{eg(bad)}. Google has no word-count target; add to a page only if a visitor would still have questions", tag="INFERRED", pages=bad)
+    twins = ans["near_duplicates"]
+    bad = list(dict.fromkeys(path_of(u) for t in twins for u in (t["a"], t["b"])))
+    c.add("info", "Pages that nearly repeat each other (not scored)", None, 0,
+          "; ".join(f"{path_of(t['a'])} and {path_of(t['b'])} ({round(t['share'] * 100)}% the same)" for t in twins[:4]) + (f" (+{len(twins) - 4} more pairs)" if len(twins) > 4 else "")
+          + (". Town or service pages with only the name swapped can count as doorway pages: give each its own facts, or merge them" if twins else "no two pages share most of their sentences"), pages=bad)
     others = [p for p in idx if p["url"] != site]
     # With only a few pages crawled, most links point at pages that were never fetched, so a page's inlink count
     # is mostly missing data, not a site problem: report it as unknown instead of failing it.
@@ -439,6 +444,15 @@ def main():
           f"{', '.join(f'{b} {s}' for b, s in probe.items())}; for information only: fake {', '.join(f'{b} {s}' for b, s in spoof.items())} "
           "(CDNs often block fake Googlebot/Bingbot on purpose, so those don't count)", tag="INFERRED",
           tip=f"Check CDN/WAF bot settings: {', '.join(waf_blocked) or 'a crawler'} got an error status.", impact="High")
+    # Two newer ways to say "don't use this in AI answers": Content-Signal ai-input=no in robots.txt (the whole site), and
+    # Bing's page-level ai-grounding:disallow (Copilot). Often switched on by a plugin or CDN without anyone noticing.
+    opted_out = ans["ai_input_opt_out"]
+    no_ground = lambda p: bool(re.search(r"\bai-grounding\s*:\s*disallow", p.get("bingbot_meta", ""), re.I))
+    bad = failing(pages, lambda p: not no_ground(p))
+    c.add("geo", "No opt-out from AI answers (Content-Signal, Bing grounding)", 0.0 if opted_out else share(pages, lambda p: not no_ground(p)), 10,
+          f"robots.txt: {'ai-input=no for ' + ', '.join(opted_out) if opted_out else 'no ai-input=no'}; {len(bad)} page(s) with ai-grounding:disallow{eg(bad)}",
+          "Remove ai-input=no from Content-Signal in robots.txt and ai-grounding:disallow from the bingbot meta tag, unless you chose to stay out of AI answers. Opting out of training (ai-train=no) can stay.",
+          impact="High", pages=bad)
     name = (entity or {}).get("name") or home_meta.og.get("og:site_name") or ""
     text = home_meta.text.lower()
     # "Summit Ridge Roofing LLC" in schema and "Summit Ridge Roofing" on the page are the same name.

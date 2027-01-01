@@ -20,15 +20,25 @@ Google states that AI Overviews/AI Mode need no special optimization beyond norm
 | Google-Agent | Google | Acts on a site for a user. Verify by published IP ranges; don't challenge it at the CDN |
 | Bingbot | Microsoft | Bing search and Copilot |
 | OAI-SearchBot | OpenAI | ChatGPT search results |
-| ChatGPT-User | OpenAI | User-triggered fetches |
+| ChatGPT-User | OpenAI | User-triggered fetches; OpenAI says robots.txt may not apply |
 | GPTBot | OpenAI | Model training |
 | PerplexityBot | Perplexity | Search index |
+| Perplexity-User | Perplexity | User-triggered fetches; generally ignores robots.txt |
 | Claude-SearchBot | Anthropic | Search retrieval |
-| Claude-User | Anthropic | User-triggered fetches |
+| Claude-User | Anthropic | User-triggered fetches; obeys robots.txt |
 | ClaudeBot | Anthropic | Model training |
 | Applebot / Applebot-Extended | Apple | Search / training opt-out |
 
 Operators change agents over time; check their docs when it matters.
+
+## Opting out of AI answers (check it isn't on by accident)
+
+- `Content-Signal: search=yes, ai-input=no, ai-train=no` inside a robots.txt group (https://contentsignals.org). `ai-input=no` asks AI search not to use the site in answers. `ai-train=no` covers training only. Cloudflare's managed robots.txt can add the line; it sets `ai-train=no` and leaves `ai-input` out. Google hasn't said it honours it.
+- Bing, from February 1, 2027: `<meta name="Bingbot" content="ai-grounding:disallow">` keeps a page out of Copilot's answers, `ai-training:disallow` out of training. `noarchive` and `nocache` stop counting for either after March 1, 2027.
+- `User-agent: __usage_ai-training` in robots.txt: a training opt-out Bing honours from February 2027 and Google plans to in 2027.
+- Google AI Overviews and AI Mode: only the Search Console control (Settings > Search generative AI) or snippet controls.
+
+`rate_site.py` checks the first two.
 
 ## Content patterns that get cited
 

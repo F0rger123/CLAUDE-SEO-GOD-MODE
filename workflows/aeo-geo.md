@@ -15,8 +15,9 @@ python scripts/crawling/robots_check.py <url> --test / /services/
 ```
 
 The script reports GPTBot, OAI-SearchBot, ChatGPT-User, PerplexityBot, ClaudeBot, Claude-SearchBot, Google-Extended, Applebot. Decide with the client:
-- **Search/retrieval bots** (OAI-SearchBot, PerplexityBot, Claude-SearchBot, ChatGPT-User): allow if the client wants to be cited in AI answers.
+- **Search/retrieval bots** (OAI-SearchBot, PerplexityBot, Claude-SearchBot): allow if the client wants to be cited in AI answers.
 - **Training bots** (GPTBot, ClaudeBot): business choice; blocking does not remove the site from Google Search or AI Overviews.
+- **Opt-outs switched on by accident**: `ai-input=no` in a robots.txt Content-Signal line, and Bing's `ai-grounding:disallow` meta tag, ask AI search not to use the pages. `rate_site.py` reports both (details: `references/aeo-geo-reference.md`).
 - **Google-Extended** (a robots.txt name, not a crawler): blocking it doesn't affect Google Search or AI Overviews, but it also stops the Gemini app from using the site to ground its answers. Google plans to honour `User-agent: __usage_ai-training` in 2027; don't rely on it yet.
 - **Search Console > Settings > Search generative AI**: must include the site (it does by default, and a child property inherits its parent's choice). If it is switched off, the site gets no links in AI Overviews or AI Mode. It isn't a ranking signal.
 - **Google-Agent** acts on a site for a user. Verify it by Google's published IP ranges and don't challenge it at the CDN.

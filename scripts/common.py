@@ -441,6 +441,26 @@ class Robots:
         return allowed
 
 
+def ai_input_opt_out(text: str) -> list[str]:
+    """The crawlers a robots.txt tells not to use the whole site for AI answers: "Content-Signal: ai-input=no"
+    (contentsignals.org; Cloudflare can add the line). ai-train=no alone is a training choice and doesn't count."""
+    out, agents, last_was_agent = [], [], False
+    for raw in text.splitlines():
+        line = raw.split("#", 1)[0].strip()
+        if ":" not in line:
+            continue
+        key, val = (x.strip().lower() for x in line.split(":", 1))
+        if key == "user-agent":
+            agents = agents + [val] if last_was_agent else [val]
+            last_was_agent = True
+            continue
+        last_was_agent = False
+        # An optional path comes first; only the whole site ("/" or none) counts.
+        if key == "content-signal" and (not val.startswith("/") or re.match(r"/\*?\s", val)) and re.search(r"\bai-input\s*=\s*no\b", val):
+            out += [a for a in agents or ["*"] if a not in out]
+    return out
+
+
 def md_table(rows: list[dict], cols: list[str], limit: int | None = None) -> str:
     rows = rows[:limit] if limit else rows
     if not rows:

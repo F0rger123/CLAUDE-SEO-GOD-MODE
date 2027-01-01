@@ -1,5 +1,15 @@
 # Changelog
 
+## 2.22.0 (2027-01-01): faster scans, new AI search checks
+
+- **Area scans are faster**: Google Maps towns are searched two at a time (on phones with the memory for it), and the app moves on as soon as a results page stops changing instead of waiting for its last pictures. No extra Google searches, so no extra robot checks.
+- **Fixed**: a town's Google Maps list could stop at 10 places instead of 20.
+- **Website scans are faster**: pages load in a rolling line of 8 instead of in batches that wait for the slowest one, and nothing is read twice. Same pages, same scores.
+- **New check: "No opt-out from AI answers"**. A plugin or CDN can quietly tell AI search not to use a site (`ai-input=no` in robots.txt, or Bing's new `ai-grounding:disallow`). Worth 10 points of GEO.
+- **New list: pages that nearly repeat each other**, such as town pages with only the name swapped. Not scored.
+- **Fixed**: a page was marked down for blocking ChatGPT-User or Perplexity-User in robots.txt, which their makers say may not apply. The firewall test now uses OpenAI's current crawler names.
+- Rubric 2.3: scores move by a point at most.
+
 ## Sync server (2026-12-31)
 
 - The owner of the sync database can link Autopilot on their computer without typing the sync code: `sync-server/link-owner.mjs`. Nothing changes in the app or the extension.

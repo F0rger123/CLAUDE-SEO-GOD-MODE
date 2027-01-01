@@ -55,7 +55,7 @@ const good = (base) => ({
   "/contact/": sub(base, "/contact/", "Contact Summit Ridge Roofing for a Free Inspection", "Contact us"),
 });
 const bad = {
-  "/robots.txt": "User-agent: *\nAllow: /\n\nUser-agent: OAI-SearchBot\nDisallow: /\n\nUser-agent: PerplexityBot\nDisallow: /\n",
+  "/robots.txt": "User-agent: *\nContent-Signal: search=yes, ai-input=no\nAllow: /\n\nUser-agent: OAI-SearchBot\nDisallow: /\n\nUser-agent: PerplexityBot\nDisallow: /\n",
   "/": `<html><head><script src="/a.js"></script><script src="/b.js"></script><script src="/c.js"></script><script src="/d.js"></script></head>
 <body><h3>Welcome</h3><h1>Hi</h1><h1>Again</h1><img src="/x.png"><p>Small page.</p><a href="/missing/">old page</a></body></html>`,
 };
@@ -147,7 +147,7 @@ const bs = await scanVia(badBase + "/", "site");
 console.log("site good", gs.scores, "bad", bs.scores);
 console.log("summary (bad):", bs.summary);
 for (const k of ["overall", "seo", "aeo", "geo"]) assert.ok(gs.scores[k] > bs.scores[k] + 15, `site: good beats bad on ${k}`);
-assert.match(bs.summary, /^This site /); assert.match(bs.summary, /Biggest wins: /); assert.match(bs.summary, /You should set up: .*allow AI search crawlers/);
+assert.match(bs.summary, /^This site /); assert.match(bs.summary, /Biggest wins: /); assert.match(bs.summary, /You should set up: .*allow AI answers to use your pages/);
 assert.match(bs.summary, /fix prompt/); assert.match(gs.summary, /This site (looks great|looks good)/);
 // The score map shows with the scan; a site that states no address says how to get on it.
 await bs.panel.waitForFunction(() => !/Placing it/.test(document.getElementById("smbox")?.textContent || "Placing it"), null, { timeout: 20000 });

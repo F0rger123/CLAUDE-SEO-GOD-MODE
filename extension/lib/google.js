@@ -148,6 +148,8 @@ export function readGoogle() {
     organic.push({ position: start + organic.length + 1, url: u.href, title: txt(h3), snippet: snippet.slice(0, 300) });
   }
   out.organic = organic.slice(0, 20);
+  // What comes after the results (related searches, the page's footer) is there: no more results are on the way.
+  out.ended = !!document.querySelector("#botstuff, #fbar");
   out.ads = document.querySelectorAll('#tads [data-text-ad], #tads .uEierd, [data-text-ad]').length;
 
   // Map pack: each entry in the local pack (.VkpGBb / .rllt__details), with or without a star rating, so a business

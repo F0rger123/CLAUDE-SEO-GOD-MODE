@@ -97,7 +97,7 @@ def analyse(resp: dict, root: str, rp, googlebot_rp) -> tuple[dict, list[str]]:
             "jsonld_types": sorted({t for i in items for t in common.schema_types(i) if t}),
             "jsonld_errors": errors,
             "og": p.og, "hreflang": p.hreflang,
-            "viewport": p.meta.get("viewport", ""),
+            "viewport": p.meta.get("viewport", ""), "bingbot_meta": p.meta.get("bingbot", ""),
             "indexable": (not noindex) and not page["blocked_by_robots"] and not page["redirect_chain"] and
                          (canonical is None or canonical == common.normalize_url(resp["final_url"])),
             "noindex": noindex,
